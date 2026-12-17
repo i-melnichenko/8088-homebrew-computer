@@ -183,8 +183,9 @@ the UART terminal for console input/output, and reads files from the FAT12
 floppy served by boardctl. Writes are enabled by default and disabled by
 `--disk-readonly`. Validated functionality includes shell commands,
 COM/EXE loading, Microsoft DEBUG and Zork I. Hardware runs have confirmed the
-DOS shell, HELLO.COM, and DEBUG register inspection, single-step and execution;
-the Zork gameplay test runs in the board emulator.
+DOS shell, HELLO.COM, and DEBUG register inspection, single-step and execution.
+Zork I also reached its first prompt on the board. The emulator tests gameplay
+and restoring a saved game after reboot.
 
 The board has no CGA video memory or physical PC keyboard/printer devices;
 AUX/PRN are stubs. Programs requiring those devices or additional BIOS functions

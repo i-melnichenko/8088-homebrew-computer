@@ -67,10 +67,12 @@ saves can still be restored. See [writable disk instructions](../README.md#writa
 Rebuilding the base image replaces it; the working image in `disks/` survives
 both rebuilds and `make clean`.
 
+On the physical board, `ZORK1` displayed `West of House` and the first `>` prompt
+over UART.
+
 The optional `tests/test_zork.py` boots the image in the board emulator, loads
 the MZ executable through Microsoft DOS, exercises FCB game-file paging, reads
-the leaflet, moves north, quits and verifies DOS still responds to VER. This
-validates the software path; physical hardware timing remains to be checked.
+the leaflet, moves north, quits and verifies DOS still responds to VER.
 An additional test saves a position, moves, restores it, and restores the same
 position after reboot from the modified image.
 
