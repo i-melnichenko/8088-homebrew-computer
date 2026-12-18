@@ -128,7 +128,9 @@ void pollMailbox() {
     // Short, stable samples during a sector burst. Yield regularly even if
     // the host stops halfway through a transaction.
     static uint32_t yielded;
-    if (disk.active() && millis() - yielded < 12) delayMicroseconds(8);
+    const bool burst = disk.active() || tft::screen.painting() ||
+                       (video && millis() - lastPoll < 8);
+    if (burst && millis() - yielded < 12) delayMicroseconds(8);
     else { delay(1); yielded = millis(); }
     // Disk boot can spend many seconds between INT 10h/16h calls.
     if (inhibited() || (!video && !disk.active() && previous && millis() - lastPoll > 1000)) {
@@ -144,6 +146,7 @@ void pollMailbox() {
     if (disk.active() || cmd == 0xF6) {
         if (disk.respond(cmd, millis(), reply)) {
             if (cmd != previous && loadU8(reply)) {
+                disk.latched();
                 previous = cmd;
                 lastPoll = millis();
             }
@@ -183,7 +186,7 @@ void pollMailbox() {
         keyboard::capture(true, pairingUI);
         armed = true;
     } else if (high || low) {
-        if (low) tft::screen.accept(previous, cmd);
+        if (low) tft::screen.accept(previous, cmd, millis());
     } else if (armed) {
         keyboard::consume(reply & 0x7F);
         // Dispatch only once, after the reply was actually latched.

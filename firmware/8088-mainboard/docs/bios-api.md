@@ -25,7 +25,7 @@ BDA signature probe selects the monitor-only fallback when RAM0 is absent.
 | 8300..84FF | Disk sector buffer |
 | 8500..86FF | Monitor buffers and diagnostic state |
 | 8700..87FF | LCD/console/transport state |
-| 8800..FBFF | Flasher and diagnostic scratch |
+| 8800..FBFF | Monitor scratch. After microSD boot, 8800..F7FF holds the read-only sector cache |
 | FC00..FFFF | BIOS stack reservation |
 
 The IVT and standard BDA remain at physical zero after relocation. COM memory,
@@ -119,6 +119,26 @@ Boot selects a boardctl mount or a read-only Smart IO microSD image. Both
 transports use bounded waits. For microSD the BIOS checks each sector's link
 CRC before copying it to the caller. A transport or checksum failure returns
 AH=80h. Writes return AH=03h. Keep C0h available while using this drive.
+The BIOS stores up to 56 verified sectors in the existing reservation with
+FIFO replacement. Boot and failed disk transactions invalidate the cache.
+The card and mounted file must remain unchanged until power-off.
+UART reads and writes bypass this cache.
+
+At C0h, directory and mount keep the original two-nibble exchange.
+Sector reads try operation 0Bh. Only an explicit Invalid (56h) switches
+the drive to operation 03h until cache invalidation. An older BIOS
+continues to use 03h. Both formats carry the same 512 bytes and
+CRC16/CCITT-FALSE (low byte first).
+
+For 0Bh the 8088 alternates 50h/51h. Reply bit 0 is respectively 1/0,
+starting opposite the success status 50h. Each group begins with the
+high bits of up to seven bytes in reply bits 1..7, in order. Each
+following reply carries the low seven bits of one byte in bits 1..7.
+There are 73 full groups and a three-byte tail, 588 replies in total.
+Before resuming video-mode keyboard polling, if the final reply has
+bit 7 clear, the BIOS sends reserved no-op control 49h (E4h, 99h).
+This leaves D5h in the latch, distinct from a 60h keyboard reply.
+
 INT 19h checks the sector signature, then enters 0000:7C00 with
 DL=0, DS=ES=SS=0, SP=7C00, DF=0 and IF=1.
 

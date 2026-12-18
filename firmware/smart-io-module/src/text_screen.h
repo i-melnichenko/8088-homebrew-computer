@@ -22,6 +22,8 @@ public:
     }
 
     void clear() {
+        scrolling = false;
+        changed = true;
         for (auto &c : page) c = {' ', 7};
         attr = 7;
         x = y = 0;
@@ -29,7 +31,9 @@ public:
     }
 
     // One byte in two strobes. High command selects the operation.
-    void accept(uint8_t high, uint8_t low) {
+    void accept(uint8_t high, uint8_t low, uint32_t now) {
+        lastInput = now;
+        changed = true;
         const uint8_t value = ((high & 15) << 4) | (low & 15);
         switch (high & 0xF0) {
         case 0x80: put(value); break;
@@ -49,37 +53,73 @@ public:
         }
     }
 
-    // Coalesce updates while SPI is busy. Compare rendered cells, including
-    // the cursor, rather than queueing an entire frame on every scroll.
-    bool nextSpan(uint32_t now, int &first, int &length) {
-        caret = cursor && ((now / 500) & 1) == 0 ? y*cols+x : -1;
-        for (int n = 0; n < count; ++n) {
-            first = scan;
-            if (++scan == count) scan = 0;
-            if (sent[first] == signature(first)) continue;
-            length = 0;
-            do {
-                const int i = first + length++;
-                sent[i] = signature(i);
-            } while (length < 4 && (first + length) % cols &&
-                     sent[first + length] != signature(first + length));
-            scan = (first + length) % count;
-            return true;
+    // Finish one coherent page before sampling the next scroll. The
+    // producer can keep writing to page while SPI sends the snapshot.
+    bool nextSpan(uint32_t now, int &first, int &length, int limit = cols) {
+        if (scan == count) {
+            const int nextCaret = cursor && ((now / 500) & 1) == 0 ? y*cols+x : -1;
+            if (!changed && nextCaret == caret) return false;
+            if (painted && now - lastPaint < 12) return false;
+            // A wrap or LF at the bottom moves the whole page. Collect
+            // the following text before sending it. Bound the wait even
+            // when the application never stops writing.
+            if (scrolling && now - lastInput < quietMs && now - scrollStart < maxWaitMs)
+                return false;
+            scrolling = false;
+            painted = true;
+            lastPaint = now;
+            changed = false;
+            caret = nextCaret;
+            memcpy(frame, page, sizeof frame);
+            scan = 0;
         }
-        return false;
+        while (scan < count && sent[scan] == signature(scan)) ++scan;
+        if (scan == count) return false;
+        first = scan;
+        int end = scan + cols - scan % cols;
+        if (end > first + limit) end = first + limit;
+        // Four unchanged cells cost 512 bytes on SPI. Split there,
+        // but include short gaps to avoid excessive U2 switching.
+        int stop = first + 1;
+        for (int i = first + 1; i < end; ++i) {
+            if (sent[i] != signature(i)) stop = i + 1;
+            else if (i - stop + 1 >= 4) break;
+        }
+        length = stop - first;
+        while (scan < stop) {
+            sent[scan] = signature(scan);
+            ++scan;
+        }
+        return true;
     }
 
+    bool painting() const { return scan < count; }
+    void invalidate() {
+        scrolling = false;
+        memset(sent, 0, sizeof sent);
+        scan = count;
+        changed = true;
+    }
+
+    uint8_t color(int i) const { return frame[i].attr; }
+
     uint8_t glyph(int i, int line) const {
-        return i == caret && line >= 6 ? 255 : font8x8[page[i].ch][line];
+        return i == caret && line >= 6 ? 255 : font8x8[frame[i].ch][line];
     }
 
 private:
+    static constexpr uint32_t quietMs = 24, maxWaitMs = 110;
+    uint32_t lastInput = 0, scrollStart = 0;
+    bool scrolling = false;
     uint32_t sent[count] = {};
-    int scan = 0, caret = -1;
+    Cell frame[count];
+    int scan = count, caret = -1;
+    uint32_t lastPaint = 0;
+    bool painted = false, changed = true;
     bool cursor = true;
 
     uint32_t signature(int i) const {
-        return page[i].ch | (page[i].attr << 8) | (i == caret ? 0x20000u : 0x10000u);
+        return frame[i].ch | (frame[i].attr << 8) | (i == caret ? 0x20000u : 0x10000u);
     }
     void label(int col, int row, uint8_t color, const char *s) {
         while (*s && col < cols) page[row*cols+col++] = {uint8_t(*s++), color};
@@ -94,6 +134,8 @@ private:
             x = 0;
         }
         if (++y == rows) {
+            if (!scrolling) scrollStart = lastInput;
+            scrolling = true;
             memmove(page, page + cols, (count-cols)*sizeof(Cell));
             --y;
             for (int i = count-cols; i < count; ++i) page[i] = {' ', attr};

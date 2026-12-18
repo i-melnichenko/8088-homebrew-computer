@@ -16,9 +16,10 @@ PC_BOOT_SEQUENCE equ 8023h
 PC_BOOT_VALID equ 8024h
 SD_START equ 8026h
 SD_OPERATION equ 8028h
-SD_SAMPLE_BYTE equ 8029h
-SD_TAG equ 802Ah
-SD_WAIT equ 802Bh
+SD_WAIT equ 8029h
+SD_VICTIM equ 802Ah
+SD_READ_MODE equ 802Ch          ; packed or legacy, per mounted image
+SD_TAGS equ 8030h
 PC_CACHE_DATA equ 8200h             ; exact last DISK_DATA payload, <=125 bytes
 PC_SECTOR equ 8300h
 

@@ -38,6 +38,10 @@ pc_boot:
     mov byte [es:OS_RUNNING], 1
     RUNTIME_ENTER
     mov byte [es:PC_MODE], 1
+    cmp byte [es:PC_SD], 0
+    je .disk_ready
+    call sd_invalidate
+.disk_ready:
     RUNTIME_LEAVE
     xor ax, ax
     mov ds, ax

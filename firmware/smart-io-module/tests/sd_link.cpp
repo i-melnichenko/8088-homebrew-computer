@@ -31,6 +31,7 @@ int main() {
         assert(link.respond(cmd, ++now, reply));
         uint8_t retry;
         assert(link.respond(cmd, ++now, retry) && retry == reply);
+        link.latched();
         return reply;
     };
     auto start = [&](uint8_t op, unsigned arg) {
@@ -52,16 +53,50 @@ int main() {
     assert(!link.respond(0x60, now, reply));
     assert(start(List, 0) == 0x50);
     receive(listSize);
+    assert(!link.active());
     assert(requests == 1 && bytes[0] == 1 && !memcmp(bytes+1, "DISK.IMG", 9));
     assert(start(Read, 2879) == 0x50);
     receive(blockSize);
+    assert(!link.active());
     assert(requests == 2 && argument == 2879);
     for (unsigned i=0; i<blockSize; ++i) assert(bytes[i] == uint8_t(i));
     assert(!link.respond(0x60, now, reply) && !link.active());
     assert(start(Read, 2880) == (0x50 | Invalid));
+    assert(!link.active());
     assert(!link.respond(0x50, now, reply));
     assert(send(0xf6) == 0x7f);
     assert(!link.respond(0x30, now, reply) && !link.active());
     assert(send(0xf6) == 0x7f);
     assert(!link.respond(0x11, now+5001, reply) && !link.active());
+
+    // send() repeats every request before latching. Include the short
+    // group containing byte 511 and the two CRC bytes.
+    unsigned before = requests;
+    assert(start(PackedRead, 1234) == 0x50);
+    unsigned count = 0;
+    auto word = [&]() {
+        uint8_t cmd = 0x50 | (count & 1);
+        assert(link.active());
+        uint8_t v = send(cmd);
+        assert(((v ^ cmd) & 1) == 1);
+        ++count;
+        return v >> 1;
+    };
+    for (unsigned i = 0; i < sizeof bytes;) {
+        unsigned top = word();
+        for (unsigned j = 0; j < 7 && i < sizeof bytes; ++j) {
+            bytes[i++] = word() | ((top & 1) << 7);
+            top >>= 1;
+        }
+        assert(!top);
+    }
+    assert(count == 588 && !link.active() && requests == before+1 && argument == 1234);
+    for (unsigned i=0; i<blockSize; ++i) assert(bytes[i] == uint8_t(i));
+    assert(crc(bytes, blockSize, 0xffff) == (bytes[512] | bytes[513] << 8));
+    assert(start(PackedRead, 2880) == (0x50 | Invalid) && !link.active());
+    assert(start(PackedRead, 10) == 0x50);
+    send(0x50);
+    assert(start(Read, 20) == 0x50); // F6h aborts an unfinished packed stream
+    receive(blockSize);
+    assert(!link.active());
 }

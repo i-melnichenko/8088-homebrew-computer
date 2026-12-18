@@ -6,7 +6,7 @@ namespace floppy {
 constexpr unsigned blockSize = 512, sectors = 2880, maxImages = 16, nameSize = 17;
 constexpr unsigned listSize = 1 + maxImages * nameSize;
 enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid };
-enum Operation : uint8_t { List = 1, Mount = 2, Read = 3 };
+enum Operation : uint8_t { List = 1, Mount = 2, Read = 3, PackedRead = 11 };
 void begin();
 Result request(uint8_t op, uint16_t arg, uint8_t *buffer);
 
@@ -23,17 +23,38 @@ inline uint16_t crc(const uint8_t *data, size_t size, uint16_t value) {
 // failed U8 strobes must never advance the stream or reopen a file twice.
 class Link {
     uint8_t bytes[blockSize+2];
-    unsigned index = 0, length = 0;
+    unsigned index = 0, replies = 0;
     uint16_t arg = 0;
     uint8_t op = 0, stage = 0, last = 0, ack = 0;
     uint32_t touched = 0;
+
+    // Each group starts with up to seven MSBs, least significant
+    // position first. The following words carry the low seven bits.
+    // Bit 0 alternates starting at one, opposite the OK status (50h).
+    uint8_t packed(unsigned i) const {
+        const unsigned base = (i / 8) * 7;
+        const unsigned slot = i & 7;
+        uint8_t data = 0;
+        if (slot) {
+            data = bytes[base + slot - 1];
+        } else {
+            for (unsigned j = 0; j < 7 && base + j < sizeof bytes; ++j)
+                data |= (bytes[base + j] >> 7) << j;
+        }
+        return uint8_t((data << 1) | ((i & 1) ^ 1));
+    }
 public:
     bool active() const { return stage != 0; }
+    // Keep retrying a failed latch, but release the display immediately
+    // once the final CRC part (or error status) has reached U8.
+    void latched() {
+        if (stage == 5 && index == replies) reset();
+    }
     void reset() { stage = last = 0; }
     bool respond(uint8_t cmd, uint32_t now, uint8_t &out) {
         if (active() && now - touched > 5000) reset();
         if (cmd == 0xf6) {
-            index = length = arg = 0;
+            index = replies = arg = 0;
             stage = 1;
             ack = 0x7f;
         } else if (!active()) return false;
@@ -43,18 +64,23 @@ public:
             else arg = (arg << 4) | (cmd & 15);
             ack = 0xa0 | stage;
             if (++stage == 5) {
-                Result status = request(op, arg, bytes);
+                Result status = request(op == PackedRead ? uint8_t(Read) : op, arg, bytes);
                 ack = 0x50 | status;
                 if (status == Ok) {
-                    length = op == List ? listSize : blockSize;
+                    unsigned length = op == List ? listSize : blockSize;
                     uint16_t sum = crc(bytes, length, 0xffff);
                     bytes[length++] = uint8_t(sum);
                     bytes[length++] = uint8_t(sum >> 8);
+                    replies = op == PackedRead ? length + (length + 6) / 7 : length * 2;
                 }
             }
-        } else if (stage == 5 && index < length*2 && cmd == (0x50 | (index & 1))) {
-            uint8_t b = bytes[index/2];
-            ack = (index & 1) ? (0xc0 | (b & 15)) : (0xb0 | (b >> 4));
+        } else if (stage == 5 && index < replies && cmd == (0x50 | (index & 1))) {
+            if (op == PackedRead) {
+                ack = packed(index);
+            } else {
+                uint8_t b = bytes[index/2];
+                ack = (index & 1) ? (0xc0 | (b & 15)) : (0xb0 | (b >> 4));
+            }
             ++index;
         } else {
             reset();

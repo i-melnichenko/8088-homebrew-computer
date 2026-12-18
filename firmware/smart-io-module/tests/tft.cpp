@@ -40,11 +40,11 @@ static void gpio_set_level(int p, int v) {
 
 int main() {
     auto &screen = tft::screen;
-    screen.accept(0xE4,0x96);
-    screen.accept(0xA1,0x9E);
-    screen.accept(0xC4,0x91); // yellow A on blue
+    screen.accept(0xE4,0x96, millis());
+    screen.accept(0xA1,0x9E, millis());
+    screen.accept(0xC4,0x91, millis()); // yellow A on blue
     assert(screen.page[0].ch == 'A' && screen.page[0].attr == 0x1E);
-    screen.accept(0xE4,0x97); // hide cursor
+    screen.accept(0xE4,0x97, millis()); // hide cursor
 
     for (int i = 0; i < 1000; ++i) {
         tft::step();
@@ -72,17 +72,82 @@ int main() {
     }
     assert(pos == stream.size() && clocks == 8 * pos);
     screen.clear();
-    auto put = [&](uint8_t v){ screen.accept(0x80 | (v >> 4), 0x90 | (v & 15)); };
+    auto put = [&](uint8_t v){ screen.accept(0x80 | (v >> 4), 0x90 | (v & 15), millis()); };
     for (int line = 0; line < 30; ++line) {
         put('A'+line); put(13); put(10);
     }
     assert(screen.page[0].ch == 'B' && screen.y == 29 && screen.x == 0);
     put('X'); put(8); put('Y');
     assert(screen.page[1160].ch == 'Y');
-    screen.accept(0xE2, 0x97); // x=39
+    screen.accept(0xE2, 0x97, millis()); // x=39
     put('Z');
     assert(screen.page[1159].ch == 'Z' && screen.x == 0 && screen.y == 29);
+    int first, length;
+    assert(screen.nextSpan(millis()+24, first, length));
     assert(screen.glyph(0,0) == font8x8['C'][0]);
+    // A scroll arriving during a redraw must not change its remaining rows.
+    TextScreen busy;
+    busy.clear();
+    busy.accept(0xe4, 0x97, 0);
+    for (int row = 0; row < 30; ++row)
+        for (int col = 0; col < 40; ++col)
+            busy.accept(0xc4, 0x91 + row%2, 0);
+    for (int row = 0; row < 30; ++row) {
+        assert(busy.nextSpan(row, first, length));
+        assert(first == row*40 && length == 40);
+        if (!row) busy.accept(0x80, 0x9a, 0); // LF while sending the first row
+        for (int line = 0; line < 8; ++line)
+            assert(busy.glyph(first,line) == font8x8['A'+row%2][line]);
+    }
+    for (int row = 0; row < 30; ++row) {
+        assert(busy.nextSpan(50+row, first, length));
+        assert(first == row*40 && length == 40);
+        for (int line = 0; line < 8; ++line)
+            assert(busy.glyph(first,line) == font8x8[row == 29 ? ' ' : 'B'-row%2][line]);
+    }
+    assert(!busy.nextSpan(100,first,length));
+
+    // Two scrolls spanning millis() rollover should send a single page.
+    // Ordinary typing after that page must not wait for another quiet gap.
+    TextScreen batched;
+    batched.clear();
+    const uint32_t base = UINT32_MAX - 10;
+    batched.accept(0xe4, 0x97, base-100); // hide cursor
+    batched.accept(0xe4, 0x95, base-100); // bottom row
+    while (batched.nextSpan(base-100, first, length)) {}
+    batched.accept(0x84, 0x91, base);      // A
+    batched.accept(0x80, 0x9a, base);      // LF
+    assert(!batched.nextSpan(base+15, first, length));
+    batched.accept(0x84, 0x92, base+18);   // B
+    batched.accept(0x80, 0x9a, base+20);
+    assert(!batched.nextSpan(base+43, first, length));
+    assert(batched.nextSpan(base+44, first, length) && first == 27*40 && length == 1);
+    assert(batched.nextSpan(base+45, first, length) && first == 28*40+1 && length == 1);
+    assert(!batched.nextSpan(base+46, first, length));
+    batched.accept(0x84, 0x93, base+60);
+    assert(batched.nextSpan(base+60, first, length) && first == 29*40+2);
+    assert(!batched.nextSpan(base+60, first, length));
+
+    // Constant LF traffic cannot indefinitely postpone the next frame.
+    for (unsigned ms = 0; ms <= 100; ms += 10) {
+        batched.accept(0x80, 0x9a, base+100+ms);
+        assert(!batched.nextSpan(base+100+ms, first, length));
+    }
+    assert(batched.nextSpan(base+210, first, length) && first == 16*40);
+
+    // Distant changes on the same line should not send the intervening cells.
+    TextScreen sparse;
+    sparse.clear();
+    sparse.accept(0xe4, 0x97, 0);
+    while (sparse.nextSpan(0, first, length)) {}
+    sparse.accept(0x84, 0x91, 20);
+    sparse.accept(0xe0, 0x94, 20); // three unchanged cells
+    sparse.accept(0x84, 0x92, 20);
+    sparse.accept(0xe2, 0x97, 20); // column 39
+    sparse.accept(0xc4, 0x93, 20);
+    assert(sparse.nextSpan(20, first, length) && first == 0 && length == 5);
+    assert(sparse.nextSpan(21, first, length) && first == 39 && length == 1);
+    assert(!sparse.nextSpan(22, first, length));
     // A held BOOT switch must not hang the mailbox.
     riseUs = 100000;
     tft::begin();

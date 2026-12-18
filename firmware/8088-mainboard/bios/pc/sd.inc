@@ -3,31 +3,71 @@
 SD_LIST       equ 1
 SD_MOUNT      equ 2
 SD_READ       equ 3
+SD_PACKED     equ 11
 SD_MAX        equ 16
 SD_NAME       equ 17
 SD_CATALOG    equ 1 + SD_MAX * SD_NAME
 
-; AL=outgoing strobe, AH=expected high nibble. Return AL=low nibble.
-; Stable duplicate reads, one OUT per nibble, no implicit retries on U4.
-; Preserve BX, CX, SI, DI, BP. CF on timeout. Disk commands may need
-; several seconds for card init, data strobes have a much shorter limit.
-sd_sample:
+; U4 holds the command, U8 holds the response. Acknowledge only two
+; identical samples with the expected tag. Keep the hot path in registers.
+; No new OUT on a stale read. CF=1 on timeout. Clobbers AX, DX.
+%macro SD_RECEIVE 2
+    mov al, %1
     out SMART_IO_PORT, al
-    mov [es:SD_TAG], ah
-    mov byte [es:SD_WAIT], 1
-    mov dx, 1536
-    cmp ah, 50h
-    jne .again
-    mov byte [es:SD_WAIT], 16        ; secondary bound if IRQ0 stops
-    mov dx, 0FFFFh
+    mov dx, 1535                   ; pump only after 32 consecutive stale samples
+%%again:
+    in al, SMART_IO_PORT
+    mov ah, al
+    and al, 0F0h
+    cmp al, %2
+    jne %%stale
+    in al, SMART_IO_PORT
+    cmp al, ah
+    je %%ready
+%%stale:
+    test dl, 31
+    jnz %%retry
+    call runtime_pump
+    mov ax, [es:RT_TICKS]
+    sub ax, [es:SD_START]
+    cmp ax, 18*5
+    jae %%timeout
+%%retry:
+    dec dx
+    jnz %%again
+%%timeout:
+    stc
+    ret
+%%ready:
+%endmacro
+
+; AL=data, BH preserved for receiving the CRC. CF=1 on timeout.
+sd_byte:
+    SD_RECEIVE 50h, 0B0h
+    mov bl, al
+    SD_RECEIVE 51h, 0C0h
+    and al, 0Fh
+    shl bl, 1
+    shl bl, 1
+    shl bl, 1
+    shl bl, 1
+    or al, bl
+    ret
+
+; Status can take seconds during card initialization. Keep a second
+; bound for a stopped timer. AL=last command on entry, status on return.
+sd_status_wait:
+    out SMART_IO_PORT, al
+    mov byte [es:SD_WAIT], 16
+    xor dx, dx
 .again:
     in al, SMART_IO_PORT
-    mov [es:SD_SAMPLE_BYTE], al
+    mov ah, al
     and al, 0F0h
-    cmp al, ah
+    cmp al, 50h
     jne .stale
     in al, SMART_IO_PORT
-    cmp al, [es:SD_SAMPLE_BYTE]
+    cmp al, ah
     jne .stale
     and al, 0Fh
     ret
@@ -39,7 +79,6 @@ sd_sample:
     sub ax, [es:SD_START]
     cmp ax, 18*5
     jae .timeout
-    mov ah, [es:SD_TAG]
 .retry:
     dec dx
     jnz .again
@@ -48,6 +87,37 @@ sd_sample:
 .timeout:
     stc
     ret
+
+; Same CCITT-FALSE polynomial and initial state as monitor_crc16.
+; One ROM lookup per byte, no bit-at-a-time pass over each sector.
+sd_crc_table:
+%assign sd_i 0
+%rep 256
+    %assign sd_c (sd_i << 8)
+    %rep 8
+        %if sd_c & 08000h
+            %assign sd_c ((sd_c << 1) ^ 01021h) & 0FFFFh
+        %else
+            %assign sd_c (sd_c << 1) & 0FFFFh
+        %endif
+    %endrep
+    dw sd_c
+    %assign sd_i sd_i + 1
+%endrep
+
+; Store AL and update CRC in SI. Preserve BX for packed MSBs.
+%macro SD_STORE 0
+    stosb
+    mov dx, si
+    xor al, dh
+    xor ah, ah
+    shl ax, 1
+    mov dh, dl
+    xor dl, dl
+    mov si, ax
+    xor dx, [cs:sd_crc_table + si]
+    mov si, dx
+%endmacro
 
 ; AL=op, BX=12-bit argument. CF=error, AL=status (0=transport).
 ; Validated payload is 273 bytes of directory or a 512-byte sector.
@@ -79,37 +149,38 @@ sd_request:
     mov al, bl
     and al, 0Fh
     or al, 40h
-    mov ah, 50h
-    call sd_sample
+    call sd_status_wait
     jc .error
     or al, al
     jnz .status
+    cmp byte [es:SD_OPERATION], SD_PACKED
+    je sd_packed
     mov cx, 512
     cmp byte [es:SD_OPERATION], SD_LIST
     jne .size
     mov cx, SD_CATALOG
 .size:
     mov di, PC_SECTOR
-    mov si, cx
+    mov si, 0FFFFh
 .next:
-    call .byte
+    call sd_byte
     jc .error
-    stosb
+    SD_STORE
     test cl, 15
     jnz .continue
+    cmp byte [es:BIOS_STATE_BASE + API_HOST_MODE], 0
+    je .continue
     call runtime_pump
 .continue:
     loop .next
-    call .byte
-    jc .error
-    mov bl, al
-    call .byte
+    call sd_byte
     jc .error
     mov bh, al
-    mov cx, si
-    mov si, PC_SECTOR
-    call monitor_crc16
-    cmp ax, bx
+    call sd_byte
+    jc .error
+    mov ah, al
+    mov al, bh
+    cmp ax, si
     jne .error
     clc
     ret
@@ -118,21 +189,150 @@ sd_request:
 .status:
     stc
     ret
-.byte:
-    mov ax, 0B050h
-    call sd_sample
-    jc .done
-    push cx
-    mov cl, 4
-    shl al, cl
-    pop cx
-    push ax
-    mov ax, 0C051h
-    call sd_sample
-    pop dx
-    jc .done
-    or al, dl
-.done:
+
+; Packed reads: after status 50h each 50h/51h request toggles bit 0
+; of U8. Sample twice, requesting the next part before updating CRC.
+; A group has one header containing seven MSBs, then seven low parts.
+; 512 data bytes + CRC = 73 full groups and a three-byte tail.
+%macro SD_SAMPLE 2
+%1:
+    mov dx, 1535
+%%again:
+    in al, SMART_IO_PORT
+    test al, 1
+    %2 %%stale
+    mov ah, al
+    in al, SMART_IO_PORT
+    cmp al, ah
+    je %%ready                      ; equal samples clear CF
+%%stale:
+    test dl, 31
+    jnz %%retry
+    call runtime_pump
+    mov ax, [es:RT_TICKS]
+    sub ax, [es:SD_START]
+    cmp ax, 18*5
+    jae %%timeout
+%%retry:
+    dec dx
+    jnz %%again
+%%timeout:
+    stc
+%%ready:
+    ret
+%endmacro
+SD_SAMPLE sd_odd, jz
+SD_SAMPLE sd_even, jnz
+
+; AH retains the current reply through the next OUT.
+%macro SD_PART 2
+    call %1
+    jc .error
+    mov al, %2
+    out SMART_IO_PORT, al
+%endmacro
+%macro SD_HEADER 0
+    mov al, 50h
+    out SMART_IO_PORT, al
+    SD_PART sd_odd, 51h
+    mov bl, ah
+    shr bl, 1
+%endmacro
+%macro SD_UNPACK 0
+    mov al, ah
+    shr bl, 1
+    rcr al, 1
+%endmacro
+
+sd_packed:
+    mov si, 0FFFFh
+    mov di, PC_SECTOR
+    mov cx, 73
+.group:
+    SD_HEADER
+%assign sd_n 0
+%rep 7
+%if sd_n = 6
+    call sd_even
+    jc .error
+%elif sd_n & 1
+    SD_PART sd_odd, 51h
+%else
+    SD_PART sd_even, 50h
+%endif
+    SD_UNPACK
+    SD_STORE
+%assign sd_n sd_n+1
+%endrep
+    test cl, 3
+    jnz .continue
+    cmp byte [es:BIOS_STATE_BASE + API_HOST_MODE], 0
+    je .continue
+    call runtime_pump
+.continue:
+    dec cx
+    jnz .group
+    SD_HEADER
+    SD_PART sd_even, 50h
+    SD_UNPACK
+    SD_STORE
+    SD_PART sd_odd, 51h
+    SD_UNPACK
+    mov bh, al
+    call sd_even
+    jc .error
+    SD_UNPACK
+    mov ah, al
+    mov al, bh
+    cmp ax, si
+    jne .error
+    ; The final packed reply is even. Its bit 7 (CRC bit 14) may
+    ; match the first keyboard tag. Park U8 on D5h via the reserved
+    ; video control 49h in that case. No screen state is modified.
+    test ah, 40h
+    jnz .ok
+    cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
+    je .ok
+    mov ax, 7FE4h
+    call smart_exchange
+    jc .error
+    mov ax, 0D599h
+    call smart_exchange
+    jc .error
+.ok:
+    clc
+    ret
+.error:
+    xor al, al
+    stc
+    ret
+
+; Only after relocation, reuse the monitor scratch area for read-only
+; sectors. Linear tag search avoids collisions between FAT and file data.
+SD_SLOTS equ 56
+SD_DATA equ FLASHER_BASE
+%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > RT_RING
+    %error SD cache exceeds reserved BIOS memory
+%endif
+
+; ES=runtime bank. Clobbers AX, CX, DI.
+sd_invalidate:
+    mov byte [es:SD_READ_MODE], SD_PACKED
+    mov di, SD_TAGS
+    mov cx, SD_SLOTS
+    mov ax, 0FFFFh
+    rep stosw
+    mov word [es:SD_VICTIM], 0
+    ret
+
+; ES:SI -> ES:DI. Caller saves SI, DI and CX.
+sd_copy:
+    push ds
+    push es
+    pop ds
+    mov cx, 256
+    rep movsw
+    pop ds
     ret
 
 ; AX=LBA. Caller has already checked the mount and request direction.
@@ -151,6 +351,20 @@ sd_sector:
     jae .bad
     cmp byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_PAUSED
     je .bad
+    mov ax, bx
+    mov di, SD_TAGS
+    mov cx, SD_SLOTS
+    repne scasw
+    jne .miss
+    sub di, SD_TAGS + 2
+    mov ax, di
+    xchg al, ah
+    add ax, SD_DATA
+    mov si, ax
+    mov di, PC_SECTOR
+    call sd_copy
+    jmp .ok
+.miss:
     cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
     je .request
     push bx
@@ -169,9 +383,38 @@ sd_sector:
     pop es
     pop bx
 .request:
-    mov al, SD_READ
+    push bx
+    mov al, [es:SD_READ_MODE]
     call sd_request
-    jc .failed
+    pop bx
+    jnc .received
+    ; Only explicit Invalid from a legacy module permits renegotiation.
+    ; Never retry a timeout, CRC failure or card error as another format.
+    cmp al, 6
+    jne .failed
+    cmp byte [es:SD_READ_MODE], SD_PACKED
+    jne .failed
+    mov byte [es:SD_READ_MODE], SD_READ
+    jmp .request
+.received:
+    ; Publish only a fully received and CRC-checked sector. FIFO victim is
+    ; a byte offset into the word tags, so offset * 256 indexes the data.
+    mov di, [es:SD_VICTIM]
+    mov ax, di
+    xchg al, ah
+    add ax, SD_DATA
+    push di
+    mov di, ax
+    mov si, PC_SECTOR
+    call sd_copy
+    pop di
+    mov [es:SD_TAGS + di], bx
+    add di, 2
+    cmp di, 2 * SD_SLOTS
+    jb .save
+    xor di, di
+.save:
+    mov [es:SD_VICTIM], di
     mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_READY
     cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
     jne .ok
@@ -181,6 +424,7 @@ sd_sector:
     clc
     jmp short .done
 .failed:
+    call sd_invalidate
     mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
     mov byte [es:BIOS_STATE_BASE + SMART_SETTLE], 0
 .bad:
