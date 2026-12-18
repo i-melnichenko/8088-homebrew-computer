@@ -98,7 +98,7 @@ The supported [Microsoft MS-DOS 2.0 port](../os/msdos/README.md) uses this conso
 through the board's OEM I/O layer. Its Microsoft kernel and COMMAND.COM are
 unmodified; programs requiring additional video services need further support.
 
-### INT 13h — UART floppy
+### INT 13h — virtual floppy
 
 Drive DL=0, 80 cylinders, 2 heads, 18 sectors per track, 512-byte sectors.
 
@@ -115,8 +115,11 @@ CF clears on success, sets on error. Errors: 01h unsupported, 03h write
 protected, 04h invalid CHS/count, 09h invalid destination, 80h unavailable/timeout.
 Reads require OS mode, may not wrap a 64-KiB offset, touch IVT/BDA below 0500h,
 or extend above conventional RAM. ES:DI disk-parameter tables are not implemented.
-Sector transfer is cooperative over boardctl's mounted image; requests have a
-bounded timeout. INT 19h checks the sector signature, then enters 0000:7C00 with
+Boot selects a boardctl mount or a read-only Smart IO microSD image. Both
+transports use bounded waits. For microSD the BIOS checks each sector's link
+CRC before copying it to the caller. A transport or checksum failure returns
+AH=80h. Writes return AH=03h. Keep C0h available while using this drive.
+INT 19h checks the sector signature, then enters 0000:7C00 with
 DL=0, DS=ES=SS=0, SP=7C00, DF=0 and IF=1.
 
 ## INT 14h — serial/terminal

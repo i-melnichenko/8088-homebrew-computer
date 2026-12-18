@@ -10,7 +10,7 @@ The board supports HOME8088 OS and Microsoft MS-DOS 2.0 through the same BIOS.
 Requirements: NASM, make, Python 3; Go for boardctl.
 
 ```sh
-make bios os BIOS_VERSION=dev-disk
+make bios os
 ```
 
 `build/bios.bin` is the single 32-KiB image for the 28C256 at physical
@@ -20,9 +20,9 @@ applications. HOME8088 only reads its filesystem; boardctl opens disk images
 read/write unless `--disk-readonly` is supplied. See
 [OS build, commands and memory layout](os/home8088/README.md).
 
-To use Microsoft MS-DOS 2.0, build `make bios msdos BIOS_VERSION=dev-disk` and boot
-`build/msdos20.img` instead. Both OS images use the same UART disk transport;
-see the [operating systems index](os/README.md) to choose an image.
+To use Microsoft MS-DOS 2.0, build `make bios msdos` and boot
+`build/msdos20.img`. Both images work with either boot source.
+See the [operating systems index](os/README.md) to choose an image.
 
 ## Source layout
 
@@ -57,14 +57,23 @@ remain short and must not reenter cooperative transport processing.
 
 ## Monitor
 
-The LCD menu contains Default boot, Memory check, IRQ test and Info; use the
+The LCD menu contains Boot, Memory check, IRQ test and Info. Use the
 arrow keys to scroll. IRQ test checks eight PIT channel 0 → PIC IRQ0 → CPU
 interrupts, reports PASS/TIMEOUT or missing hardware, and restores the runtime.
 Esc returns to the menu. Info includes the same POST/runtime fields as UART
 `boardctl info`, including tested RAM banks, PIC/PIT, timer and UART RX mode.
-Default boot enters
-the mounted UART floppy; without a mounted image it reports NO BOOT TARGET.
-There is no automatic countdown. Info lists board, firmware and protocol data.
+
+**Boot** opens a source menu. Both sources require RAM0 and a working IRQ0 timer.
+
+- **UART disk** is selected first. It boots a boardctl mount and works with
+  an empty Smart IO slot. Without a mount, the LCD shows NO BOOT TARGET.
+  The boardctl `--boot` option still boots directly.
+- **microSD images** requests the root directory from Smart IO on C0h.
+  Use Up/Down and Enter to boot an image as read-only A: without boardctl.
+  Esc goes back. Missing media, timeouts and invalid boot signatures leave
+  the monitor available. See [wiring and card preparation](../smart-io-module/README.md#microsd).
+
+There is no automatic countdown.
 The RAM test explicitly confirms erasure and preserves live BIOS state/stack
 while probing reserved bytes. UART tests stop when host heartbeats disappear.
 
@@ -92,7 +101,7 @@ The standard `build/bios.bin` supports UART input with or without a
 and continues servicing UART even when the module never replies.
 
 After pairing once, wake the keyboard on its saved BLE channel. Use Up/Down
-arrows, Enter and Esc in the LCD menu. To try Default boot, mount the image
+arrows, Enter and Esc in the LCD menu. To try **Boot → UART disk**, mount the image
 with the terminal command above and omit `--boot`. Keep boardctl running for
 the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
 Only pairing, diagnostics and OTA need the updated Smart IO utilities.

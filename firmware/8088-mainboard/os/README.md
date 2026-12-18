@@ -1,9 +1,11 @@
 # Operating systems
 
 HOME8088 OS and Microsoft MS-DOS 2.0 are supported operating systems for this PC.
-Both boot through the board's PC BIOS and use the UART floppy provided by
-`boardctl terminal --disk IMAGE --boot`. Images are writable by default;
-protect them with `--disk-readonly`.
+Both boot through the same PC BIOS. **Boot → microSD images** uses a
+[Smart IO card](../../smart-io-module/README.md#microsd) as a read-only
+image store. **Boot → UART disk** works without Smart IO. To boot directly
+over UART use `boardctl terminal --disk IMAGE --boot`. UART images are
+writable by default. Add `--disk-readonly` to protect them.
 
 | Target | Sources | Build | Disk image |
 | --- | --- | --- | --- |

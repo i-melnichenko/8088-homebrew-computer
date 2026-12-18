@@ -47,6 +47,13 @@ signals, `TFT_CS` and `SD_CS`. The TFT additionally uses `TFT_RST` and
 Both connectors provide **3.3 V** power. Do not connect a 5 V-only TFT or SD
 module directly to `J1` or `J2`.
 
+For the four-pin SD header on the red V1.2 display PCB, power already comes
+through the TFT wiring. Connect J2 pins 3, 4, 5 and 6 to SD_CS, SD_MOSI,
+SD_MISO and SD_SCK respectively with power off. Leave J2 pins 1 and 2 free.
+The TFT SDO pin must remain disconnected. GPIO42 also drives U8 during
+mailbox replies. Install [SD-aware firmware](../firmware/smart-io-module/README.md#microsd)
+before connecting the socket.
+
 ## I/O chip-select
 
 The PCB has no factory-selected I/O window: `JP1` and `JP2` are open solder
@@ -61,9 +68,35 @@ Do not bridge both jumpers. The selected window must not be assigned to any
 other installed module.
 
 The standard 8088 BIOS probes C0h for an optional BLE keyboard. Use JP2
-for BIOS input or keep C0h free when the module is absent. JP1 works with
+for BIOS input, TFT and microSD or keep C0h free when the module is absent. JP1 works with
 the standalone KBD5 and OTA5 utilities. See the [firmware guide](../firmware/smart-io-module/README.md)
 for the keyboard assembly configuration, pairing and OTA instructions.
+
+### Read-only disk protocol
+
+The [BIOS](../firmware/8088-mainboard/bios/pc/sd.inc) and
+[ESP32](../firmware/smart-io-module/src/sd_link.h) share the C0h latches with
+keyboard and video. Only the foreground BIOS accesses this port. Wait for
+each tagged reply before advancing. Repeated samples of the same latch
+must preserve the reply and the current position. All values below are hex.
+
+| OUT | IN | Meaning |
+| --- | --- | --- |
+| F6 | 7F | Start or restart a transaction |
+| 11, 12, 13 | A1 | List, mount by zero-based index, read by LBA |
+| 2x | A2 | Bits 11–8 of the argument, zero for list |
+| 3x | A3 | Bits 7–4 |
+| 4x | 5s | Bits 3–0, execute and return status |
+| 50, 51 | Bh, Cl | High and low nibbles of one byte, repeat per byte |
+
+Status 0 starts the data phase. Other statuses end the request. Codes 1–6
+mean card not ready, volume unavailable, empty catalog, invalid image,
+read failure and invalid request. A list returns one count byte and sixteen
+17-byte NUL-padded ASCII names. Mount returns sector zero and read returns
+one 512-byte sector. Each payload ends with CRC-16/CCITT-FALSE, low byte first.
+The next keyboard poll in video mode starts at 60h after a successful read.
+An interrupted transaction can restart with F6h or return to keyboard
+discovery with F0h. A disk failure never redirects a guest request to UART.
 
 ## Interrupt request
 

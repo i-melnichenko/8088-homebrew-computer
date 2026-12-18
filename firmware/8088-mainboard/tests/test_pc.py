@@ -38,6 +38,7 @@ class Session:
         assert self.board.transact(fw.KEYBOARD_MODE,b'\2') == b'\0\0'
         assert self.board.transact(fw.DISK_MOUNT, b'\1' if self.writable else b'') == b'\0'
         if menu:
+            assert self.board.transact(fw.KEYBOARD_EVENT,b'\r\x1c') == b'\0\0'
             assert self.board.transact(fw.KEYBOARD_EVENT,b'\r\x1c') == b'\0\1'
         else:
             assert self.board.transact(fw.DISK_BOOT) == b'\0'
@@ -204,7 +205,7 @@ class PCBootTest(unittest.TestCase):
         session.until()
         self.assertIn(b'224 KiB', session.command('mem'))
 
-    def test_one_bank_and_default_boot_menu(self):
+    def test_one_bank_and_uart_boot_menu(self):
         session = Session(mask=1)
         session.boot(menu=True)
         session.until()

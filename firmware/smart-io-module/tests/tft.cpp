@@ -8,6 +8,7 @@ enum { GPIO_MODE_INPUT, GPIO_MODE_INPUT_OUTPUT_OD };
 #define ESP_ERROR_CHECK(call) assert((call) == 0)
 static bool pin[49], enabled;
 static unsigned timeUs, clocks;
+static unsigned releasedAt, riseUs = 130;
 static uint8_t shiftReg, flags, spi;
 static std::vector<unsigned> stream;
 static unsigned millis() { return timeUs / 1000; }
@@ -15,7 +16,12 @@ static void delayMicroseconds(unsigned us) { timeUs += us; }
 static int gpio_set_direction(int p, int mode) {
     assert(p == 0 && flags == 11 && !pin[0]);
     enabled = mode == GPIO_MODE_INPUT_OUTPUT_OD;
+    if (!enabled) releasedAt = timeUs;
     return 0;
+}
+static int gpio_get_level(int p) {
+    assert(p == GPIO_NUM_0);
+    return !enabled && timeUs - releasedAt >= riseUs;
 }
 static void gpio_set_level(int p, int v) {
     if (p == 43 && v) shiftReg = (shiftReg << 1) | pin[8];
@@ -42,7 +48,7 @@ int main() {
 
     for (int i = 0; i < 1000; ++i) {
         tft::step();
-        assert(!enabled && !pin[1]);
+        assert(!enabled && !pin[1] && gpio_get_level(GPIO_NUM_0));
         // Simulate arbitrary U8 data while the TFT is deselected.
         gpio_set_level(1, 1);
         gpio_set_level(1, 0);
@@ -77,4 +83,9 @@ int main() {
     put('Z');
     assert(screen.page[1159].ch == 'Z' && screen.x == 0 && screen.y == 29);
     assert(screen.glyph(0,0) == font8x8['C'][0]);
+    // A held BOOT switch must not hang the mailbox.
+    riseUs = 100000;
+    tft::begin();
+    tft::end();
+    assert(!gpio_get_level(GPIO_NUM_0) && timeUs - releasedAt < 3000);
 }

@@ -39,7 +39,7 @@ HOME8088 OS only reads the filesystem. boardctl opens images read/write by
 default; add `--disk-readonly` to protect the host image from guest writes.
 
 Without `--boot`, `terminal --disk IMAGE` mounts the image and lets you select
-**Default boot** in the BIOS menu. Ctrl-C detaches the terminal; it does not
+**Boot → UART disk** in the BIOS menu. Ctrl-C detaches the terminal. It does not
 reboot the OS. Reconnect with `terminal --disk` and the same image, without
 `--boot`. Keep `--disk-readonly` on reconnect if it was used at mount time;
 mount permissions change only after Reset. A disk request times out if the

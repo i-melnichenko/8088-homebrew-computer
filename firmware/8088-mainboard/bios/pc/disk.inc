@@ -232,6 +232,13 @@ pc_transfer_sector:
     pop ax
     cmp byte [es:PC_MOUNTED], 1
     jne .error
+    cmp byte [es:PC_SD], 0
+    je .uart
+    cmp bl, 1
+    jne .protected
+    call sd_sector
+    jmp .complete
+.uart:
     cmp bl, 2
     jne .start
     cmp byte [es:PC_WRITABLE], 1

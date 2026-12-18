@@ -523,7 +523,7 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(struct.unpack('<I',ram[4:8])[0],256*1024)
         self.assertEqual(struct.unpack('<H',ram[8:10])[0],256)
         self.assertEqual([line[:19].strip() for line in board.screen()],
-                         ["8088 MAINBOARD","> Default boot","Memory check","IRQ test"])
+                         ["8088 MAINBOARD","> Boot","Memory check","IRQ test"])
         self.assertEqual(board.transact(0x7f),b"\1")
         raw=struct.pack('<BBBH',1,PING,99,0)
         raw+=struct.pack('<H',binascii.crc_hqx(raw,0xffff))
@@ -593,7 +593,7 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(rows[1][-1], '^')
         self.assertEqual(rows[3][:19].strip(), '> Info')
         board.key(2)
-        self.assertEqual(board.screen()[1][:19].strip(), '> Default boot')
+        self.assertEqual(board.screen()[1][:19].strip(), '> Boot')
         vector = bytes(board.cpu.mem_read(8 * 4, 4))
         flags = bytes(board.cpu.mem_read(0x8000, 1))
         rows = board.menu_irq_result()

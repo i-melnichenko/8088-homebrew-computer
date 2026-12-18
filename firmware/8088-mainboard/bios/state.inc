@@ -30,6 +30,11 @@ SMART_START_TICK      equ 01A5h       ; low word of RT_TICKS
 SMART_VIDEO           equ 01A7h       ; 40x30 negotiated at PC boot
 SMART_OFFLINE         equ 01A8h       ; suspend writes until next F5 ack
 SMART_DRAIN           equ 01A9h       ; finish pending key before video
+BOOT_ITEM             equ 01AAh
+SD_ITEM               equ 01ABh
+SD_JOB                equ 01ACh
+SD_STATUS             equ 01ADh
+SD_COUNT              equ 01AEh
 IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
 INFO_TOP              equ 01FEh       ; first visible row of the Info list
 
@@ -89,7 +94,11 @@ PAGE_NO_BOOT equ 5
 PAGE_CANCELLED equ 6
 PAGE_IRQ_TEST equ 7
 PAGE_IRQ_RESULT equ 8
-MENU_ITEMS equ 4                       ; default boot, memory, IRQ, info
+PAGE_BOOT equ 9
+PAGE_IMAGES equ 10
+PAGE_SD_BUSY equ 11
+PAGE_SD_ERROR equ 12
+MENU_ITEMS equ 4                       ; boot, memory, IRQ, info
 
 %include "uart/constants.inc"
 

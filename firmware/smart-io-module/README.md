@@ -1,7 +1,8 @@
 # Smart IO Rev. 1.0
 
 ESP32-S3 firmware for the 8088 [BIOS](../8088-mainboard/README.md).
-It provides a BLE keyboard and a 40×30 ILI9341 text console.
+It provides a BLE keyboard, a 40×30 ILI9341 text console and a read-only
+microSD floppy drive.
 
 Run commands from `firmware/smart-io-module`. Replace the example serial
 ports with your own.
@@ -25,10 +26,24 @@ Disconnect power before wiring. Leave both DevKit USB ports unplugged
 while the module is installed. Do not press BOOT in the slot.
 
 - Bridge **JP2 only** (CS6, C0h) for BIOS support. Leave D3 and D4 unpopulated.
-  Fit U2 (74HC595) for the TFT. See the [hardware guide](../../docs/smart-io-module.md).
+  Fit U2 (74HC595) for TFT or microSD. See the [hardware guide](../../docs/smart-io-module.md).
 - **The power pin order differs** between J1 and the 2.8-inch SPI TFT V1.2.
   Connect J1 pin 1 to TFT pin 2 (GND) and J1 pin 2 to TFT pin 1 (3.3 V).
   Match pins 3–8 by number. Leave J1 pins 9–10, TFT SDO and touch pins open.
+
+## microSD
+
+The V1.2 socket gets power through the TFT. Connect J2 pins 3–6 to
+`SD_CS`, `SD_MOSI`, `SD_MISO` and `SD_SCK` in that order. Leave pins 1–2
+open. Insert or remove the card only with power off.
+
+Copy complete 1,474,560-byte floppy images to the FAT32 root, for example
+`../8088-mainboard/build/home8088.img`. Use up to 16 printable ASCII
+characters per filename, including `.img`.
+
+On the LCD, select **Boot → microSD images**, choose an image with
+Up/Down and press Enter. Drive A: is read-only. With a paired keyboard
+and TFT, you can boot without boardctl.
 
 ## Pair a keyboard
 

@@ -1,17 +1,18 @@
-// Smart I/O Rev 1.0. BLE keyboard, OTA and write-only TFT. No MISO or SD.
+// Smart I/O Rev 1.0. BLE keyboard, OTA and write-only TFT. SD MISO only on J2.
 #include <Arduino.h>
 #include "driver/gpio.h"
 #include "soc/gpio_reg.h"
 #include "ota.h"
 #include "keyboard.h"
 #include "tft.h"
+#include "sd_link.h"
 
 #if !CONFIG_IDF_TARGET_ESP32S3 || !ARDUINO_USB_MODE || !ARDUINO_USB_CDC_ON_BOOT
 #error "Use ESP32-S3 hardware USB CDC. UART0 TX is U2 SRCLK."
 #endif
 
 namespace {
-// R1 keeps U2 disabled outside a synchronous TFT transfer.
+// R1 keeps U2 disabled outside a synchronous SPI transfer.
 constexpr auto controlDisable = tft::oe;
 
 // U6 drives these inputs. RESET and HLDA are active high.
@@ -51,6 +52,7 @@ uint8_t readU4() {
     return ((pins >> 4) & 0x0F) | ((pins >> 11) & 0xF0);
 }
 
+floppy::Link disk;
 bool armed = false;
 
 bool inhibited() {
@@ -61,8 +63,19 @@ bool selectedCycle() {
     return !gpio_get_level(selectN) && (!gpio_get_level(readN) || !gpio_get_level(writeN));
 }
 
+bool busReady() {
+    static bool started = false;
+    if (inhibited() || selectedCycle()) return false;
+    if (!started) {
+        floppy::begin();
+        started = true;
+    }
+    return true;
+}
+
 bool loadU8(uint8_t reply) {
     // Only drive shared MISO during the latch operation. U3 alone controls U8 /OE.
+    if (inhibited()) return false;
     for (unsigned i = 0; i < 8; ++i)
         gpio_set_level(outputPins[i], (reply >> i) & 1);
     ESP_ERROR_CHECK(gpio_set_direction(sharedMiso, GPIO_MODE_OUTPUT));
@@ -86,7 +99,7 @@ bool loadU8(uint8_t reply) {
 void otaStatus(const uint8_t ip[4], bool fallback) {
     static uint8_t previous = 0;
     uint8_t cmd = readU4();
-    if (cmd == previous || cmd < 0xB0 || cmd > 0xB9 || inhibited() || selectedCycle()) return;
+    if (cmd == previous || cmd < 0xB0 || cmd > 0xB9 || !busReady()) return;
     delay(1);
     if (cmd != readU4()) return;
     uint8_t reply = 0x5D;
@@ -112,25 +125,39 @@ void pollMailbox() {
     static bool pairingUI = false;
     static bool video = false;
     uint8_t cmd = readU4();
-    delay(1);
+    // Short, stable samples during a sector burst. Yield regularly even if
+    // the host stops halfway through a transaction.
+    static uint32_t yielded;
+    if (disk.active() && millis() - yielded < 12) delayMicroseconds(8);
+    else { delay(1); yielded = millis(); }
     // Disk boot can spend many seconds between INT 10h/16h calls.
-    if (inhibited() || (!video && previous && millis() - lastPoll > 1000)) {
+    if (inhibited() || (!video && !disk.active() && previous && millis() - lastPoll > 1000)) {
         previous = 0;
+        disk.reset();
         video = false;
         armed = false;
         keyboard::capture(false);
         return;
     }
-    if (selectedCycle() || cmd != readU4()) return;
+    if (!busReady() || cmd != readU4()) return;
+    uint8_t reply;
+    if (disk.active() || cmd == 0xF6) {
+        if (disk.respond(cmd, millis(), reply)) {
+            if (cmd != previous && loadU8(reply)) {
+                previous = cmd;
+                lastPoll = millis();
+            }
+            return;
+        }
+    }
     if (handleOta(cmd)) return;
     if (cmd == previous) return;
-    uint8_t reply;
     bool start = (cmd == 0xF1 || cmd == 0xF3 || cmd == 0xF5) && previous == 0xF0;
     const uint8_t group = cmd >> 4;
     const bool high = video && armed && (group == 8 || group == 10 || group == 12 || group == 14);
     const bool low = video && armed && group == 9 && (previous & 0x90) == 0x80;
     // Each complete video word restarts the keyboard sequence at 60h.
-    uint8_t bit = video && (previous >> 4) == 9 ? 0 : (previous ^ 1) & 1;
+    uint8_t bit = video && ((previous >> 4) == 9 || previous == 0x51) ? 0 : (previous ^ 1) & 1;
     if (cmd == 0xF0) {
         keyboard::capture(false);
         armed = false;
@@ -191,7 +218,7 @@ void setup() {
 
 void loop() {
     pollMailbox();
-    if (armed && !inhibited() && !selectedCycle()) tft::step();
+    if (armed && !disk.active() && !inhibited() && !selectedCycle()) tft::step();
     if (Serial && Serial.available()) {
         int c = Serial.read();
         if (c == 'o') ota::request();

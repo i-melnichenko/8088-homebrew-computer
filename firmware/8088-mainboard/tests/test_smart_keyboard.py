@@ -85,11 +85,11 @@ class SmartTest(fw.FirmwareTest):
         self.assertEqual(board.screen()[0].strip(), 'INFO')
         board.keys.extend(b'\x1b\x06')
         board.advance(40000)
-        self.assertEqual(board.screen()[1][:19].strip(), '> Default boot')
+        self.assertEqual(board.screen()[1][:19].strip(), '> Boot')
         for letter in b'wWsS':
             board.keys.append(letter)
             board.advance(20000)
-            self.assertEqual(board.screen()[1][:19].strip(), '> Default boot')
+            self.assertEqual(board.screen()[1][:19].strip(), '> Boot')
         self.assertEqual(board.transact(fw.PING), b'\0')
 
     def test_peek_repeated_keys_and_app_port_ownership(self):
@@ -139,7 +139,7 @@ class SmartTest(fw.FirmwareTest):
         b = session.board
         self.assertEqual(b.transact(fw.KEYBOARD_MODE, b'\2'), b'\0\0')
         self.assertEqual(b.transact(fw.DISK_MOUNT), b'\0')
-        b.keys.extend(b'\r')
+        b.keys.extend(b'\r\r')
         b.advance(50000)
         session.until()
         b.keys.extend(b'mem\r')

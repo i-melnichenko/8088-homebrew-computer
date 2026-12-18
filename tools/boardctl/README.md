@@ -58,7 +58,7 @@ changes. Add `--disk-readonly` to serve an immutable snapshot without modifying
 the file. The terminal reports the selected mode on every connection. Failure
 to open or lock a writable image is an error; there is no automatic read-only
 fallback. Terminal, keyboard and sector transfers share one connection.
-Without `--boot`, select Default boot in the BIOS menu. Boot requires RAM0 and
+Without `--boot`, select **Boot → UART disk** in the BIOS menu. Boot requires RAM0 and
 a verified PIC/PIT timer. One RAM0 chip is sufficient; 256 KiB installed gives
 224 KiB conventional RAM after the BIOS reservation.
 

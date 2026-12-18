@@ -8,16 +8,24 @@ PC_LBA equ 8014h
 PC_RECEIVED equ 8016h
 PC_ERROR equ 8018h
 PC_WRITABLE equ 8019h
+PC_SD equ 801Ah                 ; 1=read-only Smart IO image
+PC_SD_BOOT equ 801Bh            ; PC_SECTOR already holds verified boot sector
 PC_CACHE_VALID equ 8020h
 PC_CACHE_LENGTH equ 8021h
 PC_BOOT_SEQUENCE equ 8023h
 PC_BOOT_VALID equ 8024h
+SD_START equ 8026h
+SD_OPERATION equ 8028h
+SD_SAMPLE_BYTE equ 8029h
+SD_TAG equ 802Ah
+SD_WAIT equ 802Bh
 PC_CACHE_DATA equ 8200h             ; exact last DISK_DATA payload, <=125 bytes
 PC_SECTOR equ 8300h
 
 
 %include "pc/time.inc"
 %include "pc/console.inc"
+%include "pc/sd.inc"
 %include "pc/disk.inc"
 %include "pc/disk_transport.inc"
 %include "pc/boot.inc"
