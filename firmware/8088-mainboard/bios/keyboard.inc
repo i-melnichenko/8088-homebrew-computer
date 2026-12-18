@@ -1,5 +1,5 @@
-; Cooperative UART keyboard sharing. No IRQ/PIC: the ROM loop and INT 16h
-; pump frames. The BDA ring at 0040:001E..003D holds up to fifteen AX keys.
+; The ROM loop and INT 16h poll UART and Smart IO cooperatively.
+; The BDA ring at 0040:001E..003D holds up to fifteen AX keys.
 KEYBOARD_BEGIN equ 001Eh
 KEYBOARD_END equ 003Eh
 

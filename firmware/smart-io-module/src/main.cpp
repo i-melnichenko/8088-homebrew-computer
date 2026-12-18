@@ -1,0 +1,188 @@
+// Smart I/O Rev 1.0. BLE keyboard and OTA. Keep TFT and SD disconnected.
+#include <Arduino.h>
+#include "driver/gpio.h"
+#include "soc/gpio_reg.h"
+#include "ota.h"
+#include "keyboard.h"
+
+#if !CONFIG_IDF_TARGET_ESP32S3 || !ARDUINO_USB_MODE || !ARDUINO_USB_CDC_ON_BOOT
+#error "Use ESP32-S3 hardware USB CDC. UART0 TX is U2 SRCLK."
+#endif
+
+namespace {
+// U2 /OE is also BOOT. R1 holds it high. Never drive this pin.
+constexpr auto controlDisable = GPIO_NUM_0;
+constexpr auto controlLatch = GPIO_NUM_3;
+constexpr auto controlData = GPIO_NUM_8;
+constexpr auto controlClock = GPIO_NUM_43;
+
+// U6 drives these inputs. RESET and HLDA are active high.
+constexpr auto writeN = GPIO_NUM_12;
+constexpr auto readN = GPIO_NUM_13;
+constexpr auto reset = GPIO_NUM_14;
+constexpr auto hlda = GPIO_NUM_21;
+constexpr auto selectN = GPIO_NUM_38;
+
+// D0..D7 through U5 to U8. D0..D2 double as SCK, MOSI and MISO.
+constexpr gpio_num_t outputPins[] = {
+    GPIO_NUM_1, GPIO_NUM_2, GPIO_NUM_42, GPIO_NUM_41,
+    GPIO_NUM_40, GPIO_NUM_39, GPIO_NUM_45, GPIO_NUM_48
+};
+constexpr auto sharedMiso = outputPins[2];
+constexpr auto dataLatch = GPIO_NUM_46; // U8 LE, pulled down by R8
+constexpr uint64_t bitOf(gpio_num_t pin) { return 1ULL << pin; }
+
+void configure(uint64_t pins, gpio_mode_t mode, bool pullUp = false) {
+    gpio_config_t c = {};
+    c.pin_bit_mask = pins;
+    c.mode = mode;
+    c.pull_up_en = pullUp ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    c.pull_down_en = (!pullUp && mode == GPIO_MODE_INPUT)
+                         ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE;
+    ESP_ERROR_CHECK(gpio_config(&c));
+}
+
+void holdLow(gpio_num_t pin) {
+    ESP_ERROR_CHECK(gpio_set_level(pin, 0));
+    configure(bitOf(pin), GPIO_MODE_OUTPUT);
+}
+
+uint8_t readU4() {
+    // Sample all eight U7 outputs in one read. D0..3 = IO4..7, D4..7 = IO15..18.
+    const uint32_t pins = REG_READ(GPIO_IN_REG);
+    return ((pins >> 4) & 0x0F) | ((pins >> 11) & 0xF0);
+}
+
+bool armed = false;
+
+bool inhibited() {
+    return !gpio_get_level(controlDisable) || gpio_get_level(reset) || gpio_get_level(hlda);
+}
+
+bool selectedCycle() {
+    return !gpio_get_level(selectN) && (!gpio_get_level(readN) || !gpio_get_level(writeN));
+}
+
+bool loadU8(uint8_t reply) {
+    // Only drive shared MISO during the latch operation. U3 alone controls U8 /OE.
+    for (unsigned i = 0; i < 8; ++i)
+        gpio_set_level(outputPins[i], (reply >> i) & 1);
+    ESP_ERROR_CHECK(gpio_set_direction(sharedMiso, GPIO_MODE_OUTPUT));
+    delayMicroseconds(2);
+    // Best effort only. The host must also leave time between OUT and IN.
+    const bool blocked = inhibited();
+    if (blocked) armed = false;
+    const bool ready = !blocked && !selectedCycle();
+    if (ready) {
+        gpio_set_level(dataLatch, 1);
+        delayMicroseconds(2);
+        gpio_set_level(dataLatch, 0);
+        delayMicroseconds(2);
+    }
+    ESP_ERROR_CHECK(gpio_set_direction(sharedMiso, GPIO_MODE_INPUT));
+    return ready;
+}
+
+// Only available during the update window. Reply tags prevent a stale U8
+// value from being mistaken for the next IP address nibble.
+void otaStatus(const uint8_t ip[4], bool fallback) {
+    static uint8_t previous = 0;
+    uint8_t cmd = readU4();
+    if (cmd == previous || cmd < 0xB0 || cmd > 0xB9 || inhibited() || selectedCycle()) return;
+    delay(1);
+    if (cmd != readU4()) return;
+    uint8_t reply = 0x5D;
+    if (cmd == 0xB1) reply = 0x10 | fallback;
+    if (cmd >= 0xB2) {
+        uint8_t part = ip[(cmd - 0xB2) / 2];
+        reply = (cmd << 4) | ((cmd & 1) ? part & 15 : part >> 4);
+    }
+    if (loadU8(reply)) previous = cmd;
+}
+
+bool handleOta(uint8_t sample) {
+    if (!ota::command(sample)) return false;
+    if (loadU8(0xAC)) ota::request();
+    return true;
+}
+
+void pollMailbox() {
+    // U4 retains OUT until the next command. U8 retains our reply, so
+    // duplicate reads and repeated OUTs cannot dequeue an extra character.
+    static uint8_t previous = 0;
+    static uint32_t lastPoll = 0;
+    static bool pairingUI = false;
+    uint8_t cmd = readU4();
+    delay(1);
+    if (inhibited() || (previous && millis() - lastPoll > 1000)) {
+        previous = 0;
+        armed = false;
+        keyboard::capture(false);
+        return;
+    }
+    if (selectedCycle() || cmd != readU4()) return;
+    if (handleOta(cmd)) return;
+    if (cmd == previous) return;
+    uint8_t reply;
+    bool start = (cmd == 0xF1 || cmd == 0xF3) && previous == 0xF0;
+    // Every command including management advances the same one-bit sequence.
+    uint8_t bit = (previous ^ 1) & 1;
+    if (cmd == 0xF0) {
+        keyboard::capture(false);
+        armed = false;
+        reply = 0x4B;
+    } else if (start) {
+        reply = cmd == 0xF3 ? 0xC5 : 0xC2;
+    } else if (armed && cmd >= 0x60 && cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
+        reply = ((cmd & 1) << 7) | keyboard::peek();
+    } else {
+        armed = false;
+        previous = 0;
+        keyboard::capture(false);
+        return;
+    }
+    if (!loadU8(reply)) return;
+    if (start) {
+        pairingUI = cmd == 0xF3;
+        keyboard::capture(true, pairingUI);
+        armed = true;
+    } else if (armed) {
+        keyboard::consume(reply & 0x7F);
+        // Dispatch only once, after the reply was actually latched.
+        const char commands[] = " sd123456789";
+        if (cmd >= 0x62) keyboard::console(commands[(cmd - 0x60) / 2]);
+    }
+    previous = cmd;
+    lastPoll = millis();
+}
+} // namespace
+
+void setup() {
+    configure(bitOf(controlDisable), GPIO_MODE_INPUT, true);
+    holdLow(controlLatch);
+    holdLow(controlData);
+    holdLow(controlClock);
+    holdLow(dataLatch);
+
+    // With no U6 attached, RESET and HLDA read high and inhibit U8.
+    configure(bitOf(reset) | bitOf(hlda) | bitOf(writeN) | bitOf(readN) | bitOf(selectN),
+              GPIO_MODE_INPUT, true);
+    configure((0xFULL << 4) | (0xFULL << 15), GPIO_MODE_INPUT);
+    for (auto pin : outputPins) {
+        if (pin == sharedMiso) configure(bitOf(pin), GPIO_MODE_INPUT);
+        else holdLow(pin);
+    }
+    Serial.begin(115200);
+    Serial.setTxTimeoutMs(20);
+    ota::bootIfRequested(otaStatus);
+    keyboard::begin();
+}
+
+void loop() {
+    pollMailbox();
+    if (Serial && Serial.available()) {
+        int c = Serial.read();
+        if (c == 'o') ota::request();
+        else keyboard::console(c);
+    }
+}

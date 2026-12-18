@@ -41,6 +41,7 @@ monitor_loop:
     jc .idle
     call monitor_dispatch
 .idle:
+    call smart_keyboard_step
     call keyboard_menu_step
     test al, al
     jnz pc_boot

@@ -84,6 +84,19 @@ separately, including framing version 1, so older installed BIOS can be updated.
 See [boardctl](../../tools/boardctl/README.md) and the
 [wire specification](../../docs/uart-protocol.md).
 
+### Optional BLE keyboard
+
+The standard `build/bios.bin` supports UART input with or without a
+[Smart IO module](../smart-io-module/README.md). Reserve C0h for Smart IO
+(JP2 / CS6) or leave it unused. The BIOS writes F0h there during discovery
+and continues servicing UART even when the module never replies.
+
+After pairing once, wake the keyboard on its saved BLE channel. Use Up/Down
+arrows, Enter and Esc in the LCD menu. To try Default boot, mount the image
+with the terminal command above and omit `--boot`. Keep boardctl running for
+the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
+Only pairing, diagnostics and OTA need the updated Smart IO utilities.
+
 ## BIOS and OS boundary
 
 [The BIOS API](docs/bios-api.md) supplies standard PC-style interrupts plus

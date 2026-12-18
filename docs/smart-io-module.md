@@ -60,6 +60,11 @@ jumpers. Before installing the module, bridge exactly one jumper.
 Do not bridge both jumpers. The selected window must not be assigned to any
 other installed module.
 
+The standard 8088 BIOS probes C0h for an optional BLE keyboard. Use JP2
+for BIOS input or keep C0h free when the module is absent. JP1 works with
+the standalone KBD5 and OTA5 utilities. See the [firmware guide](../firmware/smart-io-module/README.md)
+for the keyboard assembly configuration, pairing and OTA instructions.
+
 ## Interrupt request
 
 The PCB has no factory-selected interrupt: `JP3` and `JP4` are open solder

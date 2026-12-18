@@ -1,0 +1,5 @@
+.pio/
+host/build/
+.vscode/*
+!.vscode/extensions.json
+.ota/

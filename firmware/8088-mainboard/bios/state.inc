@@ -22,6 +22,11 @@ SCREEN_COMMAND        equ 0197h
 MEM_OK                equ 0198h       ; uint32 successful byte verifications
 MEM_BAD               equ 019Ch       ; uint32 failed byte verifications
 MEM_BLOCK             equ 01A0h       ; most recently processed 16-byte block
+; Cleared in monitor_ready, copied with the state page at PC boot.
+SMART_PHASE           equ 01A2h       ; 0=start, FFh=owned by app, else last OUT
+SMART_RETRIES         equ 01A3h
+SMART_SETTLE          equ 01A4h
+SMART_START_TICK      equ 01A5h       ; low word of RT_TICKS
 IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
 INFO_TOP              equ 01FEh       ; first visible row of the Info list
 

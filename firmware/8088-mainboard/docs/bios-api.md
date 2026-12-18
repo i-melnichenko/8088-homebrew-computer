@@ -142,6 +142,15 @@ ASCII scan codes where known; raw ANSI sequences are not decoded by BIOS.
 Both blocking/peek calls process framed transport requests. IRQ4 collects bytes
 but does not parse commands. Long computation must call BIOS between slices.
 
+The monitor and AH=00h/01h also poll optional Smart IO at C0h (CS6).
+Keep this address free when Smart IO is absent. Detection writes F0h,
+expects 4Bh, then requests keyboard input with F1h and expects C2h.
+The BIOS alternates 60h/61h and checks bit 7 of each reply against bit 0
+of the command. No IRQ, OS driver or wait for module startup is required.
+UART and Smart IO share the BDA ring. A pending key takes priority over
+reading another Smart IO reply. Navigation and F1–F10 return AL=0 with
+the PC scan in AH. Only Up and Down move the menu selection.
+
 ## INT 60h — board services
 
 Success clears CF, failure sets CF/AH=86h, except AH=09h uses its own errors.
@@ -160,6 +169,13 @@ Other flags/registers are preserved except documented outputs.
 | 08h | CX=milliseconds | Wait/pump host; AX=0 hardware, 1 approximate software |
 | 09h | DS:SI=buffer, CX=count | AX=accepted bytes, DX=0 success/1 timeout-detach/2 offset wrap; CF=error |
 | 0Ah | none | AX=host mode 0/1/2, DX=1 LCD support (not detected presence) |
+| 0Bh | BX=5349h, DX=00C0h, AL=1 or 0 | Suspend or resume BIOS polling of Smart IO, registers preserved on success |
+
+Before direct I/O to C0h, use AL=1 to stop BIOS polling and send F2h.
+INT 16h remains available for UART events. Call AL=0 on every exit path
+to restart discovery. This service controls polling even if the slot is
+empty. It has no nesting count. Older ROMs without polling return CF=1,
+AH=86h. The API revision and AH=00h capability bits are unchanged.
 
 LCD coordinates are zero based, row 0..3, column 0..19. Strings truncate/pad
 rows; glyphs use the low five bits. The fixed-delay write-only LCD driver works

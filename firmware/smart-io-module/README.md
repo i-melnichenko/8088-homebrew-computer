@@ -1,0 +1,65 @@
+# Smart IO Rev. 1.0
+
+ESP32-S3 firmware for the 8088 [BIOS](../8088-mainboard/README.md).
+It provides a BLE keyboard.
+
+Run commands from `firmware/smart-io-module`. Replace the example serial
+ports with your own.
+
+## Flash over USB
+
+Power off the 8088. Remove the DevKit and connect its native USB port.
+Install PlatformIO, Python 3 and OpenSSL.
+
+```sh
+python3 ota.py wifi  # Optional. Configure 2.4 GHz Wi-Fi for updates.
+pio run -e n16r8 -t upload --upload-port /dev/cu.usbmodem21201
+```
+
+Back up `.ota/` privately. Losing it requires reflashing over USB.
+Both `.ota/` and `.pio/build/` contain secrets.
+
+## Install
+
+Disconnect power before wiring. Leave both DevKit USB ports unplugged
+while the module is installed. Do not press BOOT in the slot.
+
+- Bridge **JP2 only** (CS6, C0h) for BIOS support. Leave D3 and D4 unpopulated.
+  See the [hardware guide](../../docs/smart-io-module.md).
+
+## Pair a keyboard
+
+For pairing and updates, boot the Smart IO utilities image
+over the mainboard UART. This keeps C0h free for the utilities. The build requires
+Make, NASM, Python 3 and Go.
+
+```sh
+make -C host
+go -C ../../tools/boardctl build -o boardctl ./cmd
+../../tools/boardctl/boardctl -port /dev/cu.usbserial-0001 terminal \
+  --disk host/build/smart.img --disk-readonly --boot
+```
+
+1. Enter `RUN KBD` in boardctl and put the BLE keyboard in pairing mode.
+2. Press Tab in boardctl and select the keyboard by its number. If prompted,
+   type the passkey on the BLE keyboard and press Enter.
+3. Type a few letters to test input. Wait for `Keyboard saved`, then press
+   Esc. The keyboard reconnects automatically on subsequent boots.
+
+If using JP1 (CS5, A0h) instead of JP2,
+only `RUN KBD5` and `RUN OTA5` are available through that port.
+
+## Update over Wi-Fi
+
+Enter `RUN OTA` in HOME8088 over UART. At `OTA ready`, run the following
+command in a second terminal within five minutes.
+
+```sh
+pio run -t ota
+```
+
+If the board starts its fallback access point, run `python3 ota.py ap` to
+get the credentials, join that network and run
+`SMART_IO_HOST=192.168.4.1 pio run -t ota`.
+
+Keep power on until the ESP32 restarts, then press Space in boardctl.
