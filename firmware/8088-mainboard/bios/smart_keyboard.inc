@@ -3,6 +3,8 @@
 ; ES = relocated BIOS state, DS = ROM. Clobbers AX/BX/CX/DX/SI and flags.
 SMART_IO_PORT equ 0C0h
 SMART_IDLE    equ 00h
+SMART_READY   equ 0FEh               ; video ack, next keyboard request = 60h
+SMART_DISPLAY equ 0F5h
 SMART_PAUSED  equ 0FFh
 SMART_HELLO   equ 0F0h
 SMART_TEXT    equ 0F1h
@@ -11,11 +13,21 @@ SMART_POLL    equ 60h
 SMART_TRIES   equ 192
 SMART_TICKS   equ 4                  ; about 220 ms on boards with IRQ0
 
+smart_keyboard_drain:
+    mov byte [es:SMART_DRAIN], 1
+    call smart_poll_link
+    mov byte [es:SMART_DRAIN], 0
+    ret
+
 smart_keyboard_step:
     cmp byte [es:SMART_PHASE], SMART_PAUSED
     je .return
     call keyboard_peek               ; keep a pending AX key stable for AH=01
     jnc .return
+    jmp short smart_poll_link
+.return:
+    ret
+smart_poll_link:
     cmp byte [es:SMART_SETTLE], 0
     je .sample
     dec byte [es:SMART_SETTLE]
@@ -25,6 +37,8 @@ smart_keyboard_step:
     mov bl, [es:SMART_PHASE]
     test bl, bl
     jz .hello
+    cmp bl, SMART_READY
+    je .poll
     in al, SMART_IO_PORT
     mov ah, al
     in al, SMART_IO_PORT
@@ -35,6 +49,9 @@ smart_keyboard_step:
     cmp bl, SMART_TEXT
     je .text_reply
 
+    cmp bl, SMART_DISPLAY
+    je .display_reply
+
     ; The response tag must echo the alternating command bit. Never
     ; consume an old latch value twice, even if both keys are identical.
     rol ah, 1
@@ -44,6 +61,11 @@ smart_keyboard_step:
     and al, 7Fh
     cmp al, 7Fh                      ; floating FFh
     je .stale
+    cmp byte [es:SMART_DRAIN], 0
+    je .keep_polling
+    mov byte [es:SMART_PHASE], SMART_READY
+    jmp smart_key_enqueue
+.keep_polling:
     push ax
     mov al, bl
     xor al, 1
@@ -53,11 +75,21 @@ smart_keyboard_step:
 .hello_reply:
     cmp al, 4Bh
     jne .absent
+    mov al, SMART_DISPLAY
+    cmp byte [es:SMART_VIDEO], 0
+    jne .send
     mov al, SMART_TEXT               ; no UI messages, device names or PINs
     jmp short .send
+.display_reply:
+    cmp al, 0D5h
+    jne .stale
+    mov byte [es:SMART_OFFLINE], 0
+    mov byte [es:SMART_PHASE], SMART_READY
+    ret
 .text_reply:
     cmp al, 0C2h
     jne .stale
+.poll:
     mov al, SMART_POLL
     jmp short .send
 .absent:

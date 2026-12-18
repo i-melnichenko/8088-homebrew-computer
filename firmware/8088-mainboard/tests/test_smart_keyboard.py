@@ -163,3 +163,105 @@ class SmartTest(fw.FirmwareTest):
         session.board.keys.extend(b'ver\r')
         self.assertIn(b'MS-DOS Version  2.00', session.wait_output(b'A>', start))
         self.assertFalse(session.board.absent_accesses)
+
+
+class VideoBoard(SmartBoard):
+    """Model the F5 extension with delayed U8 and independently decoded words."""
+    def __init__(self, *args, **kwargs):
+        self.words = []
+        self.pending = None
+        super().__init__(*args, **kwargs)
+
+    def output(self, cpu, port, size, value, user):
+        if port != 0xc0 or not self.online:
+            return super().output(cpu, port, size, value, user)
+        if value == 0xf5 and self.mode == 'hello':
+            self.mode, self.pending, self.next_cmd = 'video', None, 0x60
+            reply = 0xd5
+        elif self.mode == 'video' and value >> 4 in (8, 10, 12, 14):
+            assert self.pending is None
+            self.pending = value
+            reply = 0x7f
+        elif self.mode == 'video' and value >> 4 == 9:
+            assert self.pending is not None
+            self.words.append((self.pending >> 4, (self.pending & 15)*16 + (value & 15)))
+            self.pending, self.next_cmd = None, 0x60
+            reply = 0xd5
+        elif self.mode == 'video' and value in (0x60, 0x61):
+            assert self.pending is None and self.next_cmd == value
+            self.next_cmd ^= 1
+            reply = ((value & 1) << 7) | (self.keys.popleft() if self.keys else 0)
+        else:
+            return super().output(cpu, port, size, value, user)
+        self.commands.append(value)
+        self.previous, self.reply, self.stale = self.reply, reply, 3
+
+    def text(self):
+        return bytes(v for op, v in self.words if op == 8)
+
+
+@patch.object(fw, 'Board', VideoBoard)
+class VideoTest(unittest.TestCase):
+    def test_video_keyboard_fat12_and_dropout(self):
+        s = pc.Session()
+        b = s.board
+        s.boot()
+        self.assertIn(b'HOME8088', s.until())
+        self.assertEqual(bytes(b.cpu.mem_read(0x449, 5)), b'\1\x28\0\x60\x09')
+        self.assertEqual(bytes(b.cpu.mem_read(0x484, 1)), b'\x1d')
+        self.assertIn(b'HOME8088 OS 0.1', b.text())
+        b.keys.extend(b'mem\r')
+        self.assertIn(b'224 KiB', s.until())
+        self.assertIn(b'MEM\r\n224 KiB', b.text())
+        b.online = False
+        b.mode = None
+        self.assertIn(b'CITY.COM', s.command('DIR'))
+        b.advance(180000)
+        b.online = True
+        b.keys.extend(b'help\r')
+        self.assertIn(b'RUN name', s.until(limit=800))
+        self.assertIn(b'RUN name', b.text())
+
+    def test_attributes_and_position(self):
+        prog = pc.com("""
+            mov ah, 0fh
+            int 10h
+            cmp ax, 2801h
+            jne .fail
+            xor bx, bx
+            mov dx, 1d26h
+            mov ah, 2
+            int 10h
+            mov ax, 09dbh
+            mov bl, 0e1h
+            mov cx, 3
+            int 10h
+            mov ah, 3
+            int 10h
+            cmp dx, 1d26h
+            jne .fail
+            mov ax, 0e21h
+            int 10h
+        .fail:
+            ret
+        """)
+        image = pc.image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
+            fw.BIOS.with_name('os-kernel.bin').read_bytes(), [('SHOW.COM', prog)])
+        s = pc.Session(image)
+        s.boot()
+        s.until()
+        self.assertIn(b'!', s.command('RUN SHOW'))
+        words = s.board.words
+        start = words.index((14,38))
+        self.assertEqual(words[start:start+9], [(14,38),(14,69),(10,225),
+            (12,219),(12,219),(10,7),(14,38),(14,69),(8,33)])
+
+    @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
+    def test_dos_video(self):
+        s = DOSSession(IMAGE.read_bytes())
+        s.boot()
+        s.wait_output(b'MS-DOS Version  2.00\r\n\r\nA>')
+        self.assertIn(b'MS-DOS Version  2.00', s.board.text())
+        s.board.keys.extend(b'ver\r')
+        s.wait_output(b'A>', len(s.output))
+        self.assertGreaterEqual(s.board.text().count(b'MS-DOS Version  2.00'), 2)

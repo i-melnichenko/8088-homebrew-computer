@@ -27,6 +27,9 @@ SMART_PHASE           equ 01A2h       ; 0=start, FFh=owned by app, else last OUT
 SMART_RETRIES         equ 01A3h
 SMART_SETTLE          equ 01A4h
 SMART_START_TICK      equ 01A5h       ; low word of RT_TICKS
+SMART_VIDEO           equ 01A7h       ; 40x30 negotiated at PC boot
+SMART_OFFLINE         equ 01A8h       ; suspend writes until next F5 ack
+SMART_DRAIN           equ 01A9h       ; finish pending key before video
 IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
 INFO_TOP              equ 01FEh       ; first visible row of the Info list
 

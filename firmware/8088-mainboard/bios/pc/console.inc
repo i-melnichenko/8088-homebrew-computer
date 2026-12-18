@@ -28,15 +28,29 @@ pc_video:
     cmp ah, 02h
     je .set_cursor
     cmp ah, 01h
-    je .ok
+    je .shape
+    cmp ah, 09h
+    je .repeat
     jmp api_error
 .mode:
-    mov word [ss:bp - 2], 5003h
+    mov ax, 5003h
+    cmp byte [es:SMART_VIDEO], 0
+    je .report
+    mov ax, (TFT_COLS << 8) | 1
+.report:
+    mov [ss:bp - 2], ax
     mov byte [ss:bp - 3], 0
     jmp api_return
 .clear:
-    cmp al, 3
+    cmp al, 3                      ; existing OS clear-screen request
+    je .reset
+    cmp al, 1
     jne api_error
+    cmp byte [es:SMART_VIDEO], 0
+    je api_error
+.reset:
+    mov ax, (TFT_CONTROL << 8) | TFT_CLEAR
+    call smart_video_send
     call pc_lcd_status
     mov si, pc_clear
     call pc_print_rom
@@ -54,13 +68,15 @@ pc_video:
 .set_cursor:
     test bh, bh
     jnz api_error
-    cmp dh, 25
-    jae api_error
-    cmp dl, 80
-    jae api_error
     xor ax, ax
     mov ds, ax
+    cmp dh, [0484h]
+    ja api_error
+    cmp dl, [044Ah]
+    jae api_error
+    call smart_video_position
     mov [0450h], dx
+.uart_cursor:
     push dx
     mov al, 27
     call pc_putc
@@ -81,7 +97,58 @@ pc_video:
     call pc_putc
 .ok:
     jmp api_return
+.shape:
+    mov ax, (TFT_CONTROL << 8) | TFT_HIDE
+    test ch, 20h
+    jnz .visibility
+    inc al
+.visibility:
+    call smart_video_send
+    jmp api_return
+
+; AH=09, page zero. Write CP437 cells with a full foreground/background
+; attribute, clip at end of page and restore the cursor on both outputs.
+.repeat:
+    cmp byte [es:SMART_VIDEO], 0
+    je api_error
+    test bh, bh
+    jnz api_error
+    or cx, cx
+    jz .ok
+    xor dx, dx
+    mov ds, dx
+    mov dx, [0450h]
+    push dx
+    mov ah, TFT_ATTR
+    mov al, bl
+    call smart_video_send
+    mov al, [ss:bp - 2]
+    mov ah, TFT_LITERAL
+.next:
+    call smart_video_send
+    cmp al, 32
+    jb .glyph
+    call pc_putc
+.glyph:
+    inc dl
+    cmp dl, TFT_COLS
+    jb .more
+    xor dl, dl
+    inc dh
+    cmp dh, TFT_ROWS
+    jae .restored
+.more:
+    loop .next
+.restored:
+    mov ax, (TFT_ATTR << 8) | 7
+    call smart_video_send
+    pop dx
+    call smart_video_position
+    jmp .uart_cursor
+
 .putc:
+    mov ah, TFT_TEXT
+    call smart_video_send
     call pc_putc
     xor dx, dx
     mov ds, dx
@@ -92,10 +159,15 @@ pc_video:
     je .lf
     cmp al, 8
     je .bs
+    cmp al, 7
+    je .save
+    cmp byte [es:SMART_VIDEO], 0
+    jne .advance
     cmp al, 32
     jb .save
+.advance:
     inc dl
-    cmp dl, 80
+    cmp dl, [044Ah]
     jb .save
 .cr:
     xor dl, dl
@@ -103,9 +175,9 @@ pc_video:
     je .save
 .lf:
     inc dh
-    cmp dh, 25
-    jb .save
-    mov dh, 24
+    cmp dh, [0484h]
+    jbe .save
+    mov dh, [0484h]
     jmp .save
 .bs:
     test dl, dl
@@ -154,6 +226,10 @@ pc_lcd_status:
     call lcd_write_line
     mov al, LCD_LINE2
     mov si, pc_lcd_console
+    cmp byte [es:SMART_VIDEO], 0
+    je .console
+    mov si, pc_lcd_video
+.console:
     call lcd_write_line
     mov si, pc_lcd_disk_readonly
     RUNTIME_ENTER
@@ -171,6 +247,7 @@ pc_lcd_status:
     pop ax
     ret
 pc_lcd_title: db 'OPERATING SYSTEM', 0
+pc_lcd_video: db 'TFT + UART 40X30', 0
 pc_lcd_console: db 'UART CONSOLE 80X25', 0
 pc_lcd_disk_readonly: db 'DISK A: READ ONLY', 0
 pc_lcd_disk_writable: db 'DISK A: READ/WRITE', 0

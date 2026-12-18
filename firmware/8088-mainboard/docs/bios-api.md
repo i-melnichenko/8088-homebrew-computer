@@ -66,20 +66,31 @@ Timer/UART ISRs preserve registers and never parse frames or write LCD. INT 1Ch
 hooks must remain short and must not reenter cooperative UART processing.
 Programs must not reprogram BIOS-owned PIC/PIT/UART or IVT hardware-IRQ entries.
 
-### INT 10h — UART text console in OS mode
+### INT 10h — OS text console
 
-Mode 3 has a logical 80×25 page zero. Output is transmitted through UART;
-there is no B800:0000 video memory, complete CGA API or attribute framebuffer.
+Mode 3 has a logical 80×25 page zero. After reading the boot sector the
+BIOS negotiates F0h/4Bh and F5h/D5h with optional Smart IO at C0h.
+If supported, mode 1 provides a 40×30 page with 8×8 CP437 characters.
+The ESP32 holds character and attribute memory. BDA 0449h, 044Ah, 044Ch,
+0450h and 0484h reflect the logical mode, columns, page size, cursor and
+last row. UART remains a text mirror with its own terminal wrapping.
+There is no B800:0000 memory or full CGA emulation.
 LCD is a separate board display and shows OS/disk status by default.
 
 | AH | Inputs | Result |
 | --- | --- | --- |
-| 00h | AL=3 | Clear/home UART terminal; restore LCD OS status |
-| 01h | cursor shape | Accepted, no physical cursor-shape emulation |
-| 02h | BH=0, DH=row 0..24, DL=column 0..79 | Set cursor using ANSI |
+| 00h | AL=3, also AL=1 in TFT mode | Clear/home selected console and UART, restore LCD OS status, keep negotiated size |
+| 01h | cursor shape | CH bit 5 hides the TFT underline cursor, shape fixed |
+| 02h | BH=0, DH=row, DL=column | Set cursor within page, ANSI positioning on UART |
 | 03h | page zero | DX=logical cursor, CX=0607h |
-| 0Eh | AL=character | Teletype output, track CR/LF/BS/wrap |
-| 0Fh | none | AX=5003h, BH=0 |
+| 09h | BH=0, AL=CP437, BL=attribute, CX=count | TFT mode only. Repeat without moving cursor, clipped at page end. Low nibble foreground, high nibble background. UART omits color and control glyphs |
+| 0Eh | AL=character | Teletype output, track CR/LF/BS/wrap, scroll at bottom |
+| 0Fh | none | AX=5003h or 2801h, BH=0 |
+
+During direct C0h ownership (INT 60h/0Bh) the UART continues to carry
+output. After a timeout, INT 16h polling reestablishes communication.
+The logical dimensions remain stable until reboot. Missing output is
+not replayed. See the [wire format](../../smart-io-module/README.md).
 
 Before OS boot, the BIOS monitor's LCD text backend is 20×4 custom mode 7Fh.
 Applications use INT 60h LCD functions independently of the UART console.

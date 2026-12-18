@@ -1,20 +1,18 @@
-// Smart I/O Rev 1.0. BLE keyboard and OTA. Keep TFT and SD disconnected.
+// Smart I/O Rev 1.0. BLE keyboard, OTA and write-only TFT. No MISO or SD.
 #include <Arduino.h>
 #include "driver/gpio.h"
 #include "soc/gpio_reg.h"
 #include "ota.h"
 #include "keyboard.h"
+#include "tft.h"
 
 #if !CONFIG_IDF_TARGET_ESP32S3 || !ARDUINO_USB_MODE || !ARDUINO_USB_CDC_ON_BOOT
 #error "Use ESP32-S3 hardware USB CDC. UART0 TX is U2 SRCLK."
 #endif
 
 namespace {
-// U2 /OE is also BOOT. R1 holds it high. Never drive this pin.
-constexpr auto controlDisable = GPIO_NUM_0;
-constexpr auto controlLatch = GPIO_NUM_3;
-constexpr auto controlData = GPIO_NUM_8;
-constexpr auto controlClock = GPIO_NUM_43;
+// R1 keeps U2 disabled outside a synchronous TFT transfer.
+constexpr auto controlDisable = tft::oe;
 
 // U6 drives these inputs. RESET and HLDA are active high.
 constexpr auto writeN = GPIO_NUM_12;
@@ -25,7 +23,7 @@ constexpr auto selectN = GPIO_NUM_38;
 
 // D0..D7 through U5 to U8. D0..D2 double as SCK, MOSI and MISO.
 constexpr gpio_num_t outputPins[] = {
-    GPIO_NUM_1, GPIO_NUM_2, GPIO_NUM_42, GPIO_NUM_41,
+    tft::clockPin, tft::mosi, GPIO_NUM_42, GPIO_NUM_41,
     GPIO_NUM_40, GPIO_NUM_39, GPIO_NUM_45, GPIO_NUM_48
 };
 constexpr auto sharedMiso = outputPins[2];
@@ -112,10 +110,13 @@ void pollMailbox() {
     static uint8_t previous = 0;
     static uint32_t lastPoll = 0;
     static bool pairingUI = false;
+    static bool video = false;
     uint8_t cmd = readU4();
     delay(1);
-    if (inhibited() || (previous && millis() - lastPoll > 1000)) {
+    // Disk boot can spend many seconds between INT 10h/16h calls.
+    if (inhibited() || (!video && previous && millis() - lastPoll > 1000)) {
         previous = 0;
+        video = false;
         armed = false;
         keyboard::capture(false);
         return;
@@ -124,19 +125,26 @@ void pollMailbox() {
     if (handleOta(cmd)) return;
     if (cmd == previous) return;
     uint8_t reply;
-    bool start = (cmd == 0xF1 || cmd == 0xF3) && previous == 0xF0;
-    // Every command including management advances the same one-bit sequence.
-    uint8_t bit = (previous ^ 1) & 1;
+    bool start = (cmd == 0xF1 || cmd == 0xF3 || cmd == 0xF5) && previous == 0xF0;
+    const uint8_t group = cmd >> 4;
+    const bool high = video && armed && (group == 8 || group == 10 || group == 12 || group == 14);
+    const bool low = video && armed && group == 9 && (previous & 0x90) == 0x80;
+    // Each complete video word restarts the keyboard sequence at 60h.
+    uint8_t bit = video && (previous >> 4) == 9 ? 0 : (previous ^ 1) & 1;
     if (cmd == 0xF0) {
         keyboard::capture(false);
         armed = false;
+        video = false;
         reply = 0x4B;
     } else if (start) {
-        reply = cmd == 0xF3 ? 0xC5 : 0xC2;
+        reply = cmd == 0xF5 ? 0xD5 : cmd == 0xF3 ? 0xC5 : 0xC2;
+    } else if (high || low) {
+        reply = high ? 0x7F : 0xD5;
     } else if (armed && cmd >= 0x60 && cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
         reply = ((cmd & 1) << 7) | keyboard::peek();
     } else {
         armed = false;
+        video = false;
         previous = 0;
         keyboard::capture(false);
         return;
@@ -144,8 +152,11 @@ void pollMailbox() {
     if (!loadU8(reply)) return;
     if (start) {
         pairingUI = cmd == 0xF3;
+        video = cmd == 0xF5;
         keyboard::capture(true, pairingUI);
         armed = true;
+    } else if (high || low) {
+        if (low) tft::screen.accept(previous, cmd);
     } else if (armed) {
         keyboard::consume(reply & 0x7F);
         // Dispatch only once, after the reply was actually latched.
@@ -159,9 +170,9 @@ void pollMailbox() {
 
 void setup() {
     configure(bitOf(controlDisable), GPIO_MODE_INPUT, true);
-    holdLow(controlLatch);
-    holdLow(controlData);
-    holdLow(controlClock);
+    holdLow(tft::latch);
+    holdLow(tft::serial);
+    holdLow(tft::shift);
     holdLow(dataLatch);
 
     // With no U6 attached, RESET and HLDA read high and inhibit U8.
@@ -180,6 +191,7 @@ void setup() {
 
 void loop() {
     pollMailbox();
+    if (armed && !inhibited() && !selectedCycle()) tft::step();
     if (Serial && Serial.available()) {
         int c = Serial.read();
         if (c == 'o') ota::request();

@@ -65,6 +65,7 @@ ram_detected:
 %include "uart/protocol.inc"
 %include "keyboard.inc"
 %include "smart_keyboard.inc"
+%include "smart_video.inc"
 %include "uart/keyboard.inc"
 %include "uart/memory_read.inc"
 %include "uart/memory_write.inc"

@@ -84,7 +84,7 @@ separately, including framing version 1, so older installed BIOS can be updated.
 See [boardctl](../../tools/boardctl/README.md) and the
 [wire specification](../../docs/uart-protocol.md).
 
-### Optional BLE keyboard
+### Optional BLE keyboard and TFT
 
 The standard `build/bios.bin` supports UART input with or without a
 [Smart IO module](../smart-io-module/README.md). Reserve C0h for Smart IO
@@ -96,6 +96,16 @@ arrows, Enter and Esc in the LCD menu. To try Default boot, mount the image
 with the terminal command above and omit `--boot`. Keep boardctl running for
 the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
 Only pairing, diagnostics and OTA need the updated Smart IO utilities.
+
+At disk boot the ROM checks for Smart IO video support. A compatible ESP32
+enables a 40×30 text page on the ILI9341, with 8×8 CP437 characters and
+16 foreground and background colors. The BIOS menu stays on the 20×4 LCD.
+INT 10h output reaches the TFT and UART. Without video support the UART
+console remains 80×25. Direct B800h writes are unsupported.
+
+To check the palette, run `make -C firmware/smart-io-module/host` from the
+repository root, boot its `build/smart.img` via boardctl and type `RUN VIDEO`.
+See [INT 10h](docs/bios-api.md) for mode, cursor and attribute services.
 
 ## BIOS and OS boundary
 
