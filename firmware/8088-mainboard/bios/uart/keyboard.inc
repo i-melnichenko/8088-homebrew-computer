@@ -72,10 +72,30 @@ keyboard_reply:
     mov cx, 2
     jmp monitor_reply_data
 
-; Called only from INT 16h. Preserve the interrupt handler's BP frame and
-; working registers: the protocol decoder/reply uses BP and both buffers.
+; ES=BIOS state. IRQ4 already buffers incoming bytes. An empty ring
+; cannot complete a frame, so skip the decoder on ordinary text output.
+; Polling UARTs and overrun recovery still use the full receive path.
 host_poll:
     push ax
+    push es
+    mov ax, es
+    sub ax, RAM_SEGMENT
+    mov es, ax
+    test byte [es:RT_FLAGS], RT_UART
+    jz .receive
+    cmp byte [es:RT_PAUSED], 0
+    jne .receive
+    cmp byte [es:RT_LOST], 0
+    jne .receive
+    mov al, [es:RT_TAIL]
+    cmp al, [es:RT_HEAD]
+    jne .receive
+    pop es
+    pop ax
+    ret
+.receive:
+    pop es
+    ; Preserve the caller's BP frame and all working registers.
     push bx
     push cx
     push dx

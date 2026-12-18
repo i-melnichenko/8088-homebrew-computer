@@ -205,13 +205,55 @@ pc_print_rom:
 .done:
     ret
 
-; AL byte, preserve all registers. Framed TX retains its bounded backpressure.
+; AL byte, ES=BIOS state. Avoid entering the full interrupt handler
+; twice per character. Preserve INT 14h hooks and its timeout paths.
 pc_putc:
     push ax
     push dx
+    push ds
+    xor dx, dx
+    mov ds, dx
+    cmp word [BIOS_INT_SERIAL * 4], api_serial
+    jne .hook
+    cmp word [BIOS_INT_SERIAL * 4 + 2], ROM_SEGMENT
+    jne .hook
+    pop ds
+    cmp byte [es:API_HOST_MODE], 2
+    je .terminal
+    mov ah, al
+    mov dx, UART_LSR
+    in al, dx
+    test al, UART_LSR_THR_EMPTY
+    mov al, ah
+    jz .slow
+    mov dx, UART_THR
+    out dx, al
+    jmp short .done
+.terminal:
+    ; host_poll needs DS=ROM, including cursor/repeat calls with DS=0.
+    push ds
+    push cs
+    pop ds
+    call host_poll
+    pop ds
+    cmp byte [es:API_HOST_MODE], 2
+    jne .done                       ; detached during the poll
+    cmp byte [es:TERMINAL_COUNT], TERMINAL_CAPACITY
+    jae .slow
+    push bx
+    xor bx, bx
+    mov bl, [es:TERMINAL_COUNT]
+    mov [es:TERMINAL_QUEUE + bx], al
+    inc byte [es:TERMINAL_COUNT]
+    pop bx
+    jmp short .done
+.hook:
+    pop ds
+.slow:
     mov ah, 1
     xor dx, dx
     int 14h
+.done:
     pop dx
     pop ax
     ret

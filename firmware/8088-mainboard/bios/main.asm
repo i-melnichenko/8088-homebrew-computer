@@ -61,6 +61,9 @@ ram_detected:
 
 %include "state.inc"
 %include "monitor.inc"
+; Reuse the ROM sector CRC table for framed UART. The stand-alone SRAM
+; flasher must continue to compute its CRC without reading ROM.
+%define MONITOR_CRC_TABLE sd_crc_table
 %include "uart/framing.inc"
 %include "uart/protocol.inc"
 %include "keyboard.inc"

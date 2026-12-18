@@ -202,6 +202,69 @@ class VideoBoard(SmartBoard):
 
 @patch.object(fw, 'Board', VideoBoard)
 class VideoTest(unittest.TestCase):
+    def test_stream_across_queue_boundary_and_serial_hook(self):
+        program = pc.com("""
+            xor ax, ax
+            mov es, ax
+            cli
+            push word [es:14h*4+2]
+            push word [es:14h*4]
+            mov word [es:14h*4], hook
+            mov [es:14h*4+2], cs
+            sti
+            mov ax, 0e21h
+            int 10h
+            cli
+            pop word [es:14h*4]
+            pop word [es:14h*4+2]
+            sti
+            cmp byte [cs:seen], 1
+            jne done
+            mov cx, 200
+            mov ax, 0e41h
+        repeat:
+            int 10h
+            inc al
+            cmp al, 'Z'+1
+            jb next
+            mov al, 'A'
+        next:
+            loop repeat
+        done:
+            ret
+        hook:
+            cmp ax, 0121h
+            jne resume
+            inc byte [cs:seen]
+        resume:
+            iret
+        seen: db 0
+        """)
+        image = pc.image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
+            fw.BIOS.with_name('os-kernel.bin').read_bytes(), [('STREAM.COM', program)])
+        session = pc.Session(image)
+        session.boot()
+        session.until()
+        output = session.command('RUN STREAM')
+        expected = (b'ABCDEFGHIJKLMNOPQRSTUVWXYZ' * 8)[:200]
+        self.assertIn(expected, output)
+        self.assertNotIn(b'!' + expected, output)
+        self.assertIn(b'!' + expected, session.board.text())
+
+    def test_video_slow_ack_does_not_repeat_out(self):
+        class BusyDisplay(VideoBoard):
+            def output(self, cpu, port, size, value, user):
+                super().output(cpu, port, size, value, user)
+                if port == 0xc0 and self.mode == 'video' and value >> 4 in (8, 9):
+                    self.stale = 36  # force transition to the slow wait
+
+        with patch.object(fw, 'Board', BusyDisplay):
+            session = pc.Session()
+            session.boot()
+            session.until()
+            self.assertIn(b'HOME8088 OS 0.1', session.board.text())
+            self.assertEqual(session.board.text().count(b'HOME8088 OS 0.1'), 1)
+
     def test_video_keyboard_fat12_and_dropout(self):
         s = pc.Session()
         b = s.board

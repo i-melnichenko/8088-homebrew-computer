@@ -36,10 +36,30 @@ smart_video_boot:
 .done:
     ret
 
+; Video words alternate distinct tags. Poll briefly while the ESP32 is
+; already servicing the bus. A row transfer or scheduler pause may take
+; longer, so continue with the normal timeout without a second OUT.
+smart_video_exchange:
+    out SMART_IO_PORT, al
+    mov cx, 32
+.poll:
+    in al, SMART_IO_PORT
+    cmp al, ah
+    jne .retry
+    in al, SMART_IO_PORT
+    cmp al, ah
+    je .ready                       ; CF clear after two matching samples
+.retry:
+    loop .poll
+    jmp short smart_exchange_wait
+.ready:
+    ret
+
 ; AL=request, AH=expected reply. Leave time between samples, pump UART
 ; even on a lost reply. Preserves BX, SI, DI, BP. CF=timeout.
 smart_exchange:
     out SMART_IO_PORT, al
+smart_exchange_wait:
     mov dx, 95
 .wait:
     mov cx, 128
@@ -101,13 +121,13 @@ smart_video_send:
     shr al, cl
     or al, bh
     mov ah, 7Fh
-    call smart_exchange
+    call smart_video_exchange
     jc .failed
     mov al, bl
     and al, 0Fh
     or al, 90h
     mov ah, 0D5h
-    call smart_exchange
+    call smart_video_exchange
     jnc .done
 .failed:
     ; One bounded timeout per outage. INT 16h reestablishes the link.

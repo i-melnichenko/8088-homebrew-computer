@@ -103,6 +103,21 @@ monitor_cobs_decode:
 ; CRC-16/CCITT-FALSE over ES:SI, CX bytes.  AX is the result.
 monitor_crc16:
     mov ax, 0FFFFh
+%ifdef MONITOR_CRC_TABLE
+    jcxz .done
+    push bx
+.byte:
+    mov bl, [es:si]
+    inc si
+    xor bl, ah
+    xor bh, bh
+    shl bx, 1
+    mov ah, al
+    xor al, al
+    xor ax, [cs:MONITOR_CRC_TABLE + bx]
+    loop .byte
+    pop bx
+%else
 .byte:
     jcxz .done
     mov dl, [es:si]
@@ -117,6 +132,7 @@ monitor_crc16:
     dec dl
     jnz .bit
     loop .byte
+%endif
 .done:
     ret
 
