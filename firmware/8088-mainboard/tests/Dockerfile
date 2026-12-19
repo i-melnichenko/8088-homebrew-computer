@@ -4,10 +4,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends make nasm \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /work
+WORKDIR /work/firmware/8088-mainboard
 COPY tests/requirements.txt tests/requirements.txt
 RUN pip install --no-cache-dir -r tests/requirements.txt
 COPY . .
+COPY --from=software . /work/software/
 
 # Rebuild inside Linux rather than trusting a host-generated ROM image.
 ARG BIOS_VERSION=dev

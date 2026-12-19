@@ -6,6 +6,7 @@ import test_bios as fw
 from test_pc import Session
 
 IMAGE = fw.BIOS.with_name('msdos20.img')
+IO_SOURCE = Path(__file__).resolve().parents[3] / 'software/msdos/io.asm'
 
 
 class DOSSession(Session):
@@ -133,9 +134,8 @@ class DOSClockArithmeticTest(unittest.TestCase):
     def test_pit_to_dos_time_and_back_across_16bit_boundaries(self):
         helper = fw.FirmwareTest()
         helper.board = fw.Board()
-        io_source = (fw.BIOS.parent.parent/'os/msdos/io.asm').resolve()
         ticks = (0, 1, 18, 0x123456, 0x1800af)
-        body = ['jmp client', f'%include "{io_source}"', 'client:']
+        body = ['jmp client', f'%include "{IO_SOURCE}"', 'client:']
         for index, tick in enumerate(ticks):
             body += [f'mov cx,{tick>>16}', f'mov dx,{tick&65535}', 'mov ah,1', 'int 1ah',
                      'call clock_update', 'push ds', 'pop es', 'mov si,clock_data',
@@ -156,10 +156,9 @@ class DOSDeviceContractTest(unittest.TestCase):
     def test_readonly_driver_switches_stack_and_preserves_registers_flags(self):
         helper = fw.FirmwareTest()
         helper.board = fw.Board()
-        source = (fw.BIOS.parent.parent/'os/msdos/io.asm').resolve()
         result = helper.run_api(f"""
             jmp client
-            %include "{source}"
+            %include "{IO_SOURCE}"
         client:
             push ds
             pop es

@@ -9,13 +9,14 @@ import struct
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+MSDOS = ROOT.parents[1] / 'software/msdos'
 spec = importlib.util.spec_from_file_location('fat12_image', ROOT/'scripts/make-os-image.py')
 fat12 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fat12)
 
 
 def upstream_files(cache, source=None):
-    manifest = json.loads((ROOT/'os/msdos/upstream.json').read_text())
+    manifest = json.loads((MSDOS/'upstream.json').read_text())
     cache.mkdir(parents=True, exist_ok=True)
     result = {}
     for name, item in manifest['files'].items():
@@ -70,7 +71,7 @@ def main():
     upstream = upstream_files(build_dir/'msdos-upstream', args.source)
     extra_files = ()
     if args.zork:
-        zork_spec = importlib.util.spec_from_file_location('msdos_zork', ROOT/'os/msdos/zork/build.py')
+        zork_spec = importlib.util.spec_from_file_location('msdos_zork', MSDOS/'zork/build.py')
         zork = importlib.util.module_from_spec(zork_spec)
         zork_spec.loader.exec_module(zork)
         extra_files = zork.build_files(build_dir)

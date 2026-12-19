@@ -30,7 +30,7 @@ BDA signature probe selects the monitor-only fallback when RAM0 is absent.
 
 The IVT and standard BDA remain at physical zero after relocation. COM memory,
 PSP, entry registers, stack and INT 20h termination belong to the OS; see the
-[OS contract](../os/home8088/README.md). No BIOS routine implements DOS INT 21h.
+[OS contract](../../../software/home8088/README.md). No BIOS routine implements DOS INT 21h.
 
 Unless specified, software INT services preserve AX/BX/CX/DX/SI/DI/BP/DS/ES
 and caller flags. They use IRET, clear DF internally and may enable verified IRQs
@@ -94,7 +94,7 @@ not replayed. See the [wire format](../../smart-io-module/README.md).
 
 Before OS boot, the BIOS monitor's LCD text backend is 20×4 custom mode 7Fh.
 Applications use INT 60h LCD functions independently of the UART console.
-The supported [Microsoft MS-DOS 2.0 port](../os/msdos/README.md) uses this console
+The supported [Microsoft MS-DOS 2.0 port](../../../software/msdos/README.md) uses this console
 through the board's OEM I/O layer. Its Microsoft kernel and COMMAND.COM are
 unmodified; programs requiring additional video services need further support.
 

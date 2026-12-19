@@ -47,15 +47,15 @@ and TFT, you can boot without boardctl.
 
 ## Pair a keyboard
 
-For pairing and updates, boot the Smart IO utilities image
+For pairing and updates, boot the standard [HOME8088 image](../../software/home8088/README.md)
 over the mainboard UART. This keeps C0h free for the utilities. The build requires
 Make, NASM, Python 3 and Go.
 
 ```sh
-make -C host
+make -C ../8088-mainboard os
 go -C ../../tools/boardctl build -o boardctl ./cmd
 ../../tools/boardctl/boardctl -port /dev/cu.usbserial-0001 terminal \
-  --disk host/build/smart.img --disk-readonly --boot
+  --disk ../8088-mainboard/build/home8088.img --disk-readonly --boot
 ```
 
 1. Enter `RUN KBD` in boardctl and put the BLE keyboard in pairing mode.

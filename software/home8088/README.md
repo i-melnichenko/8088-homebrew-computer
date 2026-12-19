@@ -56,7 +56,15 @@ mount the disk again.
 | `RUN CITY` | Start Citylights; Esc returns to the shell |
 | `RUN TIMER` | Start the countdown timer; Esc returns to the shell |
 | `RUN TERMINAL` | Start the UART/LCD example; Esc returns to the shell |
+| `RUN KBD` / `RUN KBD5` | Pair or test a BLE keyboard on Smart IO |
+| `RUN OTA` / `RUN OTA5` | Start a Smart IO firmware update over Wi-Fi |
+| `RUN VIDEO` | Show the 16-color palette on the Smart IO TFT |
 | `REBOOT` | Restart BIOS POST |
+
+All eight programs ship on `home8088.img`. For pairing and updates, boot
+over UART and follow the [Smart IO instructions](../../firmware/smart-io-module/README.md#pair-a-keyboard).
+The [Smart IO utilities](programs/smart-io/) use C0h (JP2) for KBD and OTA,
+or A0h (JP1) for KBD5 and OTA5. VIDEO uses the BIOS console.
 
 The [timer](programs/timer/README.md) starts at one minute. Enter starts or
 pauses, +/- adjusts the duration by 30 seconds while stopped, R resets, and
@@ -98,9 +106,10 @@ BIOS and boardctl do not load or execute applications. The OS and programs do no
 `home8088.img` is a deterministic 1.44-MiB FAT12 floppy: 512-byte sectors, one
 sector per cluster, 17 reserved sectors (boot + kernel), two 9-sector FATs,
 224 root entries, 18 sectors per track, 2 heads and 80 cylinders.
-`scripts/make-os-image.py` constructs the filesystem without external formatting
-tools. The kernel and applications live in `os/home8088/`, separately from the
-MS-DOS port in `os/msdos/`.
+[make-os-image.py](../../firmware/8088-mainboard/scripts/make-os-image.py)
+constructs the filesystem without external formatting tools. The kernel and
+applications live in `software/home8088/`, alongside the MS-DOS port in
+`software/msdos/`.
 
 The BIOS implements INT 11h/12h, INT 13h reset/status/read/write/parameters/type,
 INT 19h boot, INT 1Ah tick read/set, and a basic UART INT 10h console in OS mode.

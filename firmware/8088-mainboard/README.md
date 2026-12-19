@@ -15,28 +15,28 @@ make bios os
 
 `build/bios.bin` is the single 32-KiB image for the 28C256 at physical
 F8000..FFFFF. `build/home8088.img` is the FAT12 floppy containing
-HOME8088 OS and CITY.COM, TIMER.COM, TERMINAL.COM. Examples build only as COM
-applications. HOME8088 only reads its filesystem; boardctl opens disk images
+HOME8088 OS, CITY, TIMER, TERMINAL and the Smart IO utilities.
+HOME8088 only reads its filesystem; boardctl opens disk images
 read/write unless `--disk-readonly` is supplied. See
-[OS build, commands and memory layout](os/home8088/README.md).
+[OS build, commands and memory layout](../../software/home8088/README.md).
 
 To use Microsoft MS-DOS 2.0, build `make bios msdos` and boot
 `build/msdos20.img`. Both images work with either boot source.
-See the [operating systems index](os/README.md) to choose an image.
+See the [operating systems index](../../software/README.md) to choose an image.
 
 ## Source layout
 
 - `bios/`: ROM BIOS, PC services, UART protocol, diagnostics and RAM flasher.
 - `lib/`: shared hardware drivers, memory definitions and BIOS API constants.
-- `os/home8088/`: native OS and its `programs/` applications.
-- `os/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and optional `zork/` package.
+- `../../software/home8088/`: native OS and its `programs/` applications.
+- `../../software/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and optional `zork/` package.
 - `scripts/`: general image-building tools and ROM size reporting.
 - `tests/`: board emulator and firmware/OS integration tests.
 - `docs/`: BIOS API documentation.
 - `build/`: generated binaries, disk images and upstream caches.
 - `disks/`: ignored writable working images, preserved by `make clean`.
 
-See the [operating systems index](os/README.md) for build targets and images.
+See the [operating systems index](../../software/README.md) for build targets and images.
 
 ## Hardware and POST
 
@@ -112,8 +112,8 @@ enables a 40×30 text page on the ILI9341, with 8×8 CP437 characters and
 INT 10h output reaches the TFT and UART. Without video support the UART
 console remains 80×25. Direct B800h writes are unsupported.
 
-To check the palette, run `make -C firmware/smart-io-module/host` from the
-repository root, boot its `build/smart.img` via boardctl and type `RUN VIDEO`.
+To check the palette, run `make os` in this directory, boot
+`build/home8088.img` via boardctl and type `RUN VIDEO`.
 See [INT 10h](docs/bios-api.md) for mode, cursor and attribute services.
 
 ## BIOS and OS boundary
@@ -169,7 +169,7 @@ kernel and COMMAND 2.02, plus a small OEM I/O layer using our PC BIOS services.
 MS-DOS is a supported OS option with a UART console and a FAT12 disk.
 boardctl mounts are writable by default; `--disk-readonly` protects the image.
 Validated applications include Microsoft DEBUG and Zork I.
-See [build and run instructions](os/msdos/README.md). This explicit target downloads
+See [build and run instructions](../../software/msdos/README.md). This explicit target downloads
 verified Microsoft binaries into build output; the normal build stays offline.
 `make msdos-zork` builds an additional `build/msdos20-zork.img` with Zork I and
 Infocom's generic DOS console interpreter for the UART terminal (256 KiB RAM).

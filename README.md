@@ -11,15 +11,15 @@ and software capabilities.
 | --- | --- |
 | [![Front render](docs/renders/rev2.0-front.png?1)](docs/renders/rev2.0-front.png?1) | [![Left-side assembly render](docs/renders/rev2.0-left.png?1)](docs/renders/rev2.0-left.png?1) |
 
-## Firmware and host tools
+## Firmware, software and host tools
 
 The repository includes a [32 KiB ROM BIOS](firmware/8088-mainboard/README.md),
-[boardctl](tools/boardctl/README.md), and two supported operating systems:
+[boardctl](tools/boardctl/README.md), and two supported [operating systems](software/README.md):
 
 | Operating system | Build from the repository root | Disk image |
 | --- | --- | --- |
-| [HOME8088 OS](firmware/8088-mainboard/os/home8088/README.md) | `make -C firmware/8088-mainboard os` | `home8088.img` |
-| [Microsoft MS-DOS 2.0](firmware/8088-mainboard/os/msdos/README.md) | `make -C firmware/8088-mainboard msdos` | `msdos20.img` |
+| [HOME8088 OS](software/home8088/README.md) | `make -C firmware/8088-mainboard os` | `home8088.img` |
+| [Microsoft MS-DOS 2.0](software/msdos/README.md) | `make -C firmware/8088-mainboard msdos` | `msdos20.img` |
 
 BIOS performs POST, offers a 20×4 LCD menu for boot/diagnostics/info, and exposes
 PC-style hardware services. Both operating systems boot from FAT12
@@ -37,8 +37,9 @@ tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk firmware/8088-mainboard/build/home8088.img --boot
 ```
 
-Install the built BIOS before booting the OS. HOME8088 applications run with
-RUN CITY, RUN TIMER or RUN TERMINAL; MS-DOS starts DOS programs by filename.
+Install the built BIOS before booting the OS. In HOME8088, type `DIR` to see
+all eight applications, including the [Smart IO utilities](software/home8088/README.md#commands).
+Use `RUN CITY` or `RUN VIDEO` to start one. MS-DOS starts DOS programs by filename.
 BIOS/boardctl do not manage application uploads or resident slots. Normal host operations require
 [UART protocol 2.0](docs/uart-protocol.md); EEPROM operations negotiate the
 installed upgrade transport separately so an older BIOS can still be updated.
@@ -66,7 +67,7 @@ tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
 
 The supported DOS configuration uses the UART console and writable disk images.
 Add `--disk-readonly` to protect an image from guest writes.
-See the [DOS guide](firmware/8088-mainboard/os/msdos/README.md) for tested programs
+See the [DOS guide](software/msdos/README.md) for tested programs
 and current hardware and storage limits.
 
 ## Architecture

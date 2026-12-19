@@ -63,7 +63,7 @@ a verified PIC/PIT timer. One RAM0 chip is sufficient; 256 KiB installed gives
 224 KiB conventional RAM after the BIOS reservation.
 
 For MS-DOS, use a working copy with `terminal --disk IMAGE --boot`; see the
-[DOS setup guide](../../firmware/8088-mainboard/os/msdos/README.md). The BIOS with
+[DOS setup guide](../../software/msdos/README.md). The BIOS with
 write support (`dev-disk`) and rebuilt OEM layer are required. boardctl opens the existing image read/write,
 holds an exclusive advisory lock, and writes, syncs and verifies each sector
 before acknowledging success to the guest. Reconnect to the same image and mode
@@ -72,9 +72,10 @@ An interrupted FAT update can leave an incomplete filesystem change. Rebuilding
 an image replaces it, so keep user files and saves in a separate working copy under
 `firmware/8088-mainboard/disks/`, which survives `make clean`.
 
-The shell provides HELP, MEM, DIR, RUN CITY, RUN TIMER, RUN TERMINAL and REBOOT.
-Esc exits the bundled apps. At 9600 baud loading takes time; the initial kernel
-transfer is roughly 12–20 seconds. See [the OS guide](../../firmware/8088-mainboard/os/home8088/README.md).
+Use `DIR` to list HOME8088 programs and `RUN name` to launch one. The same
+image includes the [Smart IO utilities](../../software/home8088/README.md#commands).
+At 9600 baud loading takes time; the initial kernel
+transfer is roughly 12–20 seconds. See [the OS guide](../../software/home8088/README.md).
 
 Ctrl-C detaches and cancels host transfers, without resetting the OS. Reconnect
 with the same `terminal --disk IMAGE` and mount mode, omitting `--boot`. Repeat

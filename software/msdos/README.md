@@ -158,7 +158,7 @@ lock failure is an error, without falling back to read-only.
 
 ## Layout and interfaces
 
-`os/msdos/boot.asm` loads the OEM layer from the 16 reserved sectors after the boot
+[boot.asm](boot.asm) loads the OEM layer from the 16 reserved sectors after the boot
 sector into 0070:0000. The layer reads the pinned kernel from contiguous FAT12
 data sectors beginning at LBA 49 and enters it at 0300:0000. Root bootstrap PSP
 is at 0060:0000; driver and bootstrap stacks are separate and live in the OEM
@@ -203,6 +203,7 @@ tests cover read errors at the start, middle and end of COMMAND.COM, a missing
 COMMAND.COM, and an early kernel read failure. Clock arithmetic tests also run
 without downloading Microsoft files. The default
 Docker `make test` rebuilds only BIOS/HOME8088 and excludes host build output,
-so DOS/Zork boot tests skip there. See the [full local test command](../../README.md#verification)
+so DOS/Zork boot tests skip there. See the
+[full local test command](../../firmware/8088-mainboard/README.md#verification)
 to include generated DOS/Zork images. Emulator results do not
 certify physical wiring or timing; the image must also be tried on the board.
