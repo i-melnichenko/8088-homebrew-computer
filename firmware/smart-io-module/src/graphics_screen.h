@@ -15,6 +15,11 @@ class GraphicsScreen {
     uint8_t left[30], right[30];
     unsigned scan = 0;
     uint32_t lastInput = 0, lastPaint = 0;
+    enum Phase { Idle, Middle, Low, Data, Extended };
+    Phase phase = Idle;
+    bool negotiated = false;
+    uint8_t span[256], prefix = 0;
+    unsigned used = 0;
 
     static unsigned offset(unsigned row) {
         return (row & 1) * 8192 + (row / 2) * 80;
@@ -78,6 +83,69 @@ class GraphicsScreen {
 
 public:
     bool active = false, vga = false;
+    bool receiving() const { return phase != Idle; }
+    void resetBurst() {
+        phase = Idle;
+        negotiated = false;
+    }
+
+    // Called only for a new stable U4 value. The reply is calculated
+    // without advancing the decoder in case U8 cannot be latched yet.
+    bool burstReply(uint8_t cmd, uint8_t &reply) const {
+        if (!negotiated || cmd >= 0xF0) return false;
+        if (phase == Idle && (cmd >> 4) != 0xB) return false;
+        reply = phase == Idle ? 0x7F : phase == Middle ? 0x70 : cmd;
+        return true;
+    }
+
+    // Stage a complete row fragment before publishing any pixels. The
+    // common case is a single command for a color index below C0h.
+    void burstLatched(uint8_t cmd, uint32_t now) {
+        lastInput = now;
+        switch (phase) {
+        case Idle:
+            address = unsigned(cmd & 15) << 12;
+            used = 0;
+            phase = Middle;
+            return;
+        case Middle:
+            if (cmd >= 128) break;
+            address |= unsigned(cmd) << 5;
+            phase = Low;
+            return;
+        case Low:
+            if ((cmd & 0xE0) != 0xC0) break;
+            address |= cmd & 31;
+            phase = Data;
+            return;
+        case Extended:
+            if ((cmd & 0xF0) != 0xD0) break;
+            span[used++] = prefix | (cmd & 15);
+            phase = Data;
+            return;
+        case Data:
+            if (cmd == 0xEF) {
+                if (address + used <= vgaSize + sizeof dac)
+                    for (unsigned i = 0; i < used; ++i) writeVga(address+i, span[i]);
+                phase = Idle;
+                return;
+            }
+            if (used == sizeof span) break;
+            if (cmd < 0xC0) span[used++] = cmd;
+            else if (cmd <= 0xDE) {
+                const unsigned copies = cmd - 0xBF;
+                if (!used || used + copies > sizeof span) break;
+                memset(span + used, span[used-1], copies);
+                used += copies;
+            } else if (cmd >= 0xE0 && cmd <= 0xE3) {
+                prefix = 0xC0 | ((cmd & 3) << 4);
+                phase = Extended;
+            } else break;
+            return;
+        }
+        resetBurst();
+    }
+
     void invalidate() {
         memset(left, 0, sizeof left);
         memset(right, 40, sizeof right);
@@ -90,6 +158,7 @@ public:
         const uint8_t op = high & 0xF0;
         const uint8_t v = (high << 4) | (low & 15);
         if (op == 0xE0 && (v == 0x4C || v == 0x4E)) {
+            resetBurst();
             vga = v == 0x4E;
             active = true;
             address = x = y = 0;
@@ -102,8 +171,9 @@ public:
         }
         if (!active) return false;
         lastInput = now;
-        if (op == 0xE0 && v == 0x46) { active = false; return false; }
+        if (op == 0xE0 && v == 0x46) { resetBurst(); active = false; return false; }
         if (vga) {
+            if (op == 0xE0 && v == 0x4F) negotiated = true;
             if (op == 0x80) address = unsigned(v) << 8;
             else if (op == 0xA0) address = (address & 0xFF00) | v;
             else if (op == 0xC0 && address < vgaSize + sizeof dac) writeVga(address++, v);

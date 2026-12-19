@@ -22,6 +22,24 @@ pc_graphics_start:
 .start:
     call smart_video_exchange
     jc .legacy
+    mov byte [es:SMART_VGA_BURST], 0
+    cmp byte [ss:bp-2], 13h
+    jne .publish
+    ; 4Fh is a no-op on the first mode 13h firmware. A fresh DEh
+    ; enables the shorter span encoding for this session only.
+    mov ax, 7FE4h
+    call smart_video_exchange
+    jc pc_graphics_timeout
+    mov ax, 0DE9Fh
+    call smart_video_exchange
+    jnc .burst
+    in al, SMART_IO_PORT
+    cmp al, 0D5h
+    jne pc_graphics_timeout
+    jmp short .publish
+.burst:
+    inc byte [es:SMART_VGA_BURST]
+.publish:
     xor ax, ax
     mov ds, ax
     mov al, [ss:bp-2]
@@ -195,6 +213,8 @@ pc_graphics_span:
     sub bx, RAM_SEGMENT - 0800h
     cmp ax, bx
     jae api_error
+    cmp byte [es:SMART_VGA_BURST], 1
+    je pc_vga_burst
     call pc_graphics_address
     cmp byte [es:SMART_GRAPHICS], 0
     je api_error
@@ -223,3 +243,117 @@ pc_graphics_span:
     jnz .next
     call runtime_pump
     jmp api_board_ok
+
+; Mode 13h only. Same validated DS:SI and DX as the legacy span, DI=count-1.
+; No outstanding poll may share C0h with a packet. Keep the common case
+; (consecutive graphics calls) free of further INTs or keyboard traffic.
+pc_vga_burst:
+    cmp byte [es:SMART_PHASE], SMART_READY
+    je .ready
+    mov ax, (TFT_CONTROL << 8) | 49h
+    call smart_video_send
+    cmp byte [es:SMART_PHASE], SMART_READY
+    jne api_error
+.ready:
+    mov bx, dx
+    mov al, bh
+    mov cl, 4
+    shr al, cl
+    or al, 0B0h                    ; address bits 15..12
+    mov ah, 7Fh
+    call smart_video_exchange
+    jc pc_graphics_timeout
+    mov ax, bx
+    mov cl, 5
+    shr ax, cl
+    and al, 7Fh                    ; bits 11..5
+    mov ah, 70h
+    call smart_video_exchange
+    jc pc_graphics_timeout
+    mov al, bl
+    and al, 1Fh
+    or al, 0C0h                    ; bits 4..0, echoed like all payloads
+    mov ah, al
+    call smart_video_exchange
+    jc pc_graphics_timeout
+
+    push ds
+    push es
+    mov ds, [ss:bp-14]
+    push ds
+    pop es
+    mov bx, si
+    add bx, di
+    inc bx                         ; exclusive end (may wrap)
+.next:
+    lodsb
+    cmp al, 0C0h
+    jae .extended
+    cmp al, ah                     ; U4 cannot signal two identical OUTs
+    je .run
+.send:
+    ; Inline the echo wait. While DS and ES point to the source we
+    ; must not fall through to the normal host service slow path.
+%macro VGA_ECHO 0
+    mov ah, al
+    out SMART_IO_PORT, al
+    mov cx, 4000h
+%%poll:
+    in al, SMART_IO_PORT
+    cmp al, ah
+    jne %%retry
+    in al, SMART_IO_PORT
+    cmp al, ah
+    je %%acked
+%%retry:
+    loop %%poll
+    jmp short .timeout
+%%acked:
+%endmacro
+    VGA_ECHO
+    cmp si, bx
+    jne .next
+    pop es
+    pop ds
+    mov ax, 0EFEFh                 ; commit, restore keyboard tag 60h
+    call smart_video_exchange
+    jc pc_graphics_timeout
+    cmp byte [es:API_HOST_MODE], 0
+    je api_board_ok
+    call runtime_pump
+    jmp api_board_ok
+.run:
+    ; One repeated index was already loaded. Read at most 30 more.
+    mov di, si
+    mov cx, bx
+    sub cx, si
+    jz .count
+    cmp cx, 30
+    jbe .scan
+    mov cx, 30
+.scan:
+    repe scasb
+    je .count
+    dec di
+.count:
+    mov ax, di
+    sub ax, si
+    mov si, di
+    or al, 0C0h                    ; C0..DE = 1..31 additional copies
+    jmp short .send
+.extended:
+    ; C0..FF colors use disjoint tags E0..E3 then D0..DF.
+    mov dl, al
+    mov cl, 4
+    shr al, cl
+    add al, 0D4h
+    VGA_ECHO
+    mov al, dl
+    and al, 0Fh
+    or al, 0D0h
+    jmp .send
+.timeout:
+    pop es
+    pop ds
+    jmp pc_graphics_timeout
+%unmacro VGA_ECHO 0

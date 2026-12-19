@@ -119,6 +119,12 @@ hold the 256 red, green, blue triplets, six bits per component, initially
 black. Teletype output goes to UART only. The BIOS does not advertise a
 hardware VGA adapter or implement VGA port access.
 
+Mode 13h entry negotiates [burst writes](../../../docs/smart-io-module.md#mode-13h-burst-writes)
+for AH=80h. The BIOS encodes repeated bytes and the module buffers the
+span until commit. A module that supports 13h but declines bursts uses
+the original two-strobe encoding. Callers use the same registers and
+limits with either firmware.
+
 In mode 4 the offset for pixel (x,y) is `(y & 1)*8192 + (y >> 1)*80 + (x >> 2)`.
 Bits 7..6 contain the leftmost pixel. Mode 4 also supports cursor position
 and teletype (BL low two bits for ink). Pixel reads and AH=09h in graphics

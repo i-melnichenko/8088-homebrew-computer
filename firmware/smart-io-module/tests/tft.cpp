@@ -226,6 +226,40 @@ int main() {
     assert(g.pixel(0,20,tft::palette) == 0xF800);
     assert(!g.pixel(0,19,tft::palette) && !g.pixel(319,220,tft::palette));
     assert(g.nextSpan(millis()+5, first, length, 40));
+    uint8_t ack;
+    assert(!g.burstReply(0xB0, ack)); // mode 13h without a 4Fh probe
+    video(0xE0, 0x4F);
+    auto packet = [&](const std::vector<uint8_t> &commands) {
+        unsigned i = 0;
+        for (auto cmd : commands) {
+            assert(g.burstReply(cmd, ack));
+            const uint8_t expected = i == 0 ? 0x7F : i == 1 ? 0x70 : cmd;
+            assert(ack == expected);
+            assert(g.burstReply(cmd, ack) && ack == expected); // U8 busy
+            g.burstLatched(cmd, millis());
+            ++i;
+        }
+    };
+    // A row of 256 repeated colors. Nothing becomes visible before EFh.
+    std::vector<uint8_t> run = {0xB0, 0, 0xC0};
+    for (unsigned i = 0; i < 8; ++i) {
+        run.push_back(1);
+        run.push_back(0xDE);
+    }
+    packet(run);
+    assert(g.receiving() && !g.burstReply(0xF0, ack));
+    assert(g.pixel(255,20,tft::palette) == 0xF800);
+    g.burstLatched(0xEF, millis());
+    assert(!g.receiving() && !g.pixel(255,20,tft::palette));
+    assert(g.pixel(256,20,tft::palette) == 0xF800);
+    packet({0xBF,0x67,0xDD,0,63,0,0xEF}); // FCFDh, green entry 255
+    packet({0xBF,0x4F,0xDF,0xE3,0xDF,0xEF}); // F9FFh, final pixel
+    assert(g.pixel(319,219,tft::palette) == 0x07E0);
+    packet({0xBF,0x67,0xDD,63,0xC2,0xEF}); // overrun, discard whole span
+    assert(g.pixel(319,219,tft::palette) == 0x07E0);
+    packet(run);
+    g.burstLatched(0xC0, millis()); // 257th index
+    assert(!g.receiving() && !g.burstReply(0xB0, ack));
     video(0xE0, 0x4C);
     assert(!g.vga && !g.color(319,219));
     video(0xE0, 0x46);

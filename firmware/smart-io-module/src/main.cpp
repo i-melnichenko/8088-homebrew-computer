@@ -145,7 +145,7 @@ void pollMailbox() {
     static uint32_t yielded;
     const bool burst = disk.active() || tft::graphics.active || tft::screen.painting() ||
                        (video && millis() - lastPoll < 8);
-    if (burst && millis() - yielded < 12) delayMicroseconds(8);
+    if (burst && millis() - yielded < 12) delayMicroseconds(tft::graphics.receiving() ? 2 : 8);
     else { delay(1); yielded = millis(); }
     // Hold the request through INTA. No U8 or SD access until both CS
     // outputs are inactive and /OE has risen again. RESET/HLDA abort it.
@@ -175,7 +175,18 @@ void pollMailbox() {
             return;
         }
     }
-    if (handleOta(cmd)) return;
+    // Burst payloads can look like keyboard, OTA or video strobes.
+    // A held U4 byte must never be decoded twice, including after EFh.
+    if (armed && video && !debugger.active && cmd != previous &&
+        tft::graphics.burstReply(cmd, reply)) {
+        if (loadU8(reply)) {
+            previous = cmd;
+            lastPoll = millis();
+            tft::graphics.burstLatched(cmd, lastPoll);
+        }
+        return;
+    }
+    if (!tft::graphics.receiving() && handleOta(cmd)) return;
     if (cmd == previous) {
         if (cmd == irqWait) {
             const uint8_t key = keyboard::peek();
@@ -209,6 +220,8 @@ void pollMailbox() {
     } else if (high || low) {
         reply = high ? 0x7F : 0xD5;
         if (low && previous == 0xE4 && (cmd == 0x9C || cmd == 0x9E)) reply = 0xD6;
+        if (low && previous == 0xE4 && cmd == 0x9F &&
+            tft::graphics.active && tft::graphics.vga) reply = 0xDE;
         if (low && previous == 0xE4 && cmd == 0x9D && tft::graphics.active)
             reply = 0xA0 | keyboard::controls(tft::graphics.vga);
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
@@ -284,7 +297,7 @@ void loop() {
             tft::pulseNmi();
             debugger.pulsed = true;
         }
-        tft::step(debugger.active);
+        if (!tft::graphics.receiving()) tft::step(debugger.active);
     }
     if (Serial && Serial.available()) {
         int c = Serial.read();

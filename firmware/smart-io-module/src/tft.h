@@ -29,6 +29,7 @@ static TextScreen screen;
 static GraphicsScreen graphics;
 
 inline void closeGraphics() {
+    graphics.resetBurst();
     if (graphics.active) {
         graphics.active = false;
         screen.invalidate();

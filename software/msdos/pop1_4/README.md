@@ -43,7 +43,10 @@ after the last pixel. The second tracks bytes acknowledged by Smart IO.
 The drawing routines compare the changed rows and send spans through
 [INT 10h/AH=80h](../../../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics).
 The ESP32 converts indexed pixels to RGB565 for the 320×240 TFT.
-Large screen changes require many transactions on the C0h port.
+With [burst writes](../../../docs/smart-io-module.md#mode-13h-burst-writes)
+the BIOS sends common color indices in one port write and compresses runs
+of equal pixels. Upgrade both the BIOS and Smart IO to enable this path.
+An existing image with the mode 13h adapter can stay on the card.
 
 BIOS retains IRQ0 and the PIT. An INT 1Ch callback advances the game's
 60 Hz counters from BIOS ticks. INT 16h supplies press events and held
@@ -52,5 +55,15 @@ directions. The game restores the previous callback on exit.
 [The integration test](../../../firmware/8088-mainboard/tests/test_prince.py)
 runs the DOS executable from the shared image on the board emulator,
 follows the prince across the first ledge, exits and checks the interrupt
-vectors and DOS shell. Physical display speed and later levels remain
-untested.
+vectors and DOS shell. Later levels remain untested.
+
+## Graphics timing
+
+On a revision 2 board, a HOME8088 test replayed seven level-one running
+updates through INT 10h/AH=80h. Each pass sent 446 spans containing 5,142
+bytes. The original protocol used 12,068 port writes per pass and the
+burst protocol used 4,435. Eight passes on the physical 8088 took 559
+timer ticks with the original firmware and 254 after updating the BIOS
+and Smart IO (30.7 s and 14.0 s at 18.2 Hz). The timer covered the span
+calls and replay loop. Actual gameplay also includes simulation and
+drawing into the DOS buffers, so these timings cannot predict game FPS.

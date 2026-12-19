@@ -83,7 +83,7 @@ only. Direct A0000h or B8000h access would require hardware address decoding
 and bus-visible storage. [Modes 04h and 13h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
 share a page in ESP32 RAM through the existing C0h mailbox.
 
-Each video byte uses two strobes. The first carries the operation and high
+Each standard video word uses two strobes. The first carries the operation and high
 nibble and returns 7Fh. The second carries 90h OR the low nibble and normally
 returns D5h. A completed word restarts keyboard polling at 60h.
 
@@ -91,6 +91,7 @@ returns D5h. A completed word restarts keyboard polling at 60h.
 | --- | --- | --- |
 | E0 | 4C | Enter and clear mode 04h, reply D6. Legacy D5 indicates no support |
 | E0 | 4E | Enter mode 13h and clear pixels and palette, reply D6. Legacy D5 indicates no support |
+| E0 | 4F | Enable burst writes for the current mode 13h session. DE enables bursts, D5 keeps standard writes |
 | E0 | 4D | In graphics, reply A0 OR the five held-key bits from INT 16h/AH=80h |
 | E0 | 46 | Clear and restore the text page |
 | E0 | 50..53 | Mode 04h teletype ink for operation 80 |
@@ -106,6 +107,30 @@ Mode 13h stores 320×200 indices in row order at 0000..F9FF and the
 to RGB565. The module ignores writes past FCFF. Either Shift or F1 sets
 the action bit in mode 13h. F1 alone sets it in mode 04h.
 F12 temporarily displays the debugger over the retained page.
+
+### Mode 13h burst writes
+
+After a successful 4E request the BIOS probes 4F once. Both ends still
+accept standard video words between packets. A mode change or session
+reset clears the negotiation. Values in the table are hexadecimal.
+
+| U4 command | U8 reply | Meaning |
+| --- | --- | --- |
+| B0..BF | 7F | Start a span with offset bits 15..12 |
+| 00..7F | 70 | Offset bits 11..5 |
+| C0..DF | Echo | Offset bits 4..0 |
+| 00..BF | Echo | Literal byte |
+| C0..DE | Echo | Repeat the preceding literal 1..31 additional times |
+| E0..E3 then D0..DF | Echo each | Literal C0..FF, with bits 5..4 then 3..0 |
+| EF | EF | Commit the span and resume keyboard polling at 60 |
+
+Wait for two matching reply samples after each strobe. U4 retains its
+value, so successive commands and successive replies must differ.
+For long runs send a new literal after each repeat code. The receiver
+buffers up to 256 decoded bytes and checks the destination before updating
+the page or palette. While receiving a span it defers TFT painting and
+treats bytes below F0 as packet data. F0 resets the session and discards
+any incomplete span.
 
 ## Disk protocol
 

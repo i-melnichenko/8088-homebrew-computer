@@ -9,19 +9,67 @@ class Graphics:
     """Track only confirmed graphics words, leaving text and SD to their models."""
     page = None
     held = frames = 0
+    fast = False
+    packet = None
+    bursts = 0
+
+    def burst(self, value):
+        if self.packet is None:
+            self.packet = [value]
+            return 0x7f
+        assert value != self.packet[-1] and value < 0xf0
+        self.packet.append(value)
+        if len(self.packet) == 2:
+            assert value < 128
+            return 0x70
+        if value == 0xef:
+            high, mid, low, *encoded = self.packet[:-1]
+            assert 0xc0 <= low < 0xe0
+            dest = ((high & 15) << 12) | (mid << 5) | (low & 31)
+            data = bytearray()
+            payload = iter(encoded)
+            for code in payload:
+                if code < 0xc0:
+                    data.append(code)
+                elif code <= 0xde:
+                    data.extend([data[-1]] * (code - 0xbf))
+                else:
+                    assert 0xe0 <= code <= 0xe3
+                    suffix = next(payload)
+                    assert 0xd0 <= suffix <= 0xdf
+                    data.append(0xc0 + (code-0xe0)*16 + (suffix-0xd0))
+            assert 0 < len(data) <= 256 and dest + len(data) <= len(self.page)
+            self.page[dest:dest+len(data)] = data
+            self.packet = None
+            self.bursts += 1
+            self.next_cmd = 0x60
+        return value
 
     def output(self, cpu, port, size, value, user):
+        if (self.fast and port == 0xc0 and self.mode == 'video'
+                and (self.packet is not None or value >> 4 == 11)):
+            self.commands.append(value)
+            self.previous, self.stale = self.reply, 3
+            self.reply = self.burst(value)
+            assert self.reply != self.previous
+            return
         super().output(cpu, port, size, value, user)
         if port != 0xc0 or self.mode != 'video' or value >> 4 != 9:
             return
         op, data = self.words[-1]
         if op == 14 and data in (0x4c, 0x4e):
+            self.fast = False
             self.reply = 0xd6
             self.page = bytearray(16384 if data == 0x4c else 0xfd00)
             self.address = 0
         elif self.page is not None:
             if (op, data) == (14, 0x46):
+                self.last_page = self.page
+                self.fast = False
                 self.page = None
+            elif (op, data) == (14, 0x4f) and len(self.page) == 0xfd00 and self.supports_burst:
+                self.fast = True
+                self.reply = 0xde
             elif (op, data) == (14, 0x4d):
                 self.reply = 0xa0 | self.held
                 self.frames += 1
@@ -37,11 +85,15 @@ class Graphics:
 
 
 class GraphicsBoard(Graphics, VideoBoard):
-    pass
+    supports_burst = False
+
+
+class BurstBoard(GraphicsBoard):
+    supports_burst = True
 
 
 class GraphicsCard(Graphics, CardBoard):
-    pass
+    supports_burst = True
 
 
 class GraphicsTest(unittest.TestCase):
@@ -145,8 +197,8 @@ class GraphicsTest(unittest.TestCase):
         pixels: db 255,0,31
         """)
         start = b.words.index((14, 0x4e))
-        self.assertEqual(b.words[start:start+10], [
-            (14, 0x4e), (8, 0xfc), (10, 0xfd), (12, 255), (12, 0), (12, 31),
+        self.assertEqual(b.words[start:start+11], [
+            (14, 0x4e), (14, 0x4f), (8, 0xfc), (10, 0xfd), (12, 255), (12, 0), (12, 31),
             (8, 0xf9), (10, 255), (12, 255), (14, 0x46)])
         self.assertIsNone(b.page)
 
@@ -163,6 +215,44 @@ class GraphicsTest(unittest.TestCase):
         .fail:
             ret
         """)
+
+    def test_vga_burst_all_colors_runs_and_dac(self):
+        b = self.run_program(BurstBoard, """
+            mov ax,13h
+            int 10h
+            jc .failed
+            mov ah,80h
+            mov si,colors
+            mov cx,256
+            mov dx,1234h
+            int 10h
+            jc .failed
+            mov si,solid
+            mov dx,0fc00h
+            int 10h
+            jc .failed
+            mov dx,0fc01h
+            int 10h
+            jnc .failed
+            mov ax,0e21h
+            int 10h
+        .failed:
+            ret
+        colors:
+        %assign i 0
+        %rep 256
+            db i
+        %assign i i+1
+        %endrep
+        solid: times 256 db 42
+        """)
+        self.assertEqual(b.bursts, 2)
+        # HOME8088 restores the text console at program exit.
+        self.assertEqual(b.last_page[0x1234:0x1334], bytes(range(256)))
+        self.assertEqual(b.last_page[0xfc00:], bytes([42])*256)
+        start = b.commands.index(0x9f, b.commands.index(0x9e)) + 1
+        self.assertIn(bytes([0xbf, 0x60, 0xc0] + [42, 0xde]*8 + [0xef]),
+                      bytes(b.commands[start:]))
 
 
 @unittest.skipUnless(IMAGE.exists() and b'DIGGER  COM' in IMAGE.read_bytes()[35*512:49*512],

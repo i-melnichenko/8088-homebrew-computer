@@ -52,6 +52,7 @@ class PrinceTest(unittest.TestCase):
         board.held = 1
         board.keys.append(10)
         wait_for(lambda: white(59) > 65 and white(28) < 35, 40)
+        self.assertGreater(board.bursts, 100)
         board.held = 0
         board.keys.append(0x1e)  # F10
         board.run_until(b'\r\nA>', 100)
