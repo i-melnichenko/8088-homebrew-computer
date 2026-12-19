@@ -21,7 +21,8 @@ read/write unless `--disk-readonly` is supplied. See
 [OS build, commands and memory layout](../../software/home8088/README.md).
 
 To use Microsoft MS-DOS 2.0, build `make bios msdos` and boot
-`build/msdos20.img`. Both images work with either boot source.
+`build/msdos20.img`. This build also requires a host C compiler for JWasm.
+Both operating systems work with either boot source.
 See the [operating systems index](../../software/README.md) to choose an image.
 
 ### BIOS display selection
@@ -45,7 +46,7 @@ again at boot. The independent RAM flasher keeps its LCD and UART interface.
 - `bios/ui/`: monitor display selection, LCD status and TFT rendering.
 - `lib/`: shared hardware drivers, memory definitions and BIOS API constants.
 - `../../software/home8088/`: native OS and its `programs/` applications.
-- `../../software/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and optional `zork/` package.
+- `../../software/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and the `zork/` package.
 - `scripts/`: general image-building tools and ROM size reporting.
 - `tests/`: board emulator and firmware/OS integration tests.
 - `docs/`: BIOS API documentation.
@@ -254,7 +255,7 @@ BIOS/HOME8088 images only. DOS and Zork boot tests therefore skip in the default
 root run:
 
 ```sh
-make -C firmware/8088-mainboard bios os msdos msdos-zork BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios os msdos BIOS_VERSION=dev-disk
 BIOS_VERSION=dev-disk python3 -m unittest discover -s firmware/8088-mainboard/tests -v
 ```
 
@@ -267,10 +268,9 @@ Emulation checks behavior, not physical timing or wiring.
 kernel and COMMAND 2.02, plus a small OEM I/O layer using our PC BIOS services.
 MS-DOS is a supported OS option with a UART console and a FAT12 disk.
 boardctl mounts are writable by default; `--disk-readonly` protects the image.
-Validated applications include Microsoft DEBUG and Zork I.
-See [build and run instructions](../../software/msdos/README.md). This explicit target downloads
-verified Microsoft binaries into build output; the normal build stays offline.
-`make msdos-zork` builds an additional `build/msdos20-zork.img` with Zork I and
-Infocom's generic DOS console interpreter for the UART terminal (256 KiB RAM).
+The image includes HELLO, Microsoft DEBUG and [Zork I](../../software/msdos/zork/README.md)
+with Infocom's DOS console interpreter. The game requires at least 256 KiB RAM.
+See [build and run instructions](../../software/msdos/README.md). The DOS target
+downloads verified Microsoft and Zork inputs into build output. The default build stays offline.
 Use the updated `dev-disk` BIOS and boardctl for write support. The Microsoft
 kernel and COMMAND.COM remain unmodified.

@@ -13,7 +13,8 @@ The Microsoft kernel and COMMAND.COM remain unmodified.
 
 ## Build
 
-Requirements: NASM, make, Python 3 and Go for boardctl.
+Building the image requires NASM, make, Python 3 and a host C compiler for
+JWasm. Building boardctl requires Go.
 From the repository root:
 
 ```sh
@@ -24,10 +25,14 @@ go -C tools/boardctl build -o boardctl ./cmd
 The explicit `msdos` target fetches four files from pinned Microsoft commit
 `2d04cacc5322951f187bb17e017c12920ac8ebe2`: MSDOS.SYS, COMMAND.COM, DEBUG.COM and LICENSE.
 `upstream.json` records and verifies their SHA-256 digests. Cached files live in
-ignored `build/msdos-upstream/`. A mismatching file fails the build.
-The default `make`/`make bios os` does not download Microsoft files.
+ignored `build/msdos-upstream/`. The same target fetches and verifies the
+[Zork I story, interpreter source, license and JWasm source](zork/README.md)
+in `build/zork-upstream/`. A mismatching file fails the build.
+The default `make` and `make bios os` stay offline.
 
-For an offline build, supply a checkout containing the same pinned files:
+Once both caches are populated, `make msdos` works offline. To supply the
+Microsoft files from a local checkout, use the following command. The Zork
+inputs must still be cached or downloaded.
 
 ```sh
 make -C firmware/8088-mainboard msdos MSDOS_SOURCE_DIR=/path/to/MS-DOS
@@ -40,7 +45,8 @@ binaries are downloaded into build output and are not committed to this project.
 ## Run on the board
 
 Working RAM0, PIC and PIT are required, as for HOME8088 OS. One 128-KiB RAM0
-chip is sufficient; BIOS reserves the upper 32 KiB. The initial DOS date is
+chip is sufficient to boot DOS. Zork I requires at least 256 KiB. BIOS
+reserves the upper 32 KiB. The initial DOS date is
 1980-01-01; CLOCK$ uses PIT time and supports DOS DATE/TIME changes in RAM.
 There is no battery-backed clock.
 
@@ -52,7 +58,9 @@ mkdir -p firmware/8088-mainboard/disks
 cp -n firmware/8088-mainboard/build/msdos20.img firmware/8088-mainboard/disks/msdos20.img
 ```
 
-`cp -n` preserves an existing working image. Exit the current boardctl session
+`cp -n` preserves an existing working image, including its saves. If your
+working copy predates Zork I, rename it to keep a backup before copying
+the new image. Exit the current boardctl session
 with Ctrl-C and press Reset, then from `tools/boardctl` run:
 
 ```sh
@@ -113,9 +121,17 @@ writes use DOS disk services and follow the selected mount permissions;
 
 ## Zork I
 
-`make msdos-zork` builds a separate `build/msdos20-zork.img` with the game and
-Infocom's DOS console interpreter. See [Zork build and play instructions](zork/README.md).
-The package's build script and pinned inputs are in `zork/`.
+Type `ZORK1` at the `A>` prompt to play. The disk includes the game and
+Infocom's DOS console interpreter. See [Zork I](zork/README.md) for commands,
+saved games and build details.
+
+## Adding DOS programs
+
+Add the program's files to the same disk in
+[`make-msdos-image.py`](../../firmware/8088-mainboard/scripts/make-msdos-image.py).
+For a package with several files, follow [Zork's build script](zork/build.py)
+and extend `programs` with pairs of DOS 8.3 filenames and file contents in bytes.
+Run `make msdos` and test the program from the DOS prompt.
 
 ## Writable disks
 
@@ -205,5 +221,5 @@ without downloading Microsoft files. The default
 Docker `make test` rebuilds only BIOS/HOME8088 and excludes host build output,
 so DOS/Zork boot tests skip there. See the
 [full local test command](../../firmware/8088-mainboard/README.md#verification)
-to include generated DOS/Zork images. Emulator results do not
+to test DOS and Zork I from the same image. Emulator results do not
 certify physical wiring or timing; the image must also be tried on the board.

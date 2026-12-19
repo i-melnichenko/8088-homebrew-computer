@@ -2,9 +2,8 @@
 import binascii
 import unittest
 import test_pc as pc
-from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw, IMAGE
-
-ZORK = fw.BIOS.with_name('msdos20-zork.img')
+from test_msdos import IMAGE
+from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw
 
 
 class CardBoard(VideoBoard):
@@ -375,9 +374,9 @@ class SDTest(unittest.TestCase):
         self.assertEqual([n for op,n in b.requests if op == 3 and n >= 2500],
                          list(range(2500, 2562)) + [2500])
 
-    @unittest.skipUnless(ZORK.exists(), 'requires local MS-DOS Zork image')
+    @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_zork_sd_boot_and_look(self):
-        b = CardBoard(image=ZORK.read_bytes())
+        b = CardBoard(image=IMAGE.read_bytes())
         b.choose()
         b.keys.append(13)
         b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)

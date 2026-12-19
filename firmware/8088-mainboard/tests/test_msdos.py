@@ -94,6 +94,7 @@ class MSDOSBootTest(unittest.TestCase):
         directory = session.command('DIR')
         self.assertIn(b'COMMAND', directory)
         self.assertIn(b'HELLO', directory)
+        self.assertIn(b'ZORK1', directory)
         self.assertIn(b'FAT12 through Microsoft MS-DOS', session.command('TYPE HELLO.TXT'))
         self.assertIn(b'Hello from Microsoft MS-DOS!', session.command('HELLO'))
         self.assertIn(b'MS-DOS Version  2.00', session.command('VER'))

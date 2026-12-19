@@ -93,14 +93,10 @@ $(BUILD_DIR)/kbd.com $(BUILD_DIR)/ota.com $(BUILD_DIR)/video.com: $(BUILD_DIR)/%
 $(BUILD_DIR)/kbd5.com $(BUILD_DIR)/ota5.com: $(BUILD_DIR)/%5.com: $(SMART_IO_DIR)/%.asm $(SMART_IO_DIR)/port.inc | $(BUILD_DIR)
 	$(NASM) -f bin -I $(SMART_IO_DIR)/ -DPORT=0xA0 -o $@ $<
 
-# Explicit opt-in: fetch pinned Microsoft files, or supply a local checkout.
+# The DOS image includes Zork I. MSDOS_SOURCE_DIR overrides the Microsoft download.
 .PHONY: msdos
 msdos: $(BUILD_DIR)/msdos-boot.bin $(BUILD_DIR)/msdos-io.bin $(BUILD_DIR)/doshello.com
 	python3 scripts/make-msdos-image.py $(if $(MSDOS_SOURCE_DIR),--source "$(MSDOS_SOURCE_DIR)",)
-
-.PHONY: msdos-zork
-msdos-zork: $(BUILD_DIR)/msdos-boot.bin $(BUILD_DIR)/msdos-io.bin $(BUILD_DIR)/doshello.com
-	python3 scripts/make-msdos-image.py --zork $(if $(MSDOS_SOURCE_DIR),--source "$(MSDOS_SOURCE_DIR)",)
 
 $(BUILD_DIR)/msdos-boot.bin: $(SOFTWARE_DIR)/msdos/boot.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<

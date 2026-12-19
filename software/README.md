@@ -12,17 +12,16 @@ writable by default. Add `--disk-readonly` to protect them.
 | --- | --- | --- | --- |
 | HOME8088 OS | [home8088/](home8088/README.md) | `make os` | `build/home8088.img` |
 | Microsoft MS-DOS 2.0 | [msdos/](msdos/README.md) | `make msdos` | `build/msdos20.img` |
-| MS-DOS with Zork I | [msdos/zork/](msdos/zork/README.md) | `make msdos-zork` | `build/msdos20-zork.img` |
 
 Run these commands from `firmware/8088-mainboard`. `make bios` builds the shared
-ROM. The DOS targets explicitly fetch pinned upstream files; the default build
-stays offline.
+ROM. Only `make msdos` fetches pinned upstream files and requires a host C
+compiler to build the Zork interpreter's assembler. The default build stays offline.
 
 HOME8088 includes a native shell, CITY, TIMER, TERMINAL and the
 [Smart IO utilities](home8088/README.md#commands) on one disk.
 MS-DOS provides the original Microsoft DOS kernel and command
-interpreter with the board's OEM I/O layer; DEBUG and Zork I are validated DOS
-applications. The Zork image is an MS-DOS configuration with an additional game.
+interpreter with the board's OEM I/O layer. The same disk includes HELLO,
+DEBUG and [Zork I](msdos/zork/README.md).
 
 Each OS keeps its applications in its own `programs/` directory. HOME8088's
 native COM contract and the DOS API are different; applications are built for

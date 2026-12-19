@@ -54,8 +54,9 @@ The PC timer runs at about 18.2065 Hz. Both operating systems use BIOS disk,
 keyboard, console and time services.
 
 Microsoft MS-DOS uses the original, unmodified Microsoft 2.00 kernel and COMMAND
-2.02 with the board's OEM I/O layer. The image includes DEBUG and a DOS example;
-`make -C firmware/8088-mainboard msdos-zork` adds Zork I in `msdos20-zork.img`.
+2.02 with the board's OEM I/O layer. The image includes DEBUG, HELLO and
+[Zork I](software/msdos/zork/README.md). Type `ZORK1` at the `A>` prompt to
+play on a board with at least 256 KiB of RAM.
 Prepare a working copy after building DOS, then boot it through the same BIOS
 and boardctl (from the repository root):
 
