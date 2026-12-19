@@ -25,7 +25,8 @@ Both `.ota/` and `.pio/build/` contain secrets.
 Disconnect power before wiring. Leave both DevKit USB ports unplugged
 while the module is installed. Do not press BOOT in the slot.
 
-- Bridge **JP2 only** (CS6, C0h) for BIOS support. Leave D3 and D4 unpopulated.
+- Bridge **JP2 only** (CS6, C0h) for BIOS support. Leave D3 and D4 unpopulated
+  and IRQ jumpers JP3 and JP4 open.
   Fit U2 (74HC595) for TFT or microSD. See the [hardware guide](../../docs/smart-io-module.md).
 - **The power pin order differs** between J1 and the 2.8-inch SPI TFT V1.2.
   Connect J1 pin 1 to TFT pin 2 (GND) and J1 pin 2 to TFT pin 1 (3.3 V).
@@ -41,9 +42,11 @@ Copy complete 1,474,560-byte floppy images to the FAT32 root, for example
 `../8088-mainboard/build/home8088.img`. Use up to 16 printable ASCII
 characters per filename, including `.img`.
 
-On the LCD, select **Boot → microSD images**, choose an image with
-Up/Down and press Enter. With a paired keyboard and TFT, you can boot
-without boardctl.
+The default BIOS moves its menu to the TFT when Smart IO responds.
+Select **Boot → microSD images**, choose an image with Up/Down and press
+Enter. All 16 entries fit on the TFT. A paired keyboard and TFT allow
+booting without an LCD or boardctl. Press F2 to switch to the optional
+20×4 LCD, for example when the TFT is disconnected.
 
 Update both the mainboard BIOS and Smart IO firmware to enable writes.
 `MICROSD A: READ/WR` means that writes to A: update the selected file

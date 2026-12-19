@@ -199,6 +199,131 @@ class VideoBoard(SmartBoard):
     def text(self):
         return bytes(v for op, v in self.words if op == 8)
 
+    def tft(self):
+        # Replay the actual board-level video commands, including overwrites.
+        cells = bytearray(b' ' * 1200)
+        attr = 7
+        colors = bytearray([attr] * 1200)
+        x = y = 0
+        for op, value in self.words:
+            if op == 14:
+                if value < 40:
+                    x = value
+                elif value < 70:
+                    y = value - 40
+                elif value == 70:
+                    x = y = 0
+                    attr = 7
+                    cells[:] = b' ' * 1200
+                    colors[:] = bytes([attr]) * 1200
+            elif op == 10:
+                attr = value
+            elif op == 12:
+                cells[y*40+x] = value
+                colors[y*40+x] = attr
+                x += 1
+        self.colors = colors
+        return [cells[i:i+40].decode('cp437').rstrip() for i in range(0,1200,40)]
+
+
+class MonitorVideoTest(unittest.TestCase):
+    def test_auto_without_lcd_or_timer_and_fast_selection(self):
+        b = VideoBoard(lcd_present=False)
+        page = b.tft()
+        self.assertIn('HOME 8088', page[1])
+        self.assertIn('F2 LCD', page[28])
+        self.assertIn('RAM: 640 KiB', page[7])
+        self.assertEqual(page[15].strip(), '> Boot')
+        self.assertEqual(b.colors[15*40+6], 0x70)
+        start = len(b.words)
+        b.keys.extend([6,6,6])
+        b.advance(100000)
+        page = b.tft()
+        self.assertEqual([r.strip() for r in page if '>' in r], ['> Info'])
+        self.assertNotIn((14,70), b.words[start:])
+        b.keys.append(13)
+        b.advance(250000)
+        page = b.tft()
+        self.assertIn('BIOS:', page[6])
+        self.assertIn('UART RX: POLLING', page[25])
+        self.assertEqual(b.transact(fw.PING), b'\0')
+
+    def test_f2_from_ble_and_uart_preserves_selection(self):
+        b = VideoBoard()
+        self.assertEqual(b.screen()[2].strip(), 'SMART IO CONNECTED')
+        b.keys.extend([6,0x13])
+        b.advance(130000)
+        self.assertEqual(b.screen()[2][:19].strip(), '> Memory check')
+        self.assertIn('20x4 LCD', b.tft()[13])
+        b.transact(fw.KEYBOARD_MODE, b'\1')
+        b.transact(fw.KEYBOARD_EVENT, b'\0\x3c')
+        b.advance(230000)
+        self.assertIn('> Memory check', b.tft()[16])
+        self.assertIn('F2 SWITCH DISPLAY', b.screen()[3])
+
+    def test_delayed_esp32_without_ram0(self):
+        class LateVideo(VideoBoard):
+            started = False
+
+            def input(self, cpu, port, size, user):
+                if port == 0xc0 and not self.started:
+                    return 0xff
+                return super().input(cpu, port, size, user)
+
+        b = LateVideo(ram_mask=2)
+        self.assertEqual(b.commands, [0xf0])
+        b.key(2)
+        self.assertIn('> Memory check', b.screen()[2])
+        b.started = True
+        b.advance(300000)
+        self.assertIn('> Memory check', b.tft()[16])
+        self.assertIn('RAM: 128 KiB', b.tft()[7])
+        self.assertEqual(b.transact(fw.PING), b'\0')
+
+    def test_drop_and_late_hello_restore_current_page(self):
+        b = VideoBoard()
+        b.keys.append(13)
+        b.advance(150000)
+        b.online = False
+        b.advance(300000)
+        self.assertEqual(b.screen()[0].strip(), 'BOOT')
+        b.key(2)
+        self.assertIn('> microSD images', b.screen()[2])
+        self.assertEqual(b.transact(fw.PING), b'\0')
+        b.online = True
+        b.advance(200000)
+        self.assertIn('> microSD images', b.tft()[10])
+        self.assertIn('SMART IO CONNECTED', b.screen()[2])
+
+    def test_uart_mount_status_and_handoff(self):
+        with patch.object(fw, 'Board', VideoBoard):
+            session = pc.Session()
+        b = session.board
+        b.keys.append(13)
+        b.advance(180000)
+        self.assertIn('Not mounted', b.tft()[14])
+        b.transact(fw.KEYBOARD_MODE, b'\2')
+        b.transact(fw.DISK_MOUNT, b'\1')
+        b.advance(120000)
+        self.assertIn('Read / write', b.tft()[14])
+        self.assertEqual(b.transact(fw.KEYBOARD_EVENT, b'\r\x1c'), b'\0\1')
+        self.assertIn(b'HOME8088 OS', session.until())
+        self.assertIn(b'HOME8088 OS', b.text())
+
+    def test_diagnostics(self):
+        b = VideoBoard()
+        b.keys.extend([6,13])
+        b.advance(160000)
+        self.assertIn('RAM WILL BE ERASED!', b.tft()[11])
+        self.assertIn('Esc  Cancel', b.tft()[28])
+        b.keys.append(13)
+        b.advance(360000)
+        self.assertIn('RAM: ', b.tft()[12])
+        self.assertIn('OK:', b.tft()[13])
+        b.keys.extend([27,6,13])
+        b.advance(400000)
+        self.assertIn('PIC NOT DETECTED', b.tft()[11])
+
 
 @patch.object(fw, 'Board', VideoBoard)
 class VideoTest(unittest.TestCase):

@@ -4,6 +4,7 @@ RX_BUFFER             equ 0000h
 DECODE_BUFFER         equ 0090h
 SCREEN_BUFFER         equ 0120h       ; four fixed-width, 20-byte LCD rows
 MONITOR_MAX_PACKET    equ 144
+UI_LINK               equ 0170h       ; video availability at last render
 RX_COUNT              equ 0176h
 RX_DROP               equ 0178h
 MENU_SELECTED         equ 0179h
@@ -27,7 +28,7 @@ SMART_PHASE           equ 01A2h       ; 0=start, FFh=owned by app, else last OUT
 SMART_RETRIES         equ 01A3h
 SMART_SETTLE          equ 01A4h
 SMART_START_TICK      equ 01A5h       ; low word of RT_TICKS
-SMART_VIDEO           equ 01A7h       ; 40x30 negotiated at PC boot
+SMART_VIDEO           equ 01A7h       ; 40x30 session, renegotiated at PC boot
 SMART_OFFLINE         equ 01A8h       ; suspend writes until next F5 ack
 SMART_DRAIN           equ 01A9h       ; finish pending key before video
 BOOT_ITEM             equ 01AAh
@@ -35,6 +36,21 @@ SD_ITEM               equ 01ABh
 SD_JOB                equ 01ACh
 SD_STATUS             equ 01ADh
 SD_COUNT              equ 01AEh
+; Monitor-only TFT work fits below IRQ test state, including during RAM test.
+; The mounted filename survives relocation for the OS status display.
+SD_FILENAME           equ 01AFh       ; 16 printable bytes + NUL
+UI_LINE               equ 01C0h       ; one 40-character TFT row
+UI_ROWS               equ 01E8h       ; 30 pending row bits, low row first
+UI_PAGE               equ 01ECh
+UI_SELECTION          equ 01EDh       ; highlighted TFT row
+UI_ROW                equ 01EEh
+UI_OFFSET             equ 01EFh
+UI_LENGTH             equ 01F0h
+UI_CLEAR              equ 01F1h
+UI_LCD                equ 01F2h       ; manual F2 override in auto mode
+UI_TEXT_ONLY          equ 01F3h       ; F5 timed out, retry as keyboard only
+UI_ACTIVE             equ 01F4h       ; TFT owns navigation
+UI_PENDING            equ 01F5h
 IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
 INFO_TOP              equ 01FEh       ; first visible row of the Info list
 

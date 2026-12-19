@@ -93,7 +93,13 @@ menu_render:
     push di
     push bp
     mov byte [es:MENU_DIRTY], 0
+    call ui_schedule
     mov di, SCREEN_BUFFER
+    cmp byte [es:UI_ACTIVE], 0
+    je .compact
+    call ui_lcd_status
+    jnc .done
+.compact:
     ; Row 1 is the section header, except for the two-line warning dialog.
     xor bx, bx
     mov bl, [es:MENU_PAGE]
@@ -416,6 +422,8 @@ menu_bar_cells:
 ; toggles schedule two short LCD operations, never a full redraw or a sleep.
 ; The logical SCREEN_BUFFER retains '>'; blinking changes only the LCD cell.
 menu_blink_step:
+    cmp byte [es:UI_ACTIVE], 0
+    jne .done
     cmp byte [es:MENU_PAGE], PAGE_MENU
     jne .done
 .menu:

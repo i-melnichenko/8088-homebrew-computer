@@ -2,6 +2,16 @@ NASM ?= nasm
 GO ?= go
 EMULATOR_IMAGE ?= 8088-mainboard-emulator
 BIOS_VERSION ?= dev
+BIOS_DISPLAY ?= auto
+ifeq ($(BIOS_DISPLAY),auto)
+DISPLAY_FLAG := -DUI_AUTO
+else ifeq ($(BIOS_DISPLAY),lcd)
+DISPLAY_FLAG := -DUI_LCD_ONLY
+else ifeq ($(BIOS_DISPLAY),tft)
+DISPLAY_FLAG := -DUI_TFT_ONLY
+else
+$(error BIOS_DISPLAY must be auto, lcd or tft)
+endif
 
 BUILD_DIR := build
 SOFTWARE_DIR := ../../software
@@ -18,7 +28,7 @@ bios: $(BUILD_DIR)/bios.bin
 $(BUILD_DIR):
 	mkdir -p $@
 
-BIOS_INCLUDES := $(wildcard bios/*.inc bios/uart/*.inc bios/utils/*.inc bios/pc/*.inc)
+BIOS_INCLUDES := $(wildcard bios/*.inc bios/ui/*.inc bios/uart/*.inc bios/utils/*.inc bios/pc/*.inc)
 # Rebuild this small ROM on each invocation so a changed CI version cannot
 # leave an old image behind. Examples retain normal incremental builds.
 FORCE:
@@ -27,7 +37,7 @@ $(BUILD_DIR)/flasher.bin: bios/programs/flasher/main.asm bios/programs/flasher/r
 	$(NASM) -f bin -I lib/ -I bios/ -I bios/programs/flasher/ -o $@ $<
 
 $(BUILD_DIR)/bios.bin: bios/main.asm $(BIOS_INCLUDES) $(BUILD_DIR)/flasher.bin lib/lcd.inc lib/memory.inc lib/uart16550.inc lib/bios_api.inc scripts/rom-size.awk FORCE | $(BUILD_DIR)
-	$(NASM) -f bin -I lib/ -I bios/ -D 'BIOS_VERSION="$(BIOS_VERSION)"' -l $(BUILD_DIR)/bios.lst -o $@ $<
+	$(NASM) -f bin -I lib/ -I bios/ $(DISPLAY_FLAG) -D 'BIOS_VERSION="$(BIOS_VERSION)"' -l $(BUILD_DIR)/bios.lst -o $@ $<
 	@awk -v image_size="$$(wc -c < "$@")" -f scripts/rom-size.awk $(BUILD_DIR)/bios.lst
 
 # Usage: make serial SERIAL_PORT=/dev/cu.usbserial-XXXX

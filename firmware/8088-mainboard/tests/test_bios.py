@@ -439,7 +439,8 @@ class Board:
         # Normalize only the blinking marker for content assertions. Separate
         # blink tests below inspect the physical cell without normalization.
         if (self.cpu.reg_read(UC_X86_REG_CS) == 0xf800
-                and self.cpu.mem_read(bank + 0x867a, 1)[0] == 0):
+                and self.cpu.mem_read(bank + 0x867a, 1)[0] == 0
+                and rows[0].strip() == "8088 MAINBOARD"):
             selected = self.cpu.mem_read(bank + 0x8679, 1)[0]
             row = min(selected, 2) + 1
             assert rows[row][0] in "> "

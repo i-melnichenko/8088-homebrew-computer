@@ -9,6 +9,10 @@ monitor_keyboard_mode:
     cmp al, [es:API_HOST_MODE]
     je keyboard_reply
     mov [es:API_HOST_MODE], al
+    cmp byte [es:MENU_PAGE], PAGE_BOOT
+    jne .reset
+    mov byte [es:MENU_DIRTY], 1
+.reset:
     mov byte [es:TERMINAL_COUNT], 0
     mov byte [es:TERMINAL_VALID], 0
     mov byte [es:API_HOST_VALID], 0

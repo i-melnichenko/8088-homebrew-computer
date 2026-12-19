@@ -24,9 +24,25 @@ To use Microsoft MS-DOS 2.0, build `make bios msdos` and boot
 `build/msdos20.img`. Both images work with either boot source.
 See the [operating systems index](../../software/README.md) to choose an image.
 
+### BIOS display selection
+
+The standard build uses `BIOS_DISPLAY=auto`. One ROM works with either
+display, both displays or only UART. For a fixed panel, run one of these
+commands. Each produces `build/bios.bin`.
+
+| Command | Display before OS boot |
+| --- | --- |
+| `make bios BIOS_DISPLAY=auto` | Start on LCD and switch to Smart IO when its video link answers |
+| `make bios BIOS_DISPLAY=lcd` | Keep the LCD menu and use Smart IO for keyboard and SD |
+| `make bios BIOS_DISPLAY=tft` | Reserve the menu for TFT and keep LCD in status mode even while waiting for Smart IO |
+
+Display selection applies only to the ROM monitor. OS video is negotiated
+again at boot. The independent RAM flasher keeps its LCD and UART interface.
+
 ## Source layout
 
 - `bios/`: ROM BIOS, PC services, UART protocol, diagnostics and RAM flasher.
+- `bios/ui/`: monitor display selection, LCD status and TFT rendering.
 - `lib/`: shared hardware drivers, memory definitions and BIOS API constants.
 - `../../software/home8088/`: native OS and its `programs/` applications.
 - `../../software/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and optional `zork/` package.
@@ -57,8 +73,25 @@ remain short and must not reenter cooperative transport processing.
 
 ## Monitor
 
-The LCD menu contains Boot, Memory check, IRQ test and Info. Use the
-arrow keys to scroll. IRQ test checks eight PIT channel 0 → PIC IRQ0 → CPU
+The menu contains Boot, Memory check, IRQ test and Info. Use Up/Down
+to select and Enter to open. On the TFT, all four items and a POST summary
+are visible together. Info fits on one screen. On LCD the lists scroll.
+In auto mode, **F2** switches between LCD and TFT while Smart IO video is
+available. The page and selection stay intact. The manual LCD choice lasts
+until another F2 or reset. Both the paired BLE keyboard and boardctl
+keyboard events can send F2.
+
+The BIOS polls C0h during normal monitor work, including while the ESP32
+starts. It checks F0h/4Bh and F5h/D5h. This detects a video-capable ESP32.
+Neither panel has physical presence feedback. Use F2 if Smart IO is connected
+without a TFT. On link loss, auto mode resumes the LCD menu and retries
+discovery. UART commands and direct boot remain available throughout.
+
+While TFT is primary, LCD shows the BIOS version, installed memory and
+link status, diagnostic progress or errors. When booting from microSD,
+the selected filename remains visible on LCD alongside the drive mode.
+
+IRQ test checks eight PIT channel 0 → PIC IRQ0 → CPU
 interrupts, reports PASS/TIMEOUT or missing hardware, and restores the runtime.
 Esc returns to the menu. Info includes the same POST/runtime fields as UART
 `boardctl info`, including tested RAM banks, PIC/PIT, timer and UART RX mode.
@@ -66,7 +99,7 @@ Esc returns to the menu. Info includes the same POST/runtime fields as UART
 **Boot** opens a source menu. Both sources require RAM0 and a working IRQ0 timer.
 
 - **UART disk** is selected first. It boots a boardctl mount and works with
-  an empty Smart IO slot. Without a mount, the LCD shows NO BOOT TARGET.
+  an empty Smart IO slot. Without a mount, the menu shows NO BOOT TARGET.
   The boardctl `--boot` option still boots directly.
 - **microSD images** requests the root directory from Smart IO on C0h.
   Use Up/Down and Enter to boot an image as A: without boardctl.
@@ -103,14 +136,14 @@ The standard `build/bios.bin` supports UART input with or without a
 and continues servicing UART even when the module never replies.
 
 After pairing once, wake the keyboard on its saved BLE channel. Use Up/Down
-arrows, Enter and Esc in the LCD menu. To try **Boot → UART disk**, mount the image
+arrows, Enter and Esc in the BIOS menu. To try **Boot → UART disk**, mount the image
 with the terminal command above and omit `--boot`. Keep boardctl running for
 the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
 Only pairing, diagnostics and OTA need the updated Smart IO utilities.
 
-At disk boot the ROM checks for Smart IO video support. A compatible ESP32
+At disk boot the ROM checks for Smart IO video support again. A compatible ESP32
 enables a 40×30 text page on the ILI9341, with 8×8 CP437 characters and
-16 foreground and background colors. The BIOS menu stays on the 20×4 LCD.
+16 foreground and background colors.
 INT 10h output reaches the TFT and UART. Without video support the UART
 console remains 80×25. Direct B800h writes are unsupported.
 

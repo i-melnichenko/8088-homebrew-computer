@@ -92,7 +92,9 @@ output. After a timeout, INT 16h polling reestablishes communication.
 The logical dimensions remain stable until reboot. Missing output is
 not replayed. See the [wire format](../../smart-io-module/README.md).
 
-Before OS boot, the BIOS monitor's LCD text backend is 20×4 custom mode 7Fh.
+Before OS boot the BDA continues to describe the 20×4 LCD (custom mode 7Fh).
+The monitor paints its optional 40×30 TFT menu directly through C0h. F2
+display selection leaves INT 10h geometry and OS video negotiation unchanged.
 Applications use INT 60h LCD functions independently of the UART console.
 The supported [Microsoft MS-DOS 2.0 port](../../../software/msdos/README.md) uses this console
 through the board's OEM I/O layer. Its Microsoft kernel and COMMAND.COM are

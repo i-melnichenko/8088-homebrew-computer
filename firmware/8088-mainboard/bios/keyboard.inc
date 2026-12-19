@@ -77,6 +77,10 @@ keyboard_menu_step:
     je .back
     test al, al
     jnz .nothing
+%ifdef UI_AUTO
+    cmp ah, 3Ch                      ; F2, via BLE or boardctl
+    je ui_toggle
+%endif
     cmp ah, 48h
     je .up
     cmp ah, 50h

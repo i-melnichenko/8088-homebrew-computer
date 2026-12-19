@@ -21,9 +21,10 @@ The repository includes a [32 KiB ROM BIOS](firmware/8088-mainboard/README.md),
 | [HOME8088 OS](software/home8088/README.md) | `make -C firmware/8088-mainboard os` | `home8088.img` |
 | [Microsoft MS-DOS 2.0](software/msdos/README.md) | `make -C firmware/8088-mainboard msdos` | `msdos20.img` |
 
-BIOS performs POST, offers a 20×4 LCD menu for boot/diagnostics/info, and exposes
-PC-style hardware services. Both operating systems boot from FAT12
-floppy images served by boardctl over UART. Images are writable by default.
+BIOS performs POST and provides a boot and diagnostics menu on the Smart IO
+40×30 TFT or the 20×4 LCD. The [default BIOS](firmware/8088-mainboard/README.md#bios-display-selection)
+selects the TFT when available. Press F2 to switch displays. Both operating
+systems boot from FAT12 floppy images on microSD or served by boardctl over UART. Images are writable by default.
 Generated base images live in `firmware/8088-mainboard/build/`; keep persistent
 DOS files and saves in working copies under `firmware/8088-mainboard/disks/`.
 

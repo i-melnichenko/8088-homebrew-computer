@@ -77,6 +77,8 @@ ram_detected:
 %include "uart/irq_test.inc"
 %include "menu.inc"
 %include "boot_menu.inc"
+%include "ui/display.inc"
+%include "ui/tft.inc"
 %include "menu_irq.inc"
 %include "utils/memory_check.inc"
 %include "utils/pic_detect.inc"

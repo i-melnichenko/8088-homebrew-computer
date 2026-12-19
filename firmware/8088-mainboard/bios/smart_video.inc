@@ -11,7 +11,7 @@ TFT_SHOW    equ 48h
 TFT_COLS    equ 40
 TFT_ROWS    equ 30
 
-; Probe only at disk boot. An absent/old module keeps 80x25 and F0/F1.
+; Start a fresh session at disk boot. An absent/old module keeps 80x25 and F0/F1.
 ; AX, BX, CX, DX clobbered.
 smart_video_boot:
     mov byte [es:SMART_VIDEO], 0
@@ -134,6 +134,9 @@ smart_video_send:
     mov byte [es:SMART_PHASE], SMART_IDLE
     mov byte [es:SMART_SETTLE], 0
     mov byte [es:SMART_OFFLINE], 1
+    cmp byte [es:OS_RUNNING], 0
+    jne .done
+    mov byte [es:SMART_VIDEO], 0
 .done:
     pop ds
     pop si

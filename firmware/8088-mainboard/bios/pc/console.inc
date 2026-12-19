@@ -293,8 +293,21 @@ pc_lcd_status:
     mov al, LCD_LINE3
     call lcd_write_line
     mov al, LCD_LINE4
+    RUNTIME_ENTER
+    cmp byte [es:PC_SD], 1
+    RUNTIME_LEAVE
+    je .filename
     mov si, pc_lcd_blank
     call lcd_write_line
+    jmp short .done
+.filename:
+    push ds
+    push es
+    pop ds
+    mov si, SD_FILENAME
+    call lcd_write_line
+    pop ds
+.done:
     pop si
     pop ax
     ret

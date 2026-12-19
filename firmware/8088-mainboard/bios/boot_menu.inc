@@ -1,4 +1,4 @@
-; LCD monitor only. The catalog shares the sector scratch buffer until
+; BIOS monitor. The catalog shares the sector scratch buffer until
 ; an image is opened. Do not start a slow SD operation inside an EVENT ACK.
 boot_key:
     mov ah, [es:MENU_PAGE]
@@ -67,6 +67,11 @@ boot_key:
     mov al, SD_LIST
     jmp short .queue
 .open:
+    ; The mount overwrites the catalog with sector zero.
+    mov bl, [es:SD_ITEM]
+    mov di, SD_FILENAME
+    call sd_copy_name
+    mov byte [es:di], 0
     mov al, SD_MOUNT_RW
 .queue:
     mov [es:SD_JOB], al
@@ -83,6 +88,8 @@ boot_step:
     cmp byte [es:MENU_PAGE], PAGE_SD_BUSY
     jne .idle
     cmp byte [es:MENU_DIRTY], 0
+    jne .idle
+    cmp byte [es:UI_PENDING], 0
     jne .idle
     cmp byte [es:SCREEN_POSITION], 80
     jb .idle
@@ -205,9 +212,6 @@ boot_render:
     xor bx, bx
 .start:
     push bx
-    push ds
-    LOAD_BANK ax
-    mov ds, ax
     mov dx, 3
 .row:
     push di
@@ -221,12 +225,30 @@ boot_render:
     jne .name
     mov byte [es:di], '>'
 .name:
+    push di
+    add di, 2
+    call sd_copy_name
+    pop di
+.blank:
+    add di, 20
+    inc bx
+    dec dx
+    jnz .row
+    pop ax
+    mov bl, [es:SD_COUNT]
+    xor bh, bh
+    jmp menu_scroll_rail
+
+; BL=index, ES:DI=destination. At most 16 printable ASCII bytes.
+; Advances DI, clobbers AX/CX/SI. Catalog lives in the working bank.
+sd_copy_name:
+    push ds
+    LOAD_BANK ax
+    mov ds, ax
     mov ax, SD_NAME
     mul bl
     mov si, ax
     add si, PC_SECTOR + 1
-    push di
-    add di, 2
     mov cx, SD_NAME - 1
 .letter:
     lodsb
@@ -237,17 +259,8 @@ boot_render:
     stosb
     loop .letter
 .end:
-    pop di
-.blank:
-    add di, 20
-    inc bx
-    dec dx
-    jnz .row
     pop ds
-    pop ax
-    mov bl, [es:SD_COUNT]
-    xor bh, bh
-    jmp menu_scroll_rail
+    ret
 
 boot_uart: db '  UART disk',0
 boot_sd: db '  microSD images',0

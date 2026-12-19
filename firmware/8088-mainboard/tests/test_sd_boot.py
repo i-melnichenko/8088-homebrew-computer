@@ -374,13 +374,43 @@ class SDTest(unittest.TestCase):
         self.assertIn(b'small mailbox', b.text())
         self.assertFalse(b.absent_accesses)
 
+    def test_f2_preserves_sd_catalog_and_lcd_scroll(self):
+        b = CardBoard()
+        b.choose()
+        b.keys.append(0x13)
+        b.advance(120000)
+        self.assertIn('> OLD.IMG', b.screen()[1])
+        b.keys.extend([6, 6, 6])
+        b.advance(50000)
+        self.assertIn('> HOME8088.IMG', b.screen()[3])
+        b.keys.append(0x13)
+        b.advance(180000)
+        self.assertIn('> HOME8088.IMG', b.tft()[9])
+        self.assertEqual(b.requests, [(1, 0)])
+
+    def test_full_catalog_without_lcd(self):
+        b = CardBoard(lcd_present=False)
+        b.names = [f'DISK{i:02}.IMG'.encode() for i in range(16)]
+        b.choose()
+        b.advance(300000)
+        self.assertEqual([s.strip('> ') for s in b.tft()[6:22]],
+                         [n.decode() for n in b.names])
+        b.keys.extend([6]*15)
+        b.advance(350000)
+        self.assertIn('> DISK15.IMG', b.tft()[21])
+        b.keys.append(13)
+        b.run_until(b'A> ')
+        self.assertEqual(b.requests[1], (10,15))
+        self.assertIn(b'HOME8088 OS', b.text())
+
     def test_autonomous_boot(self):
         b = CardBoard()
         b.choose()
-        self.assertIn('> OLD.IMG', b.screen()[1])
+        self.assertIn('> OLD.IMG', b.tft()[6])
+        self.assertIn('SMART IO CONNECTED', b.screen()[2])
         b.keys.extend(b'\x06'*3)
         b.advance(50000)
-        self.assertIn('> HOME8088.IMG', b.screen()[3])
+        self.assertIn('> HOME8088.IMG', b.tft()[9])
         b.keys.append(13)
         b.run_until(b'A> ')
         self.assertIn(b'HOME8088 OS', b.text())
@@ -388,6 +418,7 @@ class SDTest(unittest.TestCase):
         self.assertEqual(b.packed_words, 588 * b.packed_requests)
         self.assertEqual(b.requests[:3], [(1,0),(10,3),(3,1)])
         self.assertIn(b'MICROSD A: READ/WR', bytes(b.lcd))
+        self.assertIn(b'HOME8088.IMG', bytes(b.lcd))
         b.keys.extend(b'dir\r')
         b.run_until(b'CITY.COM')
         self.assertTrue(any(op == 3 and arg >= 35 for op,arg in b.requests))
@@ -400,9 +431,11 @@ class SDTest(unittest.TestCase):
             b.error, b.corrupt = error, corrupt
             b.choose()
             self.assertEqual(b.screen()[1].strip(), title)
+            self.assertEqual(b.tft()[11].strip(), title)
             b.keys.extend(b'\x1b\x1b')
             b.advance(50000)
-            self.assertIn('8088 MAINBOARD', b.screen()[0])
+            b.advance(200000)
+            self.assertIn('> Boot', b.tft()[15])
             self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_invalid_signature_stays_in_menu(self):

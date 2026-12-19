@@ -78,11 +78,19 @@ smart_poll_link:
     mov al, SMART_DISPLAY
     cmp byte [es:SMART_VIDEO], 0
     jne .send
+%ifndef UI_LCD_ONLY
+    cmp byte [es:OS_RUNNING], 0
+    jne .text
+    cmp byte [es:UI_TEXT_ONLY], 0
+    je .send
+.text:
+%endif
     mov al, SMART_TEXT               ; no UI messages, device names or PINs
     jmp short .send
 .display_reply:
     cmp al, 0D5h
     jne .stale
+    mov byte [es:SMART_VIDEO], 1
     mov byte [es:SMART_OFFLINE], 0
     mov byte [es:SMART_PHASE], SMART_READY
     ret
@@ -93,6 +101,10 @@ smart_poll_link:
     mov al, SMART_POLL
     jmp short .send
 .absent:
+    cmp byte [es:OS_RUNNING], 0
+    jne .wait
+    mov byte [es:SMART_VIDEO], 0
+.wait:
     ; U4 retains F0h even if ESP32 is still booting. Check occasionally
     ; without blocking the UART or repeatedly writing an empty slot.
     mov byte [es:SMART_SETTLE], 16
@@ -105,6 +117,18 @@ smart_poll_link:
     cmp ax, SMART_TICKS
     jb .return
 .hello:
+    ; Preserve OS video geometry through outages. In the monitor a failed
+    ; F5 still permits F1 input. A later disconnect enables discovery again.
+    cmp byte [es:OS_RUNNING], 0
+    jne .start
+    cmp bl, SMART_IDLE
+    je .start
+    mov byte [es:SMART_VIDEO], 0
+    mov byte [es:UI_TEXT_ONLY], 0
+    cmp bl, SMART_DISPLAY
+    jne .start
+    mov byte [es:UI_TEXT_ONLY], 1
+.start:
     mov al, SMART_HELLO
 .send:
     out SMART_IO_PORT, al
