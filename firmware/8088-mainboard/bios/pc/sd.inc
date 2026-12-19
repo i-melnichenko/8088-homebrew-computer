@@ -3,7 +3,12 @@
 SD_LIST       equ 1
 SD_MOUNT      equ 2
 SD_READ       equ 3
+SD_WRITE      equ 4
+SD_MOUNT_RW   equ 10
 SD_PACKED     equ 11
+SD_INVALID    equ 6
+SD_PROTECTED  equ 7
+SD_WRITE_ERR  equ 8
 SD_MAX        equ 16
 SD_NAME       equ 17
 SD_CATALOG    equ 1 + SD_MAX * SD_NAME
@@ -55,8 +60,9 @@ sd_byte:
     ret
 
 ; Status can take seconds during card initialization. Keep a second
-; bound for a stopped timer. AL=last command on entry, status on return.
+; bound for a stopped timer. AL=command, AH=reply tag. Returns AL=status.
 sd_status_wait:
+    mov ch, ah
     out SMART_IO_PORT, al
     mov byte [es:SD_WAIT], 16
     xor dx, dx
@@ -64,7 +70,7 @@ sd_status_wait:
     in al, SMART_IO_PORT
     mov ah, al
     and al, 0F0h
-    cmp al, 50h
+    cmp al, ch
     jne .stale
     in al, SMART_IO_PORT
     cmp al, ah
@@ -105,9 +111,8 @@ sd_crc_table:
     %assign sd_i sd_i + 1
 %endrep
 
-; Store AL and update CRC in SI. Preserve BX for packed MSBs.
-%macro SD_STORE 0
-    stosb
+; Fold AL into SI. Preserve BX for packed MSBs or the write LBA.
+%macro SD_CRC 0
     mov dx, si
     xor al, dh
     xor ah, ah
@@ -117,6 +122,11 @@ sd_crc_table:
     mov si, ax
     xor dx, [cs:sd_crc_table + si]
     mov si, dx
+%endmacro
+
+%macro SD_STORE 0
+    stosb
+    SD_CRC
 %endmacro
 
 ; AL=op, BX=12-bit argument. CF=error, AL=status (0=transport).
@@ -149,10 +159,13 @@ sd_request:
     mov al, bl
     and al, 0Fh
     or al, 40h
+    mov ah, 50h
     call sd_status_wait
     jc .error
     or al, al
     jnz .status
+    cmp byte [es:SD_OPERATION], SD_WRITE
+    je .write
     cmp byte [es:SD_OPERATION], SD_PACKED
     je sd_packed
     mov cx, 512
@@ -184,10 +197,63 @@ sd_request:
     jne .error
     clc
     ret
+.write:
+    ; Bind the sector to its little-endian LBA. Wait for an exact echo
+    ; of each nibble, then explicitly commit the complete checked frame.
+    mov si, 0FFFFh
+    mov al, bl
+    SD_CRC
+    mov al, bh
+    SD_CRC
+    mov di, PC_SECTOR
+.send:
+    mov al, [es:di]
+    mov bl, al
+    SD_CRC
+    call sd_send_byte
+    jc .error
+    inc di
+    test di, 15
+    jnz .more
+    call runtime_pump
+.more:
+    cmp di, PC_SECTOR + 512
+    jb .send
+    mov bx, si
+    call sd_send_byte
+    jc .error
+    mov bl, bh
+    call sd_send_byte
+    jc .error
+    mov ax, 0D051h                 ; Dxh leaves bit 7 set for keyboard poll 60h
+    call sd_status_wait
+    jc .error
+    or al, al
+    jnz .status
+    ret
 .error:
     xor al, al
 .status:
     stc
+    ret
+
+; BL=data, CF=timeout. Clobbers AX, CX, DX. Same fast double sample as TFT.
+sd_send_byte:
+    mov al, bl
+    mov cl, 4
+    shr al, cl
+    mov ah, al
+    or al, 20h
+    or ah, 0B0h
+    call smart_video_exchange
+    jc .done
+    mov al, bl
+    and al, 0Fh
+    mov ah, al
+    or al, 30h
+    or ah, 0C0h
+    jmp smart_video_exchange
+.done:
     ret
 
 ; Packed reads: after status 50h each 50h/51h request toggles bit 0
@@ -307,7 +373,7 @@ sd_packed:
     stc
     ret
 
-; Only after relocation, reuse the monitor scratch area for read-only
+; Only after relocation, reuse the monitor scratch area for verified
 ; sectors. Linear tag search avoids collisions between FAT and file data.
 SD_SLOTS equ 56
 SD_DATA equ FLASHER_BASE
@@ -335,22 +401,26 @@ sd_copy:
     pop ds
     ret
 
-; AX=LBA. Caller has already checked the mount and request direction.
+; AX=LBA, BL=1 read or 2 write. Caller has checked write permission.
 ; Save a pending keyboard reply before replacing it with a disk request.
 sd_sector:
     push di
     push bx
+    cmp ax, 2880
+    jae .bad
+    cmp byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_PAUSED
+    je .bad
+    cmp bl, 2
     mov bx, ax
+    je .write
     cmp byte [es:PC_SD_BOOT], 0
     je .read
     mov byte [es:PC_SD_BOOT], 0
     test bx, bx
     jz .ok                          ; mount already checked sector zero
 .read:
-    cmp bx, 2880
-    jae .bad
-    cmp byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_PAUSED
-    je .bad
+    mov al, [es:SD_READ_MODE]
+    mov [es:SD_OPERATION], al
     mov ax, bx
     mov di, SD_TAGS
     mov cx, SD_SLOTS
@@ -364,6 +434,15 @@ sd_sector:
     mov di, PC_SECTOR
     call sd_copy
     jmp .ok
+.write:
+    ; Remove any old copy before writing. A lost commit reply leaves the
+    ; on-card value uncertain. Only a confirmed write enters the FIFO.
+    mov byte [es:SD_OPERATION], SD_WRITE
+    mov di, SD_TAGS
+    mov cx, SD_SLOTS
+    repne scasw
+    jne .miss
+    mov word [es:di-2], 0FFFFh
 .miss:
     cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
     je .request
@@ -384,17 +463,18 @@ sd_sector:
     pop bx
 .request:
     push bx
-    mov al, [es:SD_READ_MODE]
+    mov al, [es:SD_OPERATION]
     call sd_request
     pop bx
     jnc .received
     ; Only explicit Invalid from a legacy module permits renegotiation.
     ; Never retry a timeout, CRC failure or card error as another format.
-    cmp al, 6
+    cmp al, SD_INVALID
     jne .failed
-    cmp byte [es:SD_READ_MODE], SD_PACKED
+    cmp byte [es:SD_OPERATION], SD_PACKED
     jne .failed
     mov byte [es:SD_READ_MODE], SD_READ
+    mov byte [es:SD_OPERATION], SD_READ
     jmp .request
 .received:
     ; Publish only a fully received and CRC-checked sector. FIFO victim is
@@ -424,11 +504,23 @@ sd_sector:
     clc
     jmp short .done
 .failed:
+    push ax
     call sd_invalidate
+    pop ax
     mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
     mov byte [es:BIOS_STATE_BASE + SMART_SETTLE], 0
+    cmp al, SD_PROTECTED
+    jne .check_write
+    mov byte [es:PC_ERROR], 3
+    jmp short .fail
+.check_write:
+    cmp al, SD_WRITE_ERR
+    jne .bad
+    mov byte [es:PC_ERROR], 20h
+    jmp short .fail
 .bad:
     mov byte [es:PC_ERROR], 80h
+.fail:
     stc
 .done:
     pop bx

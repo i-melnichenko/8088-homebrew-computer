@@ -5,8 +5,10 @@
 namespace floppy {
 constexpr unsigned blockSize = 512, sectors = 2880, maxImages = 16, nameSize = 17;
 constexpr unsigned listSize = 1 + maxImages * nameSize;
-enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid };
-enum Operation : uint8_t { List = 1, Mount = 2, Read = 3, PackedRead = 11 };
+enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid,
+                        Protected, WriteError, BadCRC };
+enum Operation : uint8_t { List = 1, Mount = 2, Read = 3, Write = 4,
+                           MountRW = 10, PackedRead = 11 };
 void begin();
 Result request(uint8_t op, uint16_t arg, uint8_t *buffer);
 
@@ -45,8 +47,7 @@ class Link {
     }
 public:
     bool active() const { return stage != 0; }
-    // Keep retrying a failed latch, but release the display immediately
-    // once the final CRC part (or error status) has reached U8.
+    // Keep retrying a failed latch without repeating a commit.
     void latched() {
         if (stage == 5 && index == replies) reset();
     }
@@ -64,9 +65,13 @@ public:
             else arg = (arg << 4) | (cmd & 15);
             ack = 0xa0 | stage;
             if (++stage == 5) {
-                Result status = request(op == PackedRead ? uint8_t(Read) : op, arg, bytes);
+                Result status;
+                if (op == Write) status = arg < sectors ? Ok : Invalid;
+                else status = request(op == PackedRead ? uint8_t(Read) : op, arg, bytes);
                 ack = 0x50 | status;
-                if (status == Ok) {
+                if (status == Ok && op == Write) {
+                    replies = 2 * sizeof bytes + 1; // data, CRC, explicit commit
+                } else if (status == Ok) {
                     unsigned length = op == List ? listSize : blockSize;
                     uint16_t sum = crc(bytes, length, 0xffff);
                     bytes[length++] = uint8_t(sum);
@@ -74,6 +79,24 @@ public:
                     replies = op == PackedRead ? length + (length + 6) / 7 : length * 2;
                 }
             }
+        } else if (stage == 5 && op == Write && index < replies) {
+            if (index == 2 * sizeof bytes && cmd == 0x51) {
+                // Include the little-endian LBA so a damaged header cannot
+                // direct a valid payload to the wrong sector.
+                const uint8_t lba[] = {uint8_t(arg), uint8_t(arg >> 8)};
+                uint16_t sum = crc(bytes, blockSize, crc(lba, sizeof lba, 0xffff));
+                uint16_t sent = bytes[blockSize] | (bytes[blockSize+1] << 8);
+                ack = 0xd0 | (sum == sent ? request(Write, arg, bytes) : BadCRC);
+            } else if (index < 2 * sizeof bytes && (cmd >> 4) == 2 + (index & 1)) {
+                uint8_t &b = bytes[index/2];
+                if (index & 1) b |= cmd & 15;
+                else b = cmd << 4;
+                ack = cmd + 0x90; // echo tagged nibbles as Bx/Cx
+            } else {
+                reset();
+                return false;
+            }
+            ++index;
         } else if (stage == 5 && index < replies && cmd == (0x50 | (index & 1))) {
             if (op == PackedRead) {
                 ack = packed(index);

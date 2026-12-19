@@ -8,7 +8,7 @@ PC_LBA equ 8014h
 PC_RECEIVED equ 8016h
 PC_ERROR equ 8018h
 PC_WRITABLE equ 8019h
-PC_SD equ 801Ah                 ; 1=read-only Smart IO image
+PC_SD equ 801Ah                 ; 1=Smart IO image
 PC_SD_BOOT equ 801Bh            ; PC_SECTOR already holds verified boot sector
 PC_CACHE_VALID equ 8020h
 PC_CACHE_LENGTH equ 8021h

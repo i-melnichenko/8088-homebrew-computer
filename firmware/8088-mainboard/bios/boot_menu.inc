@@ -67,7 +67,7 @@ boot_key:
     mov al, SD_LIST
     jmp short .queue
 .open:
-    mov al, SD_MOUNT
+    mov al, SD_MOUNT_RW
 .queue:
     mov [es:SD_JOB], al
     mov byte [es:MENU_PAGE], PAGE_SD_BUSY
@@ -90,7 +90,23 @@ boot_step:
     xor bx, bx
     mov bl, [es:SD_ITEM]
     RUNTIME_ENTER
+    push bx
     call sd_request
+    pop bx
+    jnc .requested
+    cmp byte [es:SD_OPERATION], SD_MOUNT_RW
+    jne .failed
+    cmp al, SD_INVALID              ; old firmware only supports mount 02h
+    je .readonly
+    cmp al, SD_PROTECTED
+    jne .failed
+.readonly:
+    mov al, SD_MOUNT
+    call sd_request
+    jmp short .requested
+.failed:
+    stc
+.requested:
     RUNTIME_LEAVE
     mov byte [es:SMART_PHASE], SMART_IDLE
     mov byte [es:SMART_SETTLE], 0
@@ -104,6 +120,10 @@ boot_step:
     mov byte [es:PC_SD], 1
     mov byte [es:PC_SD_BOOT], 1
     mov byte [es:PC_WRITABLE], 0
+    cmp byte [es:SD_OPERATION], SD_MOUNT_RW
+    jne .mounted
+    mov byte [es:PC_WRITABLE], 1
+.mounted:
     mov byte [es:PC_MOUNTED], 1
     mov byte [es:PC_CACHE_VALID], 0
     RUNTIME_LEAVE

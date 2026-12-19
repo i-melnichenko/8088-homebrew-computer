@@ -69,7 +69,9 @@ Esc returns to the menu. Info includes the same POST/runtime fields as UART
   an empty Smart IO slot. Without a mount, the LCD shows NO BOOT TARGET.
   The boardctl `--boot` option still boots directly.
 - **microSD images** requests the root directory from Smart IO on C0h.
-  Use Up/Down and Enter to boot an image as read-only A: without boardctl.
+  Use Up/Down and Enter to boot an image as A: without boardctl.
+  Writes update the selected image on the card. The LCD shows READ ONLY
+  for a FAT read-only file or an older Smart IO firmware.
   Esc goes back. Missing media, timeouts and invalid boot signatures leave
   the monitor available. See [wiring and card preparation](../smart-io-module/README.md#microsd).
 

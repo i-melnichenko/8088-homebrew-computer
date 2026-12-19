@@ -2,8 +2,9 @@
 
 HOME8088 OS and Microsoft MS-DOS 2.0 are supported operating systems for this PC.
 Both boot through the same PC BIOS. **Boot → microSD images** uses a
-[Smart IO card](../firmware/smart-io-module/README.md#microsd) as a read-only
-image store. **Boot → UART disk** works without Smart IO. To boot directly
+[Smart IO card](../firmware/smart-io-module/README.md#microsd) and saves disk
+writes directly to the selected image. Set the FAT read-only attribute on
+the image to protect it. **Boot → UART disk** works without Smart IO. To boot directly
 over UART use `boardctl terminal --disk IMAGE --boot`. UART images are
 writable by default. Add `--disk-readonly` to protect them.
 

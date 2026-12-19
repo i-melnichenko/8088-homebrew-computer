@@ -25,7 +25,7 @@ BDA signature probe selects the monitor-only fallback when RAM0 is absent.
 | 8300..84FF | Disk sector buffer |
 | 8500..86FF | Monitor buffers and diagnostic state |
 | 8700..87FF | LCD/console/transport state |
-| 8800..FBFF | Monitor scratch. After microSD boot, 8800..F7FF holds the read-only sector cache |
+| 8800..FBFF | Monitor scratch. After microSD boot, 8800..F7FF holds the write-through sector cache |
 | FC00..FFFF | BIOS stack reservation |
 
 The IVT and standard BDA remain at physical zero after relocation. COM memory,
@@ -112,16 +112,21 @@ Drive DL=0, 80 cylinders, 2 heads, 18 sectors per track, 512-byte sectors.
 | 15h | DL=0 | AH=1 floppy type |
 
 CF clears on success, sets on error. Errors: 01h unsupported, 03h write
-protected, 04h invalid CHS/count, 09h invalid destination, 80h unavailable/timeout.
-Reads require OS mode, may not wrap a 64-KiB offset, touch IVT/BDA below 0500h,
+protected, 04h invalid CHS/count, 09h invalid buffer, 20h write failure,
+80h unavailable/timeout. Reads and writes require OS mode. Buffers may
+not wrap a 64-KiB offset, touch IVT/BDA below 0500h,
 or extend above conventional RAM. ES:DI disk-parameter tables are not implemented.
-Boot selects a boardctl mount or a read-only Smart IO microSD image. Both
-transports use bounded waits. For microSD the BIOS checks each sector's link
-CRC before copying it to the caller. A transport or checksum failure returns
-AH=80h. Writes return AH=03h. Keep C0h available while using this drive.
+Boot selects a boardctl mount or a Smart IO microSD image. Both transports
+use bounded waits. For microSD the BIOS requests a writable mount (0Ah).
+Only Invalid (56h) or Protected (57h) causes a read-only mount (02h).
+The BIOS checks the link CRC before copying a read to the caller. Writes
+use [operation 04h](../../../docs/smart-io-module.md#disk-protocol) and
+wait for the card to confirm each sector. A transport or checksum failure
+returns AH=80h. Keep C0h available while using this drive.
 The BIOS stores up to 56 verified sectors in the existing reservation with
-FIFO replacement. Boot and failed disk transactions invalidate the cache.
-The card and mounted file must remain unchanged until power-off.
+FIFO replacement. Writes enter the cache only after confirmation.
+Boot and failed disk transactions invalidate the cache. Leave the card
+in place and avoid external changes to the mounted file until power-off.
 UART reads and writes bypass this cache.
 
 At C0h, directory and mount keep the original two-nibble exchange.

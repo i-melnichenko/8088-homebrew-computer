@@ -278,6 +278,10 @@ pc_lcd_status:
     cmp byte [es:PC_SD], 0
     je .uart_disk
     mov si, pc_lcd_sd
+    cmp byte [es:PC_WRITABLE], 1
+    jne .sd_mode
+    mov si, pc_lcd_sd_writable
+.sd_mode:
     RUNTIME_LEAVE
     jmp short .disk
 .uart_disk:
@@ -298,6 +302,7 @@ pc_lcd_title: db 'OPERATING SYSTEM', 0
 pc_lcd_video: db 'TFT + UART 40X30', 0
 pc_lcd_console: db 'UART CONSOLE 80X25', 0
 pc_lcd_sd: db 'MICROSD A: READ ONLY', 0
+pc_lcd_sd_writable: db 'MICROSD A: READ/WR', 0
 pc_lcd_disk_readonly: db 'DISK A: READ ONLY', 0
 pc_lcd_disk_writable: db 'DISK A: READ/WRITE', 0
 pc_lcd_blank: db 0

@@ -72,7 +72,7 @@ for BIOS input, TFT and microSD or keep C0h free when the module is absent. JP1 
 the standalone KBD5 and OTA5 utilities. See the [firmware guide](../firmware/smart-io-module/README.md)
 for the keyboard assembly configuration, pairing and OTA instructions.
 
-### Read-only disk protocol
+### Disk protocol
 
 The [BIOS](../firmware/8088-mainboard/bios/pc/sd.inc) and
 [ESP32](../firmware/smart-io-module/src/sd_link.h) share the C0h latches with
@@ -83,18 +83,35 @@ must preserve the reply and the current position. All values below are hex.
 | OUT | IN | Meaning |
 | --- | --- | --- |
 | F6 | 7F | Start or restart a transaction |
-| 11, 12, 13 | A1 | List, mount by zero-based index, read by LBA |
+| 11, 12, 13 | A1 | List, mount read-only by zero-based index, read by LBA |
+| 14, 1A, 1B | A1 | Write by LBA, mount read/write by index, packed read by LBA |
 | 2x | A2 | Bits 11–8 of the argument, zero for list |
 | 3x | A3 | Bits 7–4 |
 | 4x | 5s | Bits 3–0, execute and return status |
-| 50, 51 | Bh, Cl | High and low nibbles of one byte, repeat per byte |
+| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte for list, mount or ordinary read |
+| 2h, 3l | Bh, Cl | Send high and low nibbles of one byte for write, checking both echoes |
+| 51 | Ds | Commit a complete write and wait for status |
 
 Status 0 starts the data phase. Other statuses end the request. Codes 1–6
 mean card not ready, volume unavailable, empty catalog, invalid image,
-read failure and invalid request. A list returns one count byte and sixteen
-17-byte NUL-padded ASCII names. Mount returns sector zero and read returns
-one 512-byte sector. Each payload ends with CRC-16/CCITT-FALSE, low byte first.
-The next keyboard poll in video mode starts at 60h after a successful read.
+read failure and invalid request. Codes 7–9 mean write protection, write
+failure and CRC mismatch. The BIOS retries a 1A mount as 12 only for
+status 6 (old firmware) or 7 (protected image).
+
+A list returns one count byte and sixteen 17-byte NUL-padded ASCII names.
+Both mounts return sector zero. Reads return one 512-byte sector using
+ordinary nibbles or the [packed format](../firmware/8088-mainboard/docs/bios-api.md).
+Replies end with CRC-16/CCITT-FALSE, low byte first.
+
+After write status 50h, send 512 bytes and a little-endian CRC-16/CCITT-FALSE
+over the two-byte little-endian LBA followed by those 512 bytes. Send 51h
+only after all 1,028 nibble echoes match. The module checks the CRC and
+mount permissions, overwrites the sector in the existing image and calls
+`f_sync`. It verifies each physical block by reading it back. D0h confirms
+success. A lost final reply leaves the result uncertain, so the BIOS
+discards its cache and reports failure without replaying the write.
+
+The next keyboard poll in video mode starts at 60h after a successful transfer.
 An interrupted transaction can restart with F6h or return to keyboard
 discovery with F0h. A disk failure never redirects a guest request to UART.
 

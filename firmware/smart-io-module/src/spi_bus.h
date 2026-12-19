@@ -1,6 +1,6 @@
 #pragma once
 
-// Rev 1.0, write-only ILI9341 and read-only SD. Leave J1.9/10 and touch free.
+// Rev 1.0, write-only ILI9341 and microSD. Leave J1.9/10 and touch free.
 // Called synchronously from loop(), never from an IRQ or BLE callback.
 namespace tft {
 constexpr auto oe = GPIO_NUM_0;  // active low, BOOT switch to ground

@@ -1,7 +1,7 @@
 # Smart IO Rev. 1.0
 
 ESP32-S3 firmware for the 8088 [BIOS](../8088-mainboard/README.md).
-It provides a BLE keyboard, a 40×30 ILI9341 text console and a read-only
+It provides a BLE keyboard, a 40×30 ILI9341 text console and a writable
 microSD floppy drive.
 
 Run commands from `firmware/smart-io-module`. Replace the example serial
@@ -42,8 +42,18 @@ Copy complete 1,474,560-byte floppy images to the FAT32 root, for example
 characters per filename, including `.img`.
 
 On the LCD, select **Boot → microSD images**, choose an image with
-Up/Down and press Enter. Drive A: is read-only. With a paired keyboard
-and TFT, you can boot without boardctl.
+Up/Down and press Enter. With a paired keyboard and TFT, you can boot
+without boardctl.
+
+Update both the mainboard BIOS and Smart IO firmware to enable writes.
+`MICROSD A: READ/WR` means that writes to A: update the selected file
+in place. Keep a backup and let file operations finish before power-off.
+Set the FAT read-only attribute on the `.img` file to protect it.
+Protected images and older firmware show `MICROSD A: READ ONLY`.
+
+To test with MS-DOS, run `COPY HELLO.TXT SAVED.TXT`, wait for the prompt,
+reboot the same image and run `TYPE SAVED.TXT`. HOME8088's shell only reads
+its filesystem.
 
 ## Pair a keyboard
 
