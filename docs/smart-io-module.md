@@ -28,7 +28,8 @@ and SMD components.
 | C9 | 1 | 4.7 µF ceramic | 1206 SMD, bottom side, U1 EN to GND |
 | D1 | 1 | SS14 | SMA Schottky diode |
 | D2 | 1 | BAT54WS | SOD-323 Schottky diode for optional keyboard IRQ |
-| D3, D4 | 2 | BAT54WS | SOD-323, leave unpopulated (HOLD and NMI) |
+| D3 | 1 | BAT54WS | SOD-323, unused HOLD output |
+| D4 | 1 | BAT54WS | SOD-323, optional NMI for the F12 debugger |
 | J1 | 1 | TFT connector | Right-angle 1×10 male header, 2.54 mm pitch |
 | J2 | 1 | SD connector | Right-angle 1×6 male header, 2.54 mm pitch |
 | J3 | 1 | Expansion connector A | Right-angle 2×20 male header, 2.54 mm pitch |
@@ -131,10 +132,8 @@ leave both jumpers open for polling. **Never bridge both.**
 | JP3 (preferred) | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `SMART KBD: IRQ5` |
 | JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `SMART KBD: IRQ6` |
 
-Here J4 is the module's expansion connector B. Leave D3 and D4 unpopulated.
-D3 connects U2 QG to CPU HOLD (J4 pin 3), and D4 connects QF to NMI
-(J3 pin 8). The firmware keeps both register bits low. Neither signal is
-needed for keyboard, TFT or microSD.
+Here J4 is the module's expansion connector B. D3 connects U2 QG to CPU
+HOLD (J4 pin 3). The firmware keeps QG low even when D3 is fitted.
 
 The standard BIOS and ESP32 images cover all three configurations.
 After a successful IRQ0 test, the BIOS looks for a keyboard IRQ offer and
@@ -142,6 +141,19 @@ verifies delivery through the edge-triggered 8259A. A missing jumper or
 failed test leaves the keyboard in polling mode. The menu's **IRQ test**
 checks IRQ0. Use **Info** to check the keyboard mode after startup.
 See the [keyboard protocol](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
+
+## F12 debugger
+
+The [BIOS debugger](../firmware/8088-mainboard/README.md#f12-debugger)
+uses the BLE keyboard and TFT on C0h. For an asynchronous break, fit D4
+with power off. U2 pin 5 (QF) drives D4 pad 2 (anode). Pad 1 (marked
+cathode) goes to J3 pin 8, the mainboard NMI input. This path is independent
+of JP3 and JP4. With D4 omitted, BIOS can still see F12 on the next keyboard
+poll. A program looping with no BIOS calls needs D4.
+
+The ESP32 pulses QF once per accepted break with both SPI devices deselected.
+It preserves any pending keyboard request on QE and waits for a microSD
+transaction to finish. Only an OS video session can enable the pulse.
 
 ## Assembly record
 

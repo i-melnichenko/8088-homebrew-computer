@@ -25,7 +25,8 @@ BDA signature probe selects the monitor-only fallback when RAM0 is absent.
 | 8300..84FF | Disk sector buffer |
 | 8500..86FF | Monitor buffers and diagnostic state |
 | 8700..87FF | LCD/console/transport state |
-| 8800..FBFF | Monitor scratch. After microSD boot, 8800..F7FF holds the write-through sector cache |
+| 8800..F7FF | Monitor scratch, write-through sector cache after microSD boot |
+| F800..FBFF | Monitor scratch, debugger frame and private stack after OS boot |
 | FC00..FFFF | BIOS stack reservation |
 
 The IVT and standard BDA remain at physical zero after relocation. COM memory,
@@ -42,6 +43,8 @@ isolation. Keep IF enabled for background timer/UART service.
 
 | INT | Functions |
 | --- | --- |
+| 01h | Single-step trap, temporarily borrowed by F7 |
+| 02h | NMI debugger after OS handoff, IRET in monitor and SRAM flasher |
 | 08h | Hardware timer ISR: monotonic ticks, BDA time and INT 1Ch hook |
 | 0Ch | UART IRQ4 ISR: bounded RX FIFO drain into private ring |
 | 0Dh, 0Eh | Optional Smart IO keyboard IRQ5 or IRQ6 notification |
@@ -218,6 +221,44 @@ the wait without consuming a key. The next foreground step after an IRQ
 requests input. A watchdog polls after four timer ticks or 192 checks,
 whichever comes first. The BIOS renegotiates after F0h and releases the
 line when INT 60h/AH=0Bh grants exclusive access to a utility.
+
+### Smart IO debugger
+
+The ROM enables F12 in OS video sessions with control 4Ah (E4h, 9Ah).
+Older modules acknowledge this as a no-op. F0h and session termination
+disarm the feature. F12 requests a single NMI via D4 and leaves a reserved
+1Fh key payload pending until the debugger opens. This also covers a missing
+D4. That payload never enters the guest keyboard ring.
+
+A break in ROM waits for an API return or an idle INT 16h/AH=00h iteration.
+The debugger finishes any outstanding keyboard poll before taking C0h.
+It uses the interrupted program's real-mode interrupt frame and switches
+to a private stack for the session. UART service and the BDA clock continue,
+while calls to the guest INT 1Ch hook are suspended. Programs need a valid
+stack, the BIOS NMI vector and the standard BIOS runtime configuration.
+
+| OUT | IN | Action |
+| --- | --- | --- |
+| FBh | DBh | Begin or restart a frame. Save guest page and switch input queues on first entry |
+| 2xh, 3yh | Bxh, Cyh | High and low nibbles of one byte |
+| FAh | DAh | Display the complete 133-byte frame |
+| 60h, 61h | Tagged key | Poll the private queue, starting with 60h after FAh. Idle is 00h |
+| FDh | DDh | Restore guest page and keyboard queue. Resume ordinary polling at 60h |
+
+Bytes 0–27 contain little-endian ES, DS, DI, SI, DX, CX, BX, AX, BP, IP,
+CS, FLAGS, pre-interrupt SP and SS. Byte 28 selects DS:SI, SS:SP, CS:IP or
+ES:DI in bits 0–1. Bits 2–5 indicate restart confirmation, disabled stepping,
+keyboard wait and a trace trap respectively. Byte 29 is zero or the one-based
+address edit position. Bytes 30–33 hold segment and offset. Eleven rows
+follow, each with a validity mask (bit 0 first) and eight bytes. The first
+row starts at CS:IP. The remaining ten start at the viewer address and wrap
+the offset within the segment. Only POST-tested RAM banks and ROM are read.
+
+F7 temporarily installs the INT 1 handler, sets TF and clears IF for one
+supported instruction. The trap restores the previous vector and IF before
+displaying the next frame. The ROM resumes execution on a transfer timeout
+or keyboard disconnect. The module restores the guest page on session
+termination or after five seconds without debugger traffic.
 
 ## INT 60h — board services
 

@@ -87,6 +87,8 @@ pc_boot:
     xor ax, ax
     mov ds, ax
     mov es, ax
+    mov word [2*4], debug_nmi
+    mov [2*4+2], cs
     mov ss, ax
     mov sp, 7C00h
     xor dx, dx                  ; boot drive A:

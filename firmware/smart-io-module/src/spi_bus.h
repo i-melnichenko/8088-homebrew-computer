@@ -19,8 +19,8 @@ inline uint8_t &irqBit() {
     return value;
 }
 
-inline void control(uint8_t bits) {
-    bits = (bits & 0x0F) | irqBit(); // QF (NMI), QG (HOLD), QH always low
+inline void control(uint8_t bits, bool nmi = false) {
+    bits = (bits & 0x0F) | irqBit() | (nmi ? 0x20 : 0); // QG (HOLD), QH always low
     for (unsigned mask = 128; mask; mask >>= 1) {
         gpio_set_level(serial, (bits & mask) != 0);
         gpio_set_level(shift, 1);
@@ -64,6 +64,15 @@ inline void setIrq(bool high) {
         irqBit() = 0;
         end();
     }
+}
+
+// Only the mailbox task may pulse QF. Both SPI devices stay deselected,
+// QE retains its level, and the final idle word drops NMI before /OE.
+inline void pulseNmi() {
+    begin();
+    control(idle, true);
+    delayMicroseconds(10);
+    end();
 }
 
 } // namespace tft

@@ -7,7 +7,7 @@ enum { GPIO_NUM_0=0, GPIO_NUM_1, GPIO_NUM_2, GPIO_NUM_3, GPIO_NUM_8=8, GPIO_NUM_
 enum { GPIO_MODE_INPUT, GPIO_MODE_INPUT_OUTPUT_OD };
 #define ESP_ERROR_CHECK(call) assert((call) == 0)
 static bool pin[49], enabled, irqExpected;
-static unsigned irqEdges;
+static unsigned irqEdges, nmiEdges, nmiStart;
 static unsigned timeUs, clocks;
 static unsigned releasedAt, riseUs = 130;
 static uint8_t shiftReg, flags, spi;
@@ -31,8 +31,13 @@ static void gpio_set_level(int p, int v) {
             assert(enabled && shiftReg == 0x1b); // both CS high
             ++irqEdges;
         }
+        if (shiftReg & 32) {
+            assert(enabled && !(flags & 32) && (shiftReg & 15) == 11);
+            nmiStart = timeUs;
+            ++nmiEdges;
+        } else if (flags & 32) assert(timeUs - nmiStart >= 10);
         flags = shiftReg;
-        assert((flags & 0xE2) == 2); // SD inactive, no NMI/HOLD
+        assert((flags & 0xC2) == 2); // SD inactive, HOLD low
         if (irqExpected) assert(enabled && (flags & 16));
     }
     if (p == 1 && v && enabled) {
@@ -155,9 +160,13 @@ int main() {
     assert(sparse.nextSpan(21, first, length) && first == 39 && length == 1);
     assert(!sparse.nextSpan(22, first, length));
     // An IRQ survives every latch update in a complete TFT transfer.
-    assert(!irqEdges);
+    assert(!irqEdges && !nmiEdges);
+    tft::pulseNmi();
+    assert(nmiEdges == 1 && !enabled && flags == 11);
     tft::setIrq(true);
     irqExpected = true;
+    tft::pulseNmi();
+    assert(nmiEdges == 2 && irqEdges == 1 && flags == 27);
     tft::setIrq(true);
     tft::draw(0, 1);
     assert(enabled && flags == 0x1b && irqEdges == 1);

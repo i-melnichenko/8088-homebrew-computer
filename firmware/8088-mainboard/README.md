@@ -157,6 +157,32 @@ To check the palette, run `make os` in this directory, boot
 `build/home8088.img` via boardctl and type `RUN VIDEO`.
 See [INT 10h](docs/bios-api.md) for mode, cursor and attribute services.
 
+### F12 debugger
+
+Update both BIOS and Smart IO, boot HOME8088 or MS-DOS on the 40×30 TFT
+and press **F12** on the paired BLE keyboard. With [D4](../../docs/smart-io-module.md#f12-debugger)
+fitted, a program can be interrupted even in a loop with IF clear. Without
+D4 the request waits for a BIOS keyboard poll. The same builds support both
+configurations. The BIOS menu, pairing utility and EEPROM updater do not
+enable this feature.
+
+| Key | Action |
+| --- | --- |
+| F5 | Restore the saved text, colors and cursor and continue execution |
+| F7 | Execute one supported instruction and stop again |
+| F6 / F8 / F9 / F10 | Inspect CS:IP, DS:SI, SS:SP or ES:DI respectively |
+| Left / Right, Up / Down, PgUp / PgDn | Move by a byte, eight bytes or a page of 80 bytes |
+| G | Type the segment and offset as eight hex digits, e.g. `0040006C` for `0040:006C`. Backspace moves left, Enter accepts and Esc cancels |
+| Esc, then Enter | Restart the BIOS, discarding unsaved work. Esc again cancels |
+
+The top panel shows registers, highlighted flags and eight bytes at CS:IP.
+Common instructions have a mnemonic. `DB` shows an undecoded byte and `??`
+marks unmapped memory. Inspection is read-only. F7 is hidden during a
+blocking INT 16h wait, when TF already belongs to a program, and for
+instructions outside the supported subset, including INT, IRET, HLT,
+prefixes and port I/O. During a keyboard wait, the address shown is the
+return address. F5 resumes the wait. See the [protocol and limits](docs/bios-api.md#smart-io-debugger).
+
 ## BIOS and OS boundary
 
 [The BIOS API](docs/bios-api.md) supplies standard PC-style interrupts plus

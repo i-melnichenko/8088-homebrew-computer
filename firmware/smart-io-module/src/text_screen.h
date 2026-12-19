@@ -12,6 +12,25 @@ public:
     int x = 0, y = 0;
     uint8_t attr = 7;
 
+    struct SavedPage {
+        Cell cells[count];
+        int x, y;
+        uint8_t attr;
+        bool cursor;
+    };
+
+    void save(SavedPage &s) const {
+        memcpy(s.cells, page, sizeof page);
+        s.x = x; s.y = y; s.attr = attr; s.cursor = cursor;
+    }
+
+    void restore(const SavedPage &s) {
+        memcpy(page, s.cells, sizeof page);
+        x = s.x; y = s.y; attr = s.attr; cursor = s.cursor;
+        scrolling = false;
+        changed = true;
+    }
+
     TextScreen() {
         clear();
         // This screen also works with a keyboard-only BIOS.

@@ -17,10 +17,21 @@ jmp eeprom_start
 %include "write.inc"
 %include "screen.inc"
 
+eeprom_iret:
+    iret
+
 eeprom_start:
     cli
     cld
     mov sp, SRAM_STACK_TOP
+    ; Even a stray NMI must not fetch an instruction from a busy EEPROM.
+    mov ax, ss
+    test ax, ax
+    jnz .no_ivt
+    mov es, ax
+    mov word [es:2*4], eeprom_iret
+    mov [es:2*4+2], cs
+.no_ivt:
     mov ax, cs
     mov ds, ax
     LOAD_STATE ax

@@ -9,11 +9,15 @@ SMART_IRQ             equ 0171h       ; IRQ negotiation, reset on each F0h
 SMART_WAKE            equ 0172h       ; Smart IO handler -> foreground
 SMART_PROBE_LEFT      equ 0173h       ; passes remaining after the D7h reply
 SMART_LINE            equ 0174h       ; claimed PIC mask bit, zero when polling
+DBG_PENDING           equ 0175h       ; deferred break at a safe BIOS boundary
 RX_COUNT              equ 0176h
 RX_DROP               equ 0178h
 MENU_SELECTED         equ 0179h
 MENU_PAGE             equ 017Ah
 MENU_FLAGS            equ 017Bh       ; bit 0: this reply starts OS boot
+DBG_BUSY              equ 017Ch
+DBG_STEPPING          equ 017Dh
+DBG_TIMER             equ 017Eh       ; inside the guest INT 1Ch callback
 MEM_ADDR              equ 0180h
 MEM_PHASE             equ 0182h
 MEM_ERROR             equ 0183h

@@ -20,7 +20,7 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
 
 ; Stack after entry: saved AX -2, BX -4, CX -6, DX -8, SI -10,
 ; DI -12, DS -14, ES -16; original FLAGS at BP+6.
-%macro API_ENTER 0
+%macro API_SAVE 0
     push bp
     mov bp, sp
     push ax
@@ -36,6 +36,10 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
     mov ds, ax
     LOAD_STATE ax
     mov es, ax
+%endmacro
+
+%macro API_ENTER 0
+    API_SAVE
     call runtime_enable             ; IRQ handlers only touch private runtime state
     mov ax, [ss:bp - 2]
 %endmacro
@@ -61,6 +65,7 @@ api_initialize:
     mov ax, ss
     test ax, ax
     jnz .no_vectors
+    mov word [es:2 * 4], pc_null_interrupt
     mov word [es:BIOS_INT_VIDEO * 4], api_video
     mov word [es:BIOS_INT_SERIAL * 4], api_serial
     mov word [es:BIOS_INT_KEYBOARD * 4], api_keyboard
@@ -122,6 +127,11 @@ api_board_ok:
     and word [ss:bp + 6], 0FFFEh
 api_return:
     cli                              ; restore caller IF atomically via IRET
+    cmp byte [es:DBG_PENDING], 0
+    je api_restore
+    xor al, al
+    call debug_enter
+api_restore:
     pop es
     pop ds
     pop di
@@ -378,6 +388,13 @@ api_keyboard:
     or word [ss:bp + 6], 40h         ; ZF=1; leave AX unchanged
     jmp api_return
 .get:
+    cmp byte [es:DBG_PENDING], 0
+    je .poll
+    cli
+    mov al, DBG_WAIT | DBG_NO_STEP
+    call debug_enter
+    call runtime_enable
+.poll:
     call api_key_poll
     jc .get
     call keyboard_take

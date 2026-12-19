@@ -26,7 +26,9 @@ Disconnect power before wiring. Leave both DevKit USB ports unplugged
 while the module is installed. Do not press BOOT in the slot.
 
 - Bridge **JP2** (CS6, C0h) and leave JP1 open. Fit U2 (74HC595) for TFT,
-  microSD or keyboard interrupts. Leave **D3 (HOLD) and D4 (NMI) empty**.
+  microSD or keyboard interrupts. D3 (HOLD) is unused.
+- D4 (NMI) enables an asynchronous [F12 break](../../docs/smart-io-module.md#f12-debugger)
+  even when an application disables interrupts. It needs no IRQ jumper.
 - For keyboard interrupts, check D2 (BAT54WS) and bridge **JP3** if IRQ5
   is free. JP4 selects IRQ6 instead. Never bridge both. Leave both open
   for polling. See the [hardware guide](../../docs/smart-io-module.md#interrupt-request).
@@ -39,6 +41,13 @@ IRQ jumper and polling. After startup, open **Info** and look for
 `SMART KBD: IRQ5`, `SMART KBD: IRQ6` or `SMART KBD: POLLING`. If polling
 persists with a jumper, check that `TIMER: IRQ0 18.2Hz` is present and
 verify the route through D2 with power off.
+
+## Debug an OS program
+
+Update the BIOS and Smart IO firmware, boot HOME8088 or MS-DOS with
+the 40×30 TFT and press **F12** on the BLE keyboard. With D4 omitted,
+the request waits for the next BIOS keyboard poll. **F5** restores the
+program screen and continues. See the [debugger controls](../8088-mainboard/README.md#f12-debugger).
 
 ## microSD
 

@@ -5,6 +5,7 @@
 #include "ota.h"
 #include "keyboard.h"
 #include "tft.h"
+#include "debugger.h"
 #include "sd_link.h"
 
 #if !CONFIG_IDF_TARGET_ESP32S3 || !ARDUINO_USB_MODE || !ARDUINO_USB_CDC_ON_BOOT
@@ -54,7 +55,15 @@ uint8_t readU4() {
 }
 
 floppy::Link disk;
+Debugger debugger;
 bool armed = false;
+
+void endSession() {
+    debugger.close(tft::screen);
+    debugger.enabled = false;
+    keyboard::capture(false);
+    armed = false;
+}
 
 bool busStopped() {
     return gpio_get_level(reset) || gpio_get_level(hlda);
@@ -144,18 +153,18 @@ void pollMailbox() {
         tft::setIrq(false);
     }
     // Disk boot and an explicit IRQ wait can outlive the text-mode lease.
-    if (inhibited() || (!video && !disk.active() && previous && previous != irqWait &&
-                        previous != irqProbe && millis() - lastPoll > 1000)) {
+    if (inhibited() || (debugger.active && millis() - lastPoll > 5000) ||
+        (!video && !disk.active() && previous && previous != irqWait &&
+         previous != irqProbe && millis() - lastPoll > 1000)) {
         previous = 0;
         disk.reset();
         video = false;
-        armed = false;
-        keyboard::capture(false);
+        endSession();
         return;
     }
     if (!busReady() || cmd != readU4()) return;
     uint8_t reply;
-    if (disk.active() || cmd == 0xF6) {
+    if (!debugger.active && (disk.active() || cmd == 0xF6)) {
         if (disk.respond(cmd, millis(), reply)) {
             if (cmd != previous && loadU8(reply)) {
                 disk.latched();
@@ -169,43 +178,51 @@ void pollMailbox() {
     if (cmd == previous) {
         if (cmd == irqWait) {
             const uint8_t key = keyboard::peek();
-            if (key == 2 || key > 4) tft::setIrq(true);
+            if (debugger.requested || key == 2 || key > 4) tft::setIrq(true);
         }
         return;
     }
     bool start = (cmd == 0xF1 || cmd == 0xF3 || cmd == 0xF5) && previous == 0xF0;
-    const bool irqCommand = armed && !pairingUI && (previous == 0x60 || previous == 0x61)
+    const bool irqCommand = armed && !pairingUI && !debugger.active &&
+                            (previous == 0x60 || previous == 0x61)
                             && (cmd == irqProbe || cmd == irqWait);
     const uint8_t group = cmd >> 4;
-    const bool high = video && armed && (group == 8 || group == 10 || group == 12 || group == 14);
-    const bool low = video && armed && group == 9 && (previous & 0x90) == 0x80;
+    const bool guestVideo = video && armed && !debugger.active;
+    const bool high = guestVideo && (group == 8 || group == 10 || group == 12 || group == 14);
+    const bool low = guestVideo && group == 9 && (previous & 0x90) == 0x80;
     // Each complete video word restarts the keyboard sequence at 60h.
-    uint8_t bit = video && ((previous >> 4) == 9 || previous == 0x51) ? 0 : (previous ^ 1) & 1;
+    uint8_t bit = video && ((previous >> 4) == 9 || previous == 0x51 || previous == 0xFA)
+                  ? 0 : (previous ^ 1) & 1;
+    bool debugCommand = false;
     if (cmd == 0xF0) {
-        keyboard::capture(false);
-        armed = false;
+        endSession();
         video = false;
         reply = 0x4B;
+    } else if (armed && video && debugger.respond(cmd, reply)) {
+        debugCommand = true;
     } else if (start) {
         reply = cmd == 0xF5 ? 0xD5 : cmd == 0xF3 ? 0xC5 : 0xC2;
     } else if (irqCommand) {
         reply = cmd == irqProbe ? 0xD7 : 0xD9;
     } else if (high || low) {
         reply = high ? 0x7F : 0xD5;
-    } else if (armed && cmd >= 0x60 && cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
-        uint8_t key = keyboard::peek();
+    } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
+               cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
+        uint8_t key = debugger.requested ? 0x1F : keyboard::peek();
         // Legacy ROMs ignore reserved status 04h. F3 uses it for notices.
-        if (!pairingUI && key <= 1) key = irqOffer;
+        if (!pairingUI && !debugger.active && key <= 1) key = irqOffer;
         reply = ((cmd & 1) << 7) | key;
     } else {
-        armed = false;
+        endSession();
         video = false;
         previous = 0;
-        keyboard::capture(false);
         return;
     }
     if (!loadU8(reply)) return;
-    if (start) {
+    if (debugCommand) {
+        debugger.latched(cmd, tft::screen);
+        if (cmd == 0xFB || cmd == 0xFD) keyboard::debugInput(debugger.active);
+    } else if (start) {
         pairingUI = cmd == 0xF3;
         video = cmd == 0xF5;
         keyboard::capture(true, pairingUI);
@@ -213,10 +230,12 @@ void pollMailbox() {
     } else if (irqCommand) {
         if (cmd == irqProbe) tft::setIrq(true);
     } else if (high || low) {
-        if (low) tft::screen.accept(previous, cmd, millis());
+        if (low && previous == 0xE4 && cmd == 0x9A) debugger.enabled = true;
+        else if (low) tft::screen.accept(previous, cmd, millis());
     } else if (armed) {
         // Never pop a key that arrived between an idle peek and the latch.
-        if (pairingUI || (reply & 0x7F) != irqOffer) keyboard::consume(reply & 0x7F);
+        if (!debugger.requested && (pairingUI || (reply & 0x7F) != irqOffer))
+            keyboard::consume(reply & 0x7F);
         // Dispatch only once, after the reply was actually latched.
         const char commands[] = " sd123456789";
         if (cmd >= 0x62) keyboard::console(commands[(cmd - 0x60) / 2]);
@@ -249,8 +268,16 @@ void setup() {
 
 void loop() {
     pollMailbox();
+    if (keyboard::takeBreak() && armed && debugger.enabled && !debugger.active)
+        debugger.requested = true;
     if (armed && !disk.active() && !busStopped() && !selectedCycle() &&
-        (tft::irqBit() || gpio_get_level(controlDisable))) tft::step();
+        (tft::irqBit() || gpio_get_level(controlDisable))) {
+        if (debugger.requested && !debugger.pulsed) {
+            tft::pulseNmi();
+            debugger.pulsed = true;
+        }
+        tft::step();
+    }
     if (Serial && Serial.available()) {
         int c = Serial.read();
         if (c == 'o') ota::request();

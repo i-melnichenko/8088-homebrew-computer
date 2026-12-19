@@ -88,6 +88,7 @@ ram_detected:
 %include "info.inc"
 %include "api.inc"
 %include "pc.inc"
+%include "debugger.inc"
 %include "uart/flasher_mode.inc"
 
 ; 8088 reset vector at physical FFFF0h = EEPROM offset 7FF0h.

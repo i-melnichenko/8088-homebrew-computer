@@ -23,6 +23,8 @@ struct Candidate {
 };
 
 QueueHandle_t keys;
+QueueHandle_t debugKeys;
+std::atomic<bool> debugging{false}, breakPending{false};
 // Deliver entire lines from GAP/HID tasks. Only the bus loop advances
 // the cursor, and only after U8 has actually accepted a byte.
 struct Notice { char line[80]; };
@@ -208,6 +210,14 @@ void hid(void *, esp_event_base_t, int32_t event, void *data) {
         ++reports;
         bool ok = decoder.report(in.data, in.length, [](uint8_t c) {
             ++presses; // USB diagnostics only report counts, never typed text
+            if (c == 0x1F) {
+                if (active && !debugging) breakPending = true;
+                return;
+            }
+            if (debugging) {
+                xQueueSend(debugKeys, &c, 0);
+                return;
+            }
             if (active && !xQueueSend(keys, &c, 0)) {
                 overflow = true;
                 return;
@@ -380,9 +390,10 @@ void run(void *) {
 
 void begin() {
     keys = xQueueCreate(64, sizeof(uint8_t));
+    debugKeys = xQueueCreate(16, sizeof(uint8_t));
     notices = xQueueCreate(20, sizeof(Notice));
     scanDone = xSemaphoreCreateBinary();
-    ESP_ERROR_CHECK(keys && notices && scanDone && btStart() ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(keys && debugKeys && notices && scanDone && btStart() ? ESP_OK : ESP_FAIL);
     ESP_ERROR_CHECK(esp_bluedroid_init());
     ESP_ERROR_CHECK(esp_bluedroid_enable());
     ESP_ERROR_CHECK(esp_ble_gap_register_callback(gap));
@@ -410,9 +421,19 @@ void console(int cmd) {
     }
 }
 
+bool takeBreak() { return breakPending.exchange(false); }
+
+void debugInput(bool on) {
+    breakPending = false;
+    if (debugging == on) return;
+    xQueueReset(debugKeys);
+    debugging = on;
+}
+
 void capture(bool on, bool ui) {
     if (active == on) return;
     active = false;
+    debugInput(false);
     pairingUI = false;
     selectable = false;
     consoleCmd = -1;
@@ -443,9 +464,9 @@ uint8_t peek() {
         return current.line[cursor] ? current.line[cursor] : 13;
     if (!connected || !encrypted) return 1;
     if (!supported && unsupported) return 3;
-    if (overflow) return 2;
+    if (!debugging && overflow) return 2;
     uint8_t c = 0;
-    xQueuePeek(keys, &c, 0);
+    xQueuePeek(debugging ? debugKeys : keys, &c, 0);
     return c;
 }
 void consume(uint8_t reply) {
@@ -457,6 +478,6 @@ void consume(uint8_t reply) {
         return;
     }
     if (reply == 2) overflow = false;
-    if (reply > 3) xQueueReceive(keys, &reply, 0);
+    if (reply > 3) xQueueReceive(debugging ? debugKeys : keys, &reply, 0);
 }
 } // namespace keyboard

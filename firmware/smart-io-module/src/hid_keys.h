@@ -24,6 +24,7 @@ class HidKeys {
         }
         if (bios && key >= 58 && key <= 67) // F1..F10
             return key < 66 ? 0x12 + (key-58) : 0x1D + (key-66);
+        if (bios && key == 69) return 0x1F; // F12, separate break request
         const bool shift = modifiers & 0x22;
         if (key >= 4 && key <= 29)
             return (shift != caps ? 'A' : 'a') + key - 4;

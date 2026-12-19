@@ -14,7 +14,8 @@ SRAM_STACK_BOTTOM equ 0FC00h
 
 ; 0000..03FF IVT, 0400..04FF BDA; 8000..81FF protected IRQ runtime state.
 ; 8500..86FF monitor state; 8700..87FF API state; 8800..FBFF flasher/diagnostic scratch.
-; After PC relocation the write-through microSD cache can reuse 8800..F7FF.
+; After PC relocation the write-through microSD cache can reuse 8800..F7FF
+; and the debugger owns F800..FBFF (frame, saved INT 1 and private stack).
 ; FC00h..FFFFh is reserved for BIOS stack use.
 FLASHER_MAX_SIZE equ SRAM_STACK_BOTTOM - FLASHER_BASE
 

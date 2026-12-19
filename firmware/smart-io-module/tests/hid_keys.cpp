@@ -39,4 +39,10 @@ int main() {
         if (!bios) assert(text.empty());
     }
     assert(text == "\x05\x06\x07\x0A\x0B\x0C\x0E\x0F\x10\x11\x12\x19\x1D\x1E\x1C\x1A");
+    text.clear();
+    report(0,69,0); // F12 is silent in the pairing utility
+    report(0,0,0);
+    uint8_t f12[] = {0,0,69,0,0,0,0,0};
+    for (int i=0; i<10; ++i) assert(keys.report(f12, sizeof f12, emit, true));
+    assert(text == "\x1F");
 }

@@ -266,6 +266,9 @@ runtime_timer_handler:
 .clock_done:
     pop ax
     pop ds
+    cmp byte [es:BIOS_STATE_BASE + DBG_BUSY], 0
+    jne .eoi
+    inc byte [es:BIOS_STATE_BASE + DBG_TIMER]
     push bx
     push cx
     push dx
@@ -283,11 +286,19 @@ runtime_timer_handler:
     pop dx
     pop cx
     pop bx
+    dec byte [es:BIOS_STATE_BASE + DBG_TIMER]
+.eoi:
     mov al, 20h
     out PIC_COMMAND, al
+    cmp byte [es:BIOS_STATE_BASE + DBG_PENDING], 0
+    jne .deferred
     pop ax
     RUNTIME_LEAVE
     iret
+.deferred:
+    pop ax
+    RUNTIME_LEAVE
+    jmp debug_nmi                   ; reuse the interrupted program's frame
 
 ; The foreground owns C0h, including during INT 10h and INT 13h.
 ; Coalesce notifications until it can issue the next keyboard request.

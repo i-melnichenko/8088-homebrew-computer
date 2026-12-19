@@ -8,6 +8,7 @@ TFT_CONTROL equ 0E0h
 TFT_CLEAR   equ 46h
 TFT_HIDE    equ 47h
 TFT_SHOW    equ 48h
+TFT_DEBUG   equ 4Ah                 ; 49h is reserved by packed SD reads
 TFT_COLS    equ 40
 TFT_ROWS    equ 30
 
@@ -28,12 +29,22 @@ smart_video_boot:
     mov byte [es:SMART_SETTLE], 0
     mov ax, (TFT_CONTROL << 8) | TFT_CLEAR
     call smart_video_send
+    call smart_debug_arm
     cmp byte [es:SMART_PHASE], SMART_READY
     je .done
 .fallback:
     mov byte [es:SMART_VIDEO], 0
     mov byte [es:SMART_PHASE], SMART_IDLE
     mov byte [es:SMART_SETTLE], 0
+.done:
+    ret
+
+; Older TFT firmware acknowledges unknown controls as no-ops.
+smart_debug_arm:
+    cmp byte [es:OS_RUNNING], 1
+    jne .done
+    mov ax, (TFT_CONTROL << 8) | TFT_DEBUG
+    call smart_video_send
 .done:
     ret
 

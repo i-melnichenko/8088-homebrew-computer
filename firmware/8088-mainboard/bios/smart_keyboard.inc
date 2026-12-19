@@ -127,7 +127,7 @@ smart_poll_link:
     mov byte [es:SMART_VIDEO], 1
     mov byte [es:SMART_OFFLINE], 0
     mov byte [es:SMART_PHASE], SMART_READY
-    ret
+    jmp smart_debug_arm
 .text_reply:
     cmp al, 0C2h
     jne .stale
@@ -268,6 +268,15 @@ smart_poll_link:
 ; AL = seven-bit payload. Deliver PC-style keys through the same BDA
 ; ring as UART input. 00..04 are statuses/reserved, never keystrokes.
 smart_key_enqueue:
+    cmp al, 1Fh                      ; F12 also works on boards without D4
+    jne .key
+    cmp byte [es:OS_RUNNING], 1
+    jne .ignore
+    cmp byte [es:DBG_BUSY], 0
+    jne .ignore
+    mov byte [es:DBG_PENDING], 1
+    ret
+.key:
     cmp al, 20h
     jae .ascii
     cmp al, 08h
