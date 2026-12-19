@@ -6,7 +6,8 @@
 enum { GPIO_NUM_0=0, GPIO_NUM_1, GPIO_NUM_2, GPIO_NUM_3, GPIO_NUM_8=8, GPIO_NUM_43=43 };
 enum { GPIO_MODE_INPUT, GPIO_MODE_INPUT_OUTPUT_OD };
 #define ESP_ERROR_CHECK(call) assert((call) == 0)
-static bool pin[49], enabled;
+static bool pin[49], enabled, irqExpected;
+static unsigned irqEdges;
 static unsigned timeUs, clocks;
 static unsigned releasedAt, riseUs = 130;
 static uint8_t shiftReg, flags, spi;
@@ -26,8 +27,13 @@ static int gpio_get_level(int p) {
 static void gpio_set_level(int p, int v) {
     if (p == 43 && v) shiftReg = (shiftReg << 1) | pin[8];
     if (p == 3 && v) {
+        if (!(flags & 16) && (shiftReg & 16)) {
+            assert(enabled && shiftReg == 0x1b); // both CS high
+            ++irqEdges;
+        }
         flags = shiftReg;
-        assert((flags & 0xF2) == 2); // SD inactive, no IRQ/NMI/HOLD
+        assert((flags & 0xE2) == 2); // SD inactive, no NMI/HOLD
+        if (irqExpected) assert(enabled && (flags & 16));
     }
     if (p == 1 && v && enabled) {
         assert((flags & 9) == 8); // CS low, no reset
@@ -148,6 +154,19 @@ int main() {
     assert(sparse.nextSpan(20, first, length) && first == 0 && length == 5);
     assert(sparse.nextSpan(21, first, length) && first == 39 && length == 1);
     assert(!sparse.nextSpan(22, first, length));
+    // An IRQ survives every latch update in a complete TFT transfer.
+    assert(!irqEdges);
+    tft::setIrq(true);
+    irqExpected = true;
+    tft::setIrq(true);
+    tft::draw(0, 1);
+    assert(enabled && flags == 0x1b && irqEdges == 1);
+    irqExpected = false;
+    tft::setIrq(false);
+    assert(flags == 11 && !enabled && gpio_get_level(GPIO_NUM_0));
+    tft::setIrq(true);
+    assert(irqEdges == 2);
+    tft::setIrq(false);
     // A held BOOT switch must not hang the mailbox.
     riseUs = 100000;
     tft::begin();

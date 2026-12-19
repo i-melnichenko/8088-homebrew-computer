@@ -227,11 +227,13 @@ class Board:
             pending &= ~1
         if self.irq_delivery in ("broken", "timer-only"):
             pending &= ~0x10
+        if self.irq_delivery in ("broken", "no-smart"):
+            pending &= ~0x60
         if (self.pic is True and pending and not self.pic_in_service and
                 cpu.reg_read(UC_X86_REG_EFLAGS) & 0x200):
             if cpu.mem_read(address - 1, 1) == b"\xfb":
                 return
-            irq = 0 if pending & 1 else 4
+            irq = (pending & -pending).bit_length() - 1
             self.pic_pending &= ~(1 << irq)
             self.pic_in_service = True
             self.hardware_irqs += 1
@@ -306,6 +308,8 @@ class Board:
         self.pit_tick()
         if port == 0x40:
             return self.pit_read()
+        if port == 0x20 and self.pic is True:
+            return self.pic_pending  # IRR includes masked requests
         if port == 0x21:
             if self.pic is True:
                 return self.pic_mask

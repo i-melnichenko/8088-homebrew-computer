@@ -2,7 +2,7 @@
 import binascii
 import unittest
 import test_pc as pc
-from test_smart_keyboard import VideoBoard, fw, IMAGE
+from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw, IMAGE
 
 ZORK = fw.BIOS.with_name('msdos20-zork.img')
 
@@ -118,6 +118,24 @@ class CardBoard(VideoBoard):
 
 
 class SDTest(unittest.TestCase):
+    def test_keyboard_irq_across_sd_boot_and_disk_reads(self):
+        class IRQCard(KeyboardIRQ, CardBoard):
+            pass
+
+        b = IRQCard()
+        b.type_keys(b'\r\x06\r')
+        b.advance(340000)
+        b.type_keys(b'\r')
+        b.run_until(b'A> ')
+        b.advance(80000)
+        self.assertEqual(b.pic_mask, 0xce)
+        self.assertIn(0xf9, b.commands)
+        b.type_keys(b'dir\r')
+        b.run_until(b'CITY.COM')
+        self.assertEqual(b.pic_mask, 0xce)
+        self.assertTrue(b.packed_requests)
+        self.assertFalse(b.absent_accesses)
+
     def test_legacy_read_negotiated_once(self):
         b = CardBoard(packed=False, mount_error=6)
         b.choose()

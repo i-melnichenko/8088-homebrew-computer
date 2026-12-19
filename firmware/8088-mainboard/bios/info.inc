@@ -41,6 +41,8 @@ info_line:
     je .timer
     cmp si, info_uart_polling
     je .uart
+    cmp si, info_smart_polling
+    je .smart
     jmp menu_line
 .interrupts:
     mov ax, ss
@@ -78,6 +80,14 @@ info_line:
     test byte [ss:RT_FLAGS], RT_UART
     jz .line
     mov si, info_uart_irq
+    jmp .line
+.smart:
+    cmp byte [es:SMART_IRQ], SMART_IRQ_ON
+    jne .line
+    mov si, info_smart_irq5
+    cmp byte [es:SMART_LINE], SMART_IRQ6
+    jne .line
+    mov si, info_smart_irq6
 .line:
     jmp menu_line
 .work_bank:
@@ -155,7 +165,7 @@ info_items:
     dw info_rom_address, info_uart_address, info_lcd_address
     dw info_banks, info_work_bank, info_int_available
     dw info_pic_missing, info_pit_missing, info_pit_unavailable
-    dw info_timer_software, info_uart_polling
+    dw info_timer_software, info_uart_polling, info_smart_polling
 info_items_end:
 INFO_ITEM_COUNT equ (info_items_end - info_items) / 2
 
@@ -188,6 +198,9 @@ info_timer_software: db 'TIMER: SOFTWARE', 0
 info_timer_irq: db 'TIMER: IRQ0 18.2Hz', 0
 info_uart_polling: db 'UART RX: POLLING', 0
 info_uart_irq: db 'UART RX: IRQ4 BUF', 0
+info_smart_polling: db 'SMART KBD: POLLING', 0
+info_smart_irq5: db 'SMART KBD: IRQ5', 0
+info_smart_irq6: db 'SMART KBD: IRQ6', 0
 info_protocol: db 'BIOS ', BIOS_VERSION, ';rev2;ROM F8000;SRAM '
 info_protocol_ram: db '640K;UART 3F8 9600 8N1;protocol ', PROTO_VERSION_TEXT, ';API 1;RAM mask '
 info_protocol_mask: db '1F;work '

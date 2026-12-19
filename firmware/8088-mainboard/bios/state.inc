@@ -5,6 +5,10 @@ DECODE_BUFFER         equ 0090h
 SCREEN_BUFFER         equ 0120h       ; four fixed-width, 20-byte LCD rows
 MONITOR_MAX_PACKET    equ 144
 UI_LINK               equ 0170h       ; video availability at last render
+SMART_IRQ             equ 0171h       ; IRQ negotiation, reset on each F0h
+SMART_WAKE            equ 0172h       ; Smart IO handler -> foreground
+SMART_PROBE_LEFT      equ 0173h       ; passes remaining after the D7h reply
+SMART_LINE            equ 0174h       ; claimed PIC mask bit, zero when polling
 RX_COUNT              equ 0176h
 RX_DROP               equ 0178h
 MENU_SELECTED         equ 0179h

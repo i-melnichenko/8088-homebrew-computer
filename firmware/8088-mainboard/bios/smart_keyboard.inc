@@ -1,4 +1,4 @@
-; Smart IO Rev 1.0, CS6. One foreground step per idle pass or INT 16h
+; Smart IO, CS6. One foreground step per idle pass or INT 16h
 ; poll. Never spin on a peripheral or access the expansion bus from IRQs.
 ; ES = relocated BIOS state, DS = ROM. Clobbers AX/BX/CX/DX/SI and flags.
 SMART_IO_PORT equ 0C0h
@@ -9,9 +9,34 @@ SMART_PAUSED  equ 0FFh
 SMART_HELLO   equ 0F0h
 SMART_TEXT    equ 0F1h
 SMART_END     equ 0F2h
+SMART_PROBE   equ 0F7h               ; D7h, assert IRQ until next command
+SMART_ARM     equ 0F9h               ; D9h, assert IRQ when a key is ready
+SMART_SLEEP   equ 0FDh               ; D9h received, U8 contains no key
 SMART_POLL    equ 60h
 SMART_TRIES   equ 192
 SMART_TICKS   equ 4                  ; about 220 ms on boards with IRQ0
+SMART_IRQ_OFFER  equ 04h             ; reserved idle status in F1/F5 only
+SMART_IRQ5       equ 1 << 5          ; D2 + JP3
+SMART_IRQ6       equ 1 << 6          ; D2 + JP4
+SMART_IRQ_LINES  equ SMART_IRQ5 | SMART_IRQ6
+SMART_IRQ_POLL   equ 1               ; no further probe until next handshake
+SMART_IRQ_LISTEN equ 2               ; temporarily unmasked for delivery test
+SMART_IRQ_ON     equ 3               ; INT 0Dh or 0Eh actually received
+
+; Release only the PIC line we acquired. F0h/F2h also releases U2.
+smart_irq_reset:
+    cmp byte [es:SMART_LINE], 0
+    je .clear
+    push ax
+    in al, PIC_MASK
+    or al, [es:SMART_LINE]
+    out PIC_MASK, al
+    mov byte [es:SMART_LINE], 0
+    pop ax
+.clear:
+    mov byte [es:SMART_IRQ], 0
+    mov byte [es:SMART_WAKE], 0
+    ret
 
 smart_keyboard_drain:
     mov byte [es:SMART_DRAIN], 1
@@ -39,6 +64,8 @@ smart_poll_link:
     jz .hello
     cmp bl, SMART_READY
     je .poll
+    cmp bl, SMART_SLEEP
+    je .sleep
     in al, SMART_IO_PORT
     mov ah, al
     in al, SMART_IO_PORT
@@ -51,6 +78,10 @@ smart_poll_link:
 
     cmp bl, SMART_DISPLAY
     je .display_reply
+    cmp bl, SMART_PROBE
+    je .probe_reply
+    cmp bl, SMART_ARM
+    je .arm_reply
 
     ; The response tag must echo the alternating command bit. Never
     ; consume an old latch value twice, even if both keys are identical.
@@ -62,9 +93,12 @@ smart_poll_link:
     cmp al, 7Fh                      ; floating FFh
     je .stale
     cmp byte [es:SMART_DRAIN], 0
-    je .keep_polling
+    je .keyboard
     mov byte [es:SMART_PHASE], SMART_READY
     jmp smart_key_enqueue
+.keyboard:
+    cmp al, SMART_IRQ_OFFER
+    je .offer
 .keep_polling:
     push ax
     mov al, bl
@@ -86,7 +120,7 @@ smart_poll_link:
 .text:
 %endif
     mov al, SMART_TEXT               ; no UI messages, device names or PINs
-    jmp short .send
+    jmp .send
 .display_reply:
     cmp al, 0D5h
     jne .stale
@@ -99,7 +133,93 @@ smart_poll_link:
     jne .stale
 .poll:
     mov al, SMART_POLL
-    jmp short .send
+    jmp .send
+
+; Test only after a capability advertisement and a working IRQ0 POST.
+; Require one new masked IR5/IR6 request and an actual delivered IRQ.
+.offer:
+    cmp byte [es:SMART_IRQ], SMART_IRQ_ON
+    je .arm
+    cmp byte [es:SMART_IRQ], 0
+    jne .keep_polling
+    mov byte [es:SMART_IRQ], SMART_IRQ_POLL
+    RUNTIME_ENTER
+    test byte [es:RT_FLAGS], RT_TIMER
+    RUNTIME_LEAVE
+    jz .keep_polling
+    in al, PIC_MASK
+    and al, SMART_IRQ_LINES
+    cmp al, SMART_IRQ_LINES
+    jne .skip_probe
+    call .irr
+    jnz .skip_probe
+    mov byte [es:SMART_PROBE_LEFT], 12
+    mov al, SMART_PROBE
+    jmp .send
+.skip_probe:
+    mov al, SMART_IRQ_OFFER
+    jmp .keep_polling
+.irr:
+    mov al, 0Ah                      ; OCW3 read IRR, not ISR
+    out PIC_COMMAND, al
+    in al, PIC_COMMAND
+    and al, SMART_IRQ_LINES
+    ret
+.probe_reply:
+    cmp al, 0D7h
+    jne .stale
+    cmp byte [es:SMART_IRQ], SMART_IRQ_LISTEN
+    je .delivery
+    call .irr
+    jz .pending
+    cmp al, SMART_IRQ_LINES
+    je .failed_probe                 ; ambiguous wiring or another source
+    mov [es:SMART_LINE], al
+    mov byte [es:SMART_WAKE], 0
+    mov byte [es:SMART_IRQ], SMART_IRQ_LISTEN
+    not al
+    mov ah, al
+    in al, PIC_MASK
+    and al, ah
+    out PIC_MASK, al
+    ret
+.delivery:
+    cmp byte [es:SMART_WAKE], 0
+    je .pending
+    mov byte [es:SMART_IRQ], SMART_IRQ_ON
+    jmp short .resume
+.pending:
+    dec byte [es:SMART_PROBE_LEFT]
+    jnz .return
+.failed_probe:
+    call smart_irq_reset
+    mov byte [es:SMART_IRQ], SMART_IRQ_POLL
+.resume:
+    cmp byte [es:SMART_DRAIN], 0
+    je .poll                         ; both F7h and F9h restart at 60h
+    mov byte [es:SMART_PHASE], SMART_READY
+    ret
+.arm:
+    mov byte [es:SMART_WAKE], 0      ; an edge can precede the D9h sample
+    mov al, SMART_ARM
+    jmp .send
+.arm_reply:
+    cmp al, 0D9h
+    jne .stale
+    mov byte [es:SMART_PHASE], SMART_SLEEP
+.sleep:
+    ; A video/disk transfer can replace F9h without consuming a key.
+    cmp byte [es:SMART_DRAIN], 0
+    jne .resume
+    cmp byte [es:SMART_WAKE], 0
+    jne .poll
+    dec byte [es:SMART_RETRIES]      ; watchdog even if IRQ0 also stopped
+    jz .poll
+    call .ticks
+    sub ax, [es:SMART_START_TICK]
+    cmp ax, SMART_TICKS
+    jae .poll
+    ret
 .absent:
     cmp byte [es:OS_RUNNING], 0
     jne .wait
@@ -129,6 +249,7 @@ smart_poll_link:
     jne .start
     mov byte [es:UI_TEXT_ONLY], 1
 .start:
+    call smart_irq_reset
     mov al, SMART_HELLO
 .send:
     out SMART_IO_PORT, al
@@ -196,6 +317,7 @@ smart_keyboard_owner:
     cmp al, 1
     ja api_error
     jb .resume
+    call smart_irq_reset
     mov byte [es:SMART_PHASE], SMART_PAUSED
     mov al, SMART_END
     out SMART_IO_PORT, al

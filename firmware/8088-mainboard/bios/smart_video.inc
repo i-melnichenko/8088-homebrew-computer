@@ -14,6 +14,7 @@ TFT_ROWS    equ 30
 ; Start a fresh session at disk boot. An absent/old module keeps 80x25 and F0/F1.
 ; AX, BX, CX, DX clobbered.
 smart_video_boot:
+    call smart_irq_reset
     mov byte [es:SMART_VIDEO], 0
     mov ax, 4BF0h
     call smart_exchange

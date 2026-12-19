@@ -226,6 +226,156 @@ class VideoBoard(SmartBoard):
         return [cells[i:i+40].decode('cp437').rstrip() for i in range(0,1200,40)]
 
 
+class KeyboardIRQ:
+    """Optional ESP32 extension, independent of the video/disk model."""
+    def __init__(self, *args, irq_mask=0x20, **kwargs):
+        self.irq_mask = irq_mask
+        self.held = False
+        super().__init__(*args, **kwargs)
+
+    def request_irq(self):
+        if self.irq_mask and not self.held:
+            self.held = True
+            self.pic_pending |= self.irq_mask
+
+    def type_keys(self, keys):
+        self.keys.extend(keys)
+        if self.commands[-1] == 0xf9:
+            self.request_irq()
+
+    def output(self, cpu, port, size, value, user):
+        if port != 0xc0:
+            return super().output(cpu, port, size, value, user)
+        assert not self.pic_in_service  # no mailbox access from the ISR
+        if self.held:
+            self.held = False
+            self.pic_pending &= ~self.irq_mask
+        if value in (0xf7, 0xf9):
+            assert self.mode in ('bios', 'video') and self.commands[-1] in (0x60, 0x61)
+            assert self.reply & 0x7f == 4
+            self.commands.append(value)
+            self.previous, self.reply, self.stale = self.reply, value - 0x20, 3
+            self.next_cmd = 0x60
+            if value == 0xf7 or self.keys:
+                self.request_irq()
+            return
+        super().output(cpu, port, size, value, user)
+        if value in (0x60, 0x61) and self.mode in ('bios', 'video') and not self.reply & 0x7f:
+            self.reply |= 4
+
+
+class IRQBoard(KeyboardIRQ, VideoBoard):
+    pass
+
+
+class SmartIRQTest(fw.FirmwareTest):
+    def test_irq5_wake_info_and_diagnostic_restore(self):
+        b = IRQBoard(pic=True, pit='running', irq_delivery='working')
+        self.assertEqual(b.commands.count(0xf7), 1)
+        self.assertEqual(b.interrupts.count(0x0d), 1)
+        self.assertEqual(b.pic_mask, 0xce)
+        self.assertEqual(b.transact(fw.IRQ_TEST)[:2], b'\0\0')
+        self.assertEqual(b.pic_mask, 0xce)
+        b.advance(50000)
+        count = len(b.commands)
+        b.advance(100000)
+        self.assertLess(len(b.commands) - count, 12)  # only watchdog polls
+        b.type_keys(b'\x05\r')
+        b.advance(270000)
+        self.assertIn('SMART KBD: IRQ5', b.tft()[26])
+        self.assertEqual(b.interrupts.count(0x0d), 2)
+        self.assertEqual(b.transact(fw.PING), b'\0')
+        # A disconnected jumper after a good probe cannot strand a key.
+        b.irq_mask = 0
+        b.type_keys(b'\x1b')
+        b.advance(260000)
+        self.assertIn('> Info', b.tft()[18])
+        self.assertEqual(b.interrupts.count(0x0d), 2)
+
+    def test_jp4_selects_only_irq6(self):
+        b = IRQBoard(pic=True, pit='running', irq_delivery='working', irq_mask=0x40)
+        self.assertEqual(b.pic_mask, 0xae)
+        b.type_keys(b'\x05\r')
+        b.advance(270000)
+        self.assertIn('SMART KBD: IRQ6', b.tft()[26])
+        self.assertNotIn(0x0d, b.interrupts)
+        self.assertGreaterEqual(b.interrupts.count(0x0e), 2)
+
+    def test_no_route_no_delivery_or_no_timer_stays_polling(self):
+        for mask, pit, delivery in [(0, 'running', 'working'),
+                                    (0x60, 'running', 'working'),
+                                    (0x20, 'running', 'no-smart'),
+                                    (0x20, None, 'working')]:
+            with self.subTest(mask=mask, pit=pit, delivery=delivery):
+                b = IRQBoard(pic=True, pit=pit, irq_delivery=delivery, irq_mask=mask)
+                self.assertEqual(b.commands.count(0xf7), int(bool(pit)))
+                self.assertNotIn(0xf9, b.commands)
+                self.assertEqual(b.pic_mask & 0x60, 0x60)
+                self.assertNotIn(0x0d, b.interrupts)
+                self.assertNotIn(0x0e, b.interrupts)
+                b.type_keys(b'\x05\r')
+                b.advance(270000)
+                self.assertIn('SMART KBD: POLLING', b.tft()[26])
+
+    def test_utility_masks_irq_then_resumes_with_early_edge(self):
+        class EarlyIRQ(IRQBoard):
+            inject = False
+
+            def output(self, cpu, port, size, value, user):
+                super().output(cpu, port, size, value, user)
+                if port == 0xc0 and value == 0xf9 and self.inject:
+                    self.inject = False
+                    self.type_keys(b'aa')  # before the first D9h sample
+
+        self.board = b = EarlyIRQ(pic=True, pit='running', irq_delivery='working')
+        b.inject = True
+        result = self.run_api('''
+            mov bx, 5349h
+            mov dx, 0c0h
+            mov ax, 0b01h
+            int 60h
+            jc .fail
+            in al, 21h
+            mov [results], al
+            mov cx, 50
+        .paused:
+            mov ah, 1
+            int 16h
+            jnz .fail
+            loop .paused
+            mov ax, 0b00h
+            int 60h
+            jc .fail
+            mov di, results+1
+            mov cx, 2
+        .get:
+            xor ah, ah
+            int 16h
+            stosw
+            loop .get
+            in al, 21h
+            stosb
+        .fail:
+        ''')
+        self.assertEqual(result[:6], b'\xeea\x1ea\x1e\xce')
+        self.assertEqual(b.commands[b.commands.index(0xf2):][:3], [0xf2, 0xf0, 0xf5])
+        self.assertEqual(b.interrupts.count(0x0d), 3)  # two probes + one edge
+
+    @patch.object(fw, 'Board', IRQBoard)
+    def test_renegotiate_after_relocation(self):
+        session = pc.Session()
+        b = session.board
+        session.boot()
+        session.until()
+        b.advance(50000)
+        self.assertEqual(b.commands.count(0xf7), 2)
+        self.assertEqual(b.pic_mask, 0xce)
+        b.type_keys(b'mem\r')
+        self.assertIn(b'224 KiB', session.until())
+        self.assertGreaterEqual(b.interrupts.count(0x0d), 3)
+        self.assertFalse(b.absent_accesses)
+
+
 class MonitorVideoTest(unittest.TestCase):
     def test_auto_without_lcd_or_timer_and_fast_selection(self):
         b = VideoBoard(lcd_present=False)

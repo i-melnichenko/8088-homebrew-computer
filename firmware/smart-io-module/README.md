@@ -25,12 +25,20 @@ Both `.ota/` and `.pio/build/` contain secrets.
 Disconnect power before wiring. Leave both DevKit USB ports unplugged
 while the module is installed. Do not press BOOT in the slot.
 
-- Bridge **JP2 only** (CS6, C0h) for BIOS support. Leave D3 and D4 unpopulated
-  and IRQ jumpers JP3 and JP4 open.
-  Fit U2 (74HC595) for TFT or microSD. See the [hardware guide](../../docs/smart-io-module.md).
+- Bridge **JP2** (CS6, C0h) and leave JP1 open. Fit U2 (74HC595) for TFT,
+  microSD or keyboard interrupts. Leave **D3 (HOLD) and D4 (NMI) empty**.
+- For keyboard interrupts, check D2 (BAT54WS) and bridge **JP3** if IRQ5
+  is free. JP4 selects IRQ6 instead. Never bridge both. Leave both open
+  for polling. See the [hardware guide](../../docs/smart-io-module.md#interrupt-request).
 - **The power pin order differs** between J1 and the 2.8-inch SPI TFT V1.2.
   Connect J1 pin 1 to TFT pin 2 (GND) and J1 pin 2 to TFT pin 1 (3.3 V).
   Match pins 3–8 by number. Leave J1 pins 9–10, TFT SDO and touch pins open.
+
+Update the ESP32 and mainboard BIOS once. The same images handle either
+IRQ jumper and polling. After startup, open **Info** and look for
+`SMART KBD: IRQ5`, `SMART KBD: IRQ6` or `SMART KBD: POLLING`. If polling
+persists with a jumper, check that `TIMER: IRQ0 18.2Hz` is present and
+verify the route through D2 with power off.
 
 ## microSD
 

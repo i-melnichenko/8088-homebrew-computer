@@ -27,7 +27,8 @@ and SMD components.
 | C8 | 1 | 220 µF electrolytic | Radial, 2.00 mm pitch |
 | C9 | 1 | 4.7 µF ceramic | 1206 SMD, bottom side, U1 EN to GND |
 | D1 | 1 | SS14 | SMA Schottky diode |
-| D2–D4 | 3 | BAT54WS | SOD-323 Schottky diode |
+| D2 | 1 | BAT54WS | SOD-323 Schottky diode for optional keyboard IRQ |
+| D3, D4 | 2 | BAT54WS | SOD-323, leave unpopulated (HOLD and NMI) |
 | J1 | 1 | TFT connector | Right-angle 1×10 male header, 2.54 mm pitch |
 | J2 | 1 | SD connector | Right-angle 1×6 male header, 2.54 mm pitch |
 | J3 | 1 | Expansion connector A | Right-angle 2×20 male header, 2.54 mm pitch |
@@ -118,17 +119,29 @@ discovery with F0h. A disk failure never redirects a guest request to UART.
 
 ## Interrupt request
 
-The PCB has no factory-selected interrupt: `JP3` and `JP4` are open solder
-jumpers. If interrupt operation is enabled, bridge exactly one jumper and
-configure firmware for the matching 8259A request mode.
+Rev 1.0 and 1.1 use the same keyboard IRQ circuit. Keep JP2 for C0h.
+With power disconnected, check that U2 (74HC595) and D2 (BAT54WS) are
+fitted. U2 pin 4 (QE) drives D2 pad 2 (anode). Pad 1 (cathode, marked end)
+goes to the common side of JP3 and JP4. Choose one unused IRQ line or
+leave both jumpers open for polling. **Never bridge both.**
 
-| Jumper to bridge | Selected signal |
-| --- | --- |
-| `JP3` | `EXP_IRQ5` |
-| `JP4` | `EXP_IRQ6` |
+| IRQ jumper | Route on the rev 2 mainboard | BIOS Info |
+| --- | --- | --- |
+| Neither | No IRQ connection | `SMART KBD: POLLING` |
+| JP3 (preferred) | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `SMART KBD: IRQ5` |
+| JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `SMART KBD: IRQ6` |
 
-Leave both jumpers open when the module does not request interrupts. Never
-bridge both jumpers.
+Here J4 is the module's expansion connector B. Leave D3 and D4 unpopulated.
+D3 connects U2 QG to CPU HOLD (J4 pin 3), and D4 connects QF to NMI
+(J3 pin 8). The firmware keeps both register bits low. Neither signal is
+needed for keyboard, TFT or microSD.
+
+The standard BIOS and ESP32 images cover all three configurations.
+After a successful IRQ0 test, the BIOS looks for a keyboard IRQ offer and
+verifies delivery through the edge-triggered 8259A. A missing jumper or
+failed test leaves the keyboard in polling mode. The menu's **IRQ test**
+checks IRQ0. Use **Info** to check the keyboard mode after startup.
+See the [keyboard protocol](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
 
 ## Assembly record
 

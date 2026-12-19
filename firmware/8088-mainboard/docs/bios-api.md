@@ -44,6 +44,8 @@ isolation. Keep IF enabled for background timer/UART service.
 | --- | --- |
 | 08h | Hardware timer ISR: monotonic ticks, BDA time and INT 1Ch hook |
 | 0Ch | UART IRQ4 ISR: bounded RX FIFO drain into private ring |
+| 0Dh, 0Eh | Optional Smart IO keyboard IRQ5 or IRQ6 notification |
+| 0Fh | Spurious IRQ7 return, IR7 remains masked |
 | 10h | OS-mode UART console, below |
 | 11h | Equipment word from BDA; one floppy after boot |
 | 12h | AX = conventional RAM in KiB |
@@ -62,7 +64,7 @@ functions/ranges return CF=1/AH=86h. BDA 0040:006C stores the clock and 0070
 rollovers. Setting PC time does not change the monotonic INT 60h clock. No RTC
 or retained date is provided.
 
-Timer/UART ISRs preserve registers and never parse frames or write LCD. INT 1Ch
+Hardware ISRs preserve registers and never parse frames or write LCD. INT 1Ch
 hooks must remain short and must not reenter cooperative UART processing.
 Programs must not reprogram BIOS-owned PIC/PIT/UART or IVT hardware-IRQ entries.
 
@@ -191,6 +193,31 @@ of the command. No IRQ, OS driver or wait for module startup is required.
 UART and Smart IO share the BDA ring. A pending key takes priority over
 reading another Smart IO reply. Navigation and F1–F10 return AL=0 with
 the PC scan in AH. Only Up and Down move the menu selection.
+
+### Smart IO keyboard notifications
+
+F1h and F5h sessions can return idle status 04h (84h for command 61h)
+to offer interrupts. Older BIOS versions ignore this status. F3h pairing
+keeps its existing 04h notice prefix. No IRQ is asserted on a normal poll.
+
+| OUT | IN | Action |
+| --- | --- | --- |
+| F7h | D7h | Hold a test request on U2 QE until the next command |
+| F9h | D9h | Wait for input, then hold QE high until the next command |
+
+Both commands follow an idle reply and restart the next key poll at 60h.
+With a verified timer, the BIOS checks for exactly one new masked IR5 or
+IR6 request in the PIC IRR after F7h. It unmasks that line and requires
+the corresponding interrupt before using F9h. A failed probe falls back to
+normal polls for the session. IRQ0 and IRQ4 retain their existing runtime
+flag bits. The selected keyboard mode is shown in **Info**.
+
+The ISR sets a wake flag and sends EOI. Only foreground code accesses C0h.
+F9h leaves queued keys on the ESP32, so video and disk commands can interrupt
+the wait without consuming a key. The next foreground step after an IRQ
+requests input. A watchdog polls after four timer ticks or 192 checks,
+whichever comes first. The BIOS renegotiates after F0h and releases the
+line when INT 60h/AH=0Bh grants exclusive access to a utility.
 
 ## INT 60h — board services
 

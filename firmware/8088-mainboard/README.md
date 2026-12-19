@@ -141,6 +141,12 @@ with the terminal command above and omit `--boot`. Keep boardctl running for
 the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
 Only pairing, diagnostics and OTA need the updated Smart IO utilities.
 
+The standard ROM detects [D2 with JP3 or JP4](../../docs/smart-io-module.md#interrupt-request)
+on the first idle keyboard reply. **Info** reports `SMART KBD: IRQ5` or
+`SMART KBD: IRQ6` after a successful interrupt test. Older firmware, open
+jumpers or an unavailable IRQ0 timer keep `SMART KBD: POLLING`. The same
+INT 16h calls work in either mode.
+
 At disk boot the ROM checks for Smart IO video support again. A compatible ESP32
 enables a 40×30 text page on the ILI9341, with 8×8 CP437 characters and
 16 foreground and background colors.
