@@ -51,6 +51,7 @@ std::atomic<unsigned> presses{0};
 std::atomic<int> consoleCmd{-1};
 std::atomic<bool> selectable{false};
 HidKeys decoder;
+std::atomic<uint8_t> heldControls{0};
 Peer target{};
 Candidate found[9];
 unsigned count;
@@ -198,6 +199,7 @@ void hid(void *, esp_event_base_t, int32_t event, void *data) {
         reports = 0;
         supported = unsupported = false;
         decoder = HidKeys{};
+        heldControls = 0;
         xQueueReset(keys);
     } else if (event == ESP_HIDH_INPUT_EVENT && connected && encrypted) {
         auto &in = p.input;
@@ -224,7 +226,10 @@ void hid(void *, esp_event_base_t, int32_t event, void *data) {
             }
             if (c >= 32 && !sawText.exchange(true)) notice("Keyboard input OK");
         }, active && !pairingUI);
-        if (ok) supported = true;
+        if (ok) {
+            heldControls = decoder.controls();
+            supported = true;
+        }
         else if (!unsupported.exchange(true))
             notice("Unsupported keyboard report id=%u bytes=%u", in.report_id, in.length);
     }
@@ -422,6 +427,10 @@ void console(int cmd) {
 }
 
 bool takeBreak() { return breakPending.exchange(false); }
+
+uint8_t controls() {
+    return connected && encrypted && active && !debugging ? heldControls.load() : 0;
+}
 
 void debugInput(bool on) {
     breakPending = false;

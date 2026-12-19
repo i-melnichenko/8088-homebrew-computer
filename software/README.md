@@ -21,7 +21,8 @@ HOME8088 includes a native shell, CITY, TIMER, TERMINAL and the
 [Smart IO utilities](home8088/README.md#commands) on one disk.
 MS-DOS provides the original Microsoft DOS kernel and command
 interpreter with the board's OEM I/O layer. The same disk includes HELLO,
-DEBUG and [Zork I](msdos/zork/README.md).
+DEBUG and [Zork I](msdos/zork/README.md). Local [Digger](msdos/digger/README.md)
+inputs enable the Smart IO graphics build on the same DOS image.
 
 Each OS keeps its applications in its own `programs/` directory. HOME8088's
 native COM contract and the DOS API are different; applications are built for

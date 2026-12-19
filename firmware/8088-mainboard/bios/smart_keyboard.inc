@@ -232,11 +232,19 @@ smart_poll_link:
 .stale:
     dec byte [es:SMART_RETRIES]      ; fallback when PIT/IRQ0 unavailable
     jz .hello
+    ; A graphics frame can outlast the keyboard watchdog. Allow a few
+    ; double samples before F0h would discard the entire bitmap.
+    cmp byte [es:SMART_GRAPHICS], 0
+    je .watchdog
+    cmp byte [es:SMART_RETRIES], SMART_TRIES - 4
+    ja .return
+.watchdog:
     call .ticks
     sub ax, [es:SMART_START_TICK]
     cmp ax, SMART_TICKS
     jb .return
 .hello:
+    mov byte [es:SMART_GRAPHICS], 0
     ; Preserve OS video geometry through outages. In the monitor a failed
     ; F5 still permits F1 input. A later disconnect enables discovery again.
     cmp byte [es:OS_RUNNING], 0
@@ -326,6 +334,8 @@ smart_keyboard_owner:
     cmp al, 1
     ja api_error
     jb .resume
+    cmp byte [es:SMART_GRAPHICS], 0
+    jne api_error
     call smart_irq_reset
     mov byte [es:SMART_PHASE], SMART_PAUSED
     mov al, SMART_END

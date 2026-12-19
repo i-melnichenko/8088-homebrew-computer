@@ -13,3 +13,6 @@ firmware/8088-mainboard/disks/
 # Python emulator and disk-image builder caches
 __pycache__/
 *.pyc
+
+# Locally supplied DOS games
+/software/msdos/digger/original/

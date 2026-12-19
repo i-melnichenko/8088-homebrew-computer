@@ -26,6 +26,7 @@ PC_SECTOR equ 8300h
 
 %include "pc/time.inc"
 %include "pc/console.inc"
+%include "pc/graphics.inc"
 %include "pc/sd.inc"
 %include "pc/disk.inc"
 %include "pc/disk_transport.inc"

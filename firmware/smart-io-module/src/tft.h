@@ -1,5 +1,6 @@
 #pragma once
 #include "tft_spi.h"
+#include "cga_screen.h"
 
 namespace tft {
 inline void writeByte(uint8_t value) {
@@ -25,6 +26,21 @@ inline void word16(uint16_t value) {
 }
 
 static TextScreen screen;
+static CgaScreen graphics;
+
+inline void closeGraphics() {
+    if (graphics.active) {
+        graphics.active = false;
+        screen.invalidate();
+    }
+}
+
+inline void accept(uint8_t high, uint8_t low, uint32_t now) {
+    const bool wasActive = graphics.active;
+    if (graphics.accept(high, low, now)) return;
+    if (wasActive) screen.invalidate();
+    screen.accept(high, low, now);
+}
 static constexpr uint16_t palette[16] = {
     0x0000,0x0015,0x0540,0x0555,0xA800,0xA815,0xAAA0,0xAD55,
     0x52AA,0x52BF,0x57EA,0x57FF,0xFAAA,0xFABF,0xFFEA,0xFFFF
@@ -56,14 +72,22 @@ inline bool transfer(uint8_t op, const uint8_t *data, unsigned len) {
     return spi.send(data, len);
 }
 
-inline void draw(int first, int length) {
+inline void draw(int first, int length, bool bitmap = false) {
     const unsigned col = (first % TextScreen::cols) * 8;
-    const unsigned row = screen.top(first / TextScreen::cols);
-    const unsigned height = screen.height(first / TextScreen::cols);
+    const unsigned row = bitmap ? (first / 40) * 8 : screen.top(first / TextScreen::cols);
+    const unsigned height = bitmap ? 8 : screen.height(first / TextScreen::cols);
     if (!height) return;
     const unsigned right = col + length*8 - 1;
     const unsigned bytes = length * 16 * height;
-    raster(first, length, height);
+    if (bitmap) {
+        auto dst = pixels;
+        for (unsigned y = row; y < row + height; ++y)
+            for (unsigned x = col; x <= right; ++x) {
+                uint16_t color = palette[graphics.color(x, y)];
+                *dst++ = color >> 8;
+                *dst++ = color & 255;
+            }
+    } else raster(first, length, height);
     begin();
     if (spi.available) {
         const uint8_t columns[] = {uint8_t(col >> 8), uint8_t(col), uint8_t(right >> 8), uint8_t(right)};
@@ -76,6 +100,7 @@ inline void draw(int first, int length) {
         if (!ok) {
             spi.available = false;
             screen.invalidate(); // retry the whole page via the software path
+            if (bitmap) graphics.invalidate();
         }
     } else {
         command(0x2A); word16(col); word16(right);
@@ -87,7 +112,7 @@ inline void draw(int first, int length) {
 }
 
 // Leave U8 LE low throughout. One bounded span between mailbox polls.
-inline void step() {
+inline void step(bool debuggerActive = false) {
     enum Phase { Reset, Wake, Format, Draw };
     static Phase phase = Reset;
     static uint32_t last;
@@ -95,7 +120,10 @@ inline void step() {
     if ((phase == Wake || phase == Format) && now - last < 150) return;
     if (phase == Draw) {
         int first, length;
-        if (screen.nextSpan(now, first, length, spi.available ? TextScreen::cols : 4))
+        const int limit = spi.available ? TextScreen::cols : 4;
+        if (graphics.active && !debuggerActive) {
+            if (graphics.nextSpan(now, first, length, limit)) draw(first, length, true);
+        } else if (screen.nextSpan(now, first, length, limit))
             draw(first, length);
         return;
     }

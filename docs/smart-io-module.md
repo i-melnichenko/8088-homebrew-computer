@@ -75,7 +75,34 @@ for BIOS input, TFT and microSD or keep C0h free when the module is absent. JP1 
 the standalone KBD5 and OTA5 utilities. See the [firmware guide](../firmware/smart-io-module/README.md)
 for the keyboard assembly configuration, pairing and OTA instructions.
 
-### Disk protocol
+## Graphics
+
+The current PCB routes A0..A2 to the ESP32 through U6. J4 pin 11
+(`EXP_MEM_CS5#`) ends at the connector. JP1 and JP2 select I/O cycles
+only. Direct B8000h access would require hardware address decoding and
+bus-visible storage. [Mode 4](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
+uses a CGA-layout page in ESP32 RAM through the existing C0h mailbox.
+
+Each video byte uses two strobes. The first carries the operation and high
+nibble and returns 7Fh. The second carries 90h OR the low nibble and normally
+returns D5h. A completed word restarts keyboard polling at 60h.
+
+| Operation | Value (hex) | Meaning |
+| --- | --- | --- |
+| E0 | 4C | Enter and clear graphics, reply D6. Legacy D5 indicates no support |
+| E0 | 4D | In graphics, reply A0 OR the five held-key bits from INT 16h/AH=80h |
+| E0 | 46 | Clear and restore the text page |
+| E0 | 50..53 | Teletype ink for operation 80 |
+| E0 | 60..7F | Write one pixel. Bit 4 selects XOR, bits 3..2 index the pixel, bits 1..0 select color |
+| E0 | 80..BF | Set page offset bits 13..8 |
+| A0 | 00..FF | Set page offset bits 7..0 |
+| C0 | 00..FF | Write four pixels and advance the offset |
+| E0 | C0..FF | Set the six CGA color-select bits |
+
+The offset, pixel and palette operations apply only in graphics mode.
+F12 temporarily displays the debugger over the retained page.
+
+## Disk protocol
 
 The [BIOS](../firmware/8088-mainboard/bios/pc/sd.inc) and
 [ESP32](../firmware/smart-io-module/src/sd_link.h) share the C0h latches with

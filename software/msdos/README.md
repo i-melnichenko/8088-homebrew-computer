@@ -40,7 +40,7 @@ make -C firmware/8088-mainboard msdos MSDOS_SOURCE_DIR=/path/to/MS-DOS
 
 Output: `firmware/8088-mainboard/build/msdos20.img`, a raw 1.44-MiB FAT12 floppy.
 The Microsoft MIT license is included as LICENSE.TXT on the disk. Third-party
-binaries are downloaded into build output and are not committed to this project.
+downloads stay in build output. Digger uses local input files only.
 
 ## Run on the board
 
@@ -125,6 +125,15 @@ Type `ZORK1` at the `A>` prompt to play. The disk includes the game and
 Infocom's DOS console interpreter. See [Zork I](zork/README.md) for commands,
 saved games and build details.
 
+## Digger
+
+Copy `DIGGER.COM` and `DIGGER.TXT` into `digger/original/`.
+Then `make msdos` verifies this edition and
+adds the Smart IO build and `DIGGER.TXT` to the floppy. Type `DIGGER` at
+`A>` with 256 KiB or more and updated mainboard and Smart IO firmware.
+Use F10 to exit. See [Digger](digger/README.md) for controls, the graphics
+interface and score storage.
+
 ## Adding DOS programs
 
 Add the program's files to the same disk in
@@ -203,7 +212,8 @@ DOS shell, HELLO.COM, and DEBUG register inspection, single-step and execution.
 Zork I also reached its first prompt on the board. The emulator tests gameplay
 and restoring a saved game after reboot.
 
-The board has no CGA video memory or physical PC keyboard/printer devices;
+Smart IO supports BIOS mode 04h and BLE keyboard input. The board has no
+memory-mapped CGA RAM or physical PC keyboard controller or printer.
 AUX/PRN are stubs. Programs requiring those devices or additional BIOS functions
 need further support. Compatibility with arbitrary DOS software depends on
 each program's hardware requirements.
@@ -217,7 +227,8 @@ DEBUG loading/disassembly/single-step/execution/exit. Writable tests exercise
 files, directories, batch execution and persistence after reboot. Boot failure
 tests cover read errors at the start, middle and end of COMMAND.COM, a missing
 COMMAND.COM, and an early kernel read failure. Clock arithmetic tests also run
-without downloading Microsoft files. The default
+without downloading Microsoft files. `tests/test_digger.py` exercises
+mode 04h and the Digger build when present. The default
 Docker `make test` rebuilds only BIOS/HOME8088 and excludes host build output,
 so DOS/Zork boot tests skip there. See the
 [full local test command](../../firmware/8088-mainboard/README.md#verification)

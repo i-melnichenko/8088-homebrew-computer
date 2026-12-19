@@ -17,6 +17,12 @@ pc_is_booted:
 ; INT 10h PC boot console: teletype and essential mode/cursor queries.
 ; Full CGA/video RAM emulation is deliberately not advertised.
 pc_video:
+    cmp ah, 80h
+    je pc_graphics_span
+    cmp ah, 0Bh
+    je pc_graphics_palette
+    cmp ah, 0Ch
+    je pc_graphics_pixel
     cmp ah, 0Eh
     je .putc
     cmp ah, 0Fh
@@ -37,11 +43,16 @@ pc_video:
     cmp byte [es:SMART_VIDEO], 0
     je .report
     mov ax, (TFT_COLS << 8) | 1
+    cmp byte [es:SMART_GRAPHICS], 0
+    je .report
+    mov al, 4
 .report:
     mov [ss:bp - 2], ax
     mov byte [ss:bp - 3], 0
     jmp api_return
 .clear:
+    cmp al, 4
+    je pc_graphics_start
     cmp al, 3                      ; existing OS clear-screen request
     je .reset
     cmp al, 1
@@ -49,6 +60,7 @@ pc_video:
     cmp byte [es:SMART_VIDEO], 0
     je api_error
 .reset:
+    mov byte [es:SMART_GRAPHICS], 0
     mov ax, (TFT_CONTROL << 8) | TFT_CLEAR
     call smart_video_send
     call pc_lcd_status
@@ -57,7 +69,12 @@ pc_video:
     xor ax, ax
     mov ds, ax
     mov word [0450h], 0
-    jmp api_return
+    cmp byte [es:SMART_VIDEO], 0
+    je api_return
+    mov byte [0449h], 1
+    mov word [044Ch], TFT_COLS * TFT_ROWS * 2
+    mov byte [0484h], TFT_ROWS - 1
+    jmp api_board_ok
 .cursor:
     xor ax, ax
     mov ds, ax
@@ -109,6 +126,8 @@ pc_video:
 ; AH=09, page zero. Write CP437 cells with a full foreground/background
 ; attribute, clip at end of page and restore the cursor on both outputs.
 .repeat:
+    cmp byte [es:SMART_GRAPHICS], 0
+    jne api_error
     cmp byte [es:SMART_VIDEO], 0
     je api_error
     test bh, bh
@@ -147,6 +166,16 @@ pc_video:
     jmp .uart_cursor
 
 .putc:
+    cmp byte [es:SMART_GRAPHICS], 0
+    je .text
+    push ax
+    mov al, bl
+    and al, 3
+    or al, 50h
+    mov ah, TFT_CONTROL
+    call smart_video_send
+    pop ax
+.text:
     mov ah, TFT_TEXT
     call smart_video_send
     call pc_putc

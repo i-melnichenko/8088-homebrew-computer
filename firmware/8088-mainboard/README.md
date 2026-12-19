@@ -180,6 +180,8 @@ enables a 40×30 text page on the ILI9341, with 8×8 CP437 characters and
 16 foreground and background colors.
 INT 10h output reaches the TFT and UART. Without video support the UART
 console remains 80×25. Direct B800h writes are unsupported.
+The [mode 4 BIOS services](docs/bios-api.md#smart-io-graphics) enable
+320×200 graphics in four colors on an updated Smart IO TFT.
 
 To check the palette, run `make os` in this directory, boot
 `build/home8088.img` via boardctl and type `RUN VIDEO`.
@@ -249,8 +251,8 @@ RAM/chips, diagnostics, EEPROM transfer/readback/reset, BIOS calls on independen
 stacks, PC clock services, boot sectors, FAT12, fragmented COM files and OS return.
 Go tests cover the host transport, PTYs, cancellation and legacy EEPROM upgrades.
 The Docker build excludes host `build/` and `disks/` directories and rebuilds
-BIOS/HOME8088 images only. DOS and Zork boot tests therefore skip in the default
-`make test` run. To include both OSes and Zork, install the packages from
+BIOS/HOME8088 images only. DOS game tests therefore skip in the default
+`make test` run. To include both OSes and games, install the packages from
 `tests/requirements.txt` in a local Python environment, then from the repository
 root run:
 
@@ -270,6 +272,8 @@ MS-DOS is a supported OS option with a UART console and a FAT12 disk.
 boardctl mounts are writable by default; `--disk-readonly` protects the image.
 The image includes HELLO, Microsoft DEBUG and [Zork I](../../software/msdos/zork/README.md)
 with Infocom's DOS console interpreter. The game requires at least 256 KiB RAM.
+The same build adapts a local [Digger](../../software/msdos/digger/README.md)
+for the Smart IO graphics mode.
 See [build and run instructions](../../software/msdos/README.md). The DOS target
 downloads verified Microsoft and Zork inputs into build output. The default build stays offline.
 Use the updated `dev-disk` BIOS and boardctl for write support. The Microsoft

@@ -60,6 +60,7 @@ bool armed = false;
 
 void endSession() {
     debugger.close(tft::screen);
+    tft::closeGraphics();
     debugger.enabled = false;
     keyboard::capture(false);
     armed = false;
@@ -142,7 +143,7 @@ void pollMailbox() {
     // Short, stable samples during a sector burst. Yield regularly even if
     // the host stops halfway through a transaction.
     static uint32_t yielded;
-    const bool burst = disk.active() || tft::screen.painting() ||
+    const bool burst = disk.active() || tft::graphics.active || tft::screen.painting() ||
                        (video && millis() - lastPoll < 8);
     if (burst && millis() - yielded < 12) delayMicroseconds(8);
     else { delay(1); yielded = millis(); }
@@ -207,6 +208,9 @@ void pollMailbox() {
         reply = cmd == irqProbe ? 0xD7 : 0xD9;
     } else if (high || low) {
         reply = high ? 0x7F : 0xD5;
+        if (low && previous == 0xE4 && cmd == 0x9C) reply = 0xD6;
+        if (low && previous == 0xE4 && cmd == 0x9D && tft::graphics.active)
+            reply = 0xA0 | keyboard::controls();
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
                cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
         key = debugger.requested ? 0x1F : keyboard::peek();
@@ -223,6 +227,8 @@ void pollMailbox() {
     if (!loadU8(reply)) return;
     if (debugCommand) {
         debugger.latched(cmd, tft::screen);
+        if (tft::graphics.active && cmd == 0xFB) tft::screen.invalidate();
+        if (tft::graphics.active && cmd == 0xFD) tft::graphics.invalidate();
         if (cmd == 0xFB || cmd == 0xFD) keyboard::debugInput(debugger.active);
     } else if (start) {
         pairingUI = cmd == 0xF3;
@@ -233,7 +239,7 @@ void pollMailbox() {
         if (cmd == irqProbe) tft::setIrq(true);
     } else if (high || low) {
         if (low && previous == 0xE4 && cmd == 0x9A) debugger.enabled = true;
-        else if (low) tft::screen.accept(previous, cmd, millis());
+        else if (low) tft::accept(previous, cmd, millis());
     } else if (armed) {
         // Never pop a key that arrived between an idle peek and the latch.
         if (debugger.active) debugger.keyLatched(key, tft::screen);
@@ -278,7 +284,7 @@ void loop() {
             tft::pulseNmi();
             debugger.pulsed = true;
         }
-        tft::step();
+        tft::step(debugger.active);
     }
     if (Serial && Serial.available()) {
         int c = Serial.read();

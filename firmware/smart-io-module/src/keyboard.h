@@ -6,6 +6,7 @@ void begin();
 void console(int cmd);
 void capture(bool on, bool pairingUI = false);
 bool takeBreak();
+uint8_t controls();
 void debugInput(bool on);
 // 0 idle, 1 disconnected, 2 overflow, 3 unsupported, 4..CR notice, else ASCII.
 uint8_t peek();

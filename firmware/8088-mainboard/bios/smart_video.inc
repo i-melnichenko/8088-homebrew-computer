@@ -17,6 +17,7 @@ TFT_ROWS    equ 30
 ; AX, BX, CX, DX clobbered.
 smart_video_boot:
     call smart_irq_reset
+    mov byte [es:SMART_GRAPHICS], 0
     mov byte [es:SMART_VIDEO], 0
     mov ax, 4BF0h
     call smart_exchange
@@ -144,6 +145,7 @@ smart_video_send:
     jnc .done
 .failed:
     ; One bounded timeout per outage. INT 16h reestablishes the link.
+    mov byte [es:SMART_GRAPHICS], 0
     mov byte [es:SMART_PHASE], SMART_IDLE
     mov byte [es:SMART_SETTLE], 0
     mov byte [es:SMART_OFFLINE], 1

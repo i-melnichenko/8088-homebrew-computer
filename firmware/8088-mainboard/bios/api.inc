@@ -374,6 +374,8 @@ api_serial:
 ; terminal sequences are decoded on the PC, not by this handler. No PS/2 yet.
 api_keyboard:
     API_ENTER
+    cmp ah, 80h
+    je pc_graphics_keys
     cmp ah, 02h
     je .modifiers
     cmp ah, 00h

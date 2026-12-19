@@ -178,6 +178,35 @@ int main() {
     monitor.restore(guest);
     assert(monitor.nextSpan(20, first, length) && first == 0);
     for (int r = 0; r <= 30; ++r) assert(monitor.top(r) == r*8);
+    // Graphics mode, including both CGA banks and the last visible pixel.
+    auto video = [&](uint8_t op, uint8_t v) {
+        tft::accept(op | (v >> 4), 0x90 | (v & 15), millis());
+    };
+    auto &g = tft::graphics;
+    video(0xE0, 0x4C);
+    assert(g.active);
+    video(0xE0, 0x80);
+    video(0xA0, 0);
+    video(0xC0, 0x1B);
+    video(0xC0, 0xFF);
+    assert(g.color(0,20) == 0 && g.color(1,20) == 3 && g.color(2,20) == 5);
+    assert(g.color(3,20) == 7 && g.color(4,20) == 7 && g.color(3,21) == 0);
+    video(0xE0, 0xBF);
+    video(0xA0, 0x3F);
+    video(0xE0, 0x6E); // pixel 319,199 = 2
+    video(0xE0, 0xC1); // blue background, green/red/brown
+    assert(g.color(319,219) == 4 && g.color(318,219) == 1);
+    assert(g.color(319,220) == 0 && g.color(0,19) == 0);
+    while (g.nextSpan(millis()+5, first, length, 40)) {}
+    video(0xE0, 0x7F); // XOR with 3
+    assert(g.color(319,219) == 2);
+    assert(g.nextSpan(millis()+5, first, length, 40));
+    assert(first == 27 * 40 + 39 && length == 1);
+    assert(!g.nextSpan(millis()+5, first, length, 40));
+    tft::draw(first, length, true);
+    assert(tft::pixels[62] == 5 && tft::pixels[63] == 0x40);
+    video(0xE0, 0x46);
+    assert(!g.active && screen.page[0].ch == ' ');
     // An IRQ survives every latch update in a complete TFT transfer.
     assert(!irqEdges && !nmiEdges);
     tft::pulseNmi();

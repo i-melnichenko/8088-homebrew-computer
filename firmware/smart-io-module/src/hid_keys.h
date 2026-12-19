@@ -35,6 +35,16 @@ class HidKeys {
         return 0;
     }
 public:
+    // Snapshot for games. Rollover retains the last valid report.
+    uint8_t controls() const {
+        uint8_t mask = 0;
+        for (auto key : held) {
+            if (key >= 79 && key <= 82) mask |= 1u << (key - 79);
+            if (key == 58) mask |= 16; // F1
+        }
+        return mask;
+    }
+
     template<typename Emit>
     bool report(const uint8_t *data, size_t length, Emit emit, bool bios = false) {
         if (length != 8 || data[1] != 0) return false;

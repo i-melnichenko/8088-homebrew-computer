@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,22 @@ def load_module(name, path):
 
 fat12 = load_module('fat12_image', ROOT/'scripts/make-os-image.py')
 zork = load_module('msdos_zork', MSDOS/'zork/build.py')
+
+
+def digger_files(build_dir):
+    source = MSDOS/'digger'/'original'
+    binary = source/'DIGGER.COM'
+    if not binary.exists():
+        return []
+    # smart.asm replaces hardware entry points at fixed offsets. Never
+    # run a different edition's raw-sector routines on the DOS floppy.
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if digest != 'f3b0dd041b737b4f19ad789b7c680a9881b94d3a273c7eeac4aafb0dc812de84':
+        raise ValueError('unsupported DIGGER.COM revision for Smart IO')
+    target = build_dir.resolve()/'digger.com'
+    subprocess.run(['nasm', '-f', 'bin', '-o', str(target), '../smart.asm'],
+                   cwd=source, check=True)
+    return [('DIGGER.COM', target.read_bytes()), ('DIGGER.TXT', (source/'DIGGER.TXT').read_bytes())]
 
 
 def upstream_files(cache, source=None):
@@ -77,12 +94,15 @@ def main():
     build_dir = args.build_dir
     upstream = upstream_files(build_dir/'msdos-upstream', args.source)
     programs = zork.build_files(build_dir)
+    digger = digger_files(build_dir)
+    programs.extend(digger)
     image = build((build_dir/'msdos-boot.bin').read_bytes(),
                   (build_dir/'msdos-io.bin').read_bytes(),
                   (build_dir/'doshello.com').read_bytes(), upstream, programs)
     target = build_dir/'msdos20.img'
     target.write_bytes(image)
-    print(f'{target}: Microsoft MS-DOS 2.00 / COMMAND 2.02, FAT12, Zork I')
+    games = 'Zork I, Digger (Smart IO)' if digger else 'Zork I'
+    print(f'{target}: Microsoft MS-DOS 2.00 / COMMAND 2.02, FAT12, {games}')
 
 
 if __name__ == '__main__':

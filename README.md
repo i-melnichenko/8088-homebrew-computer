@@ -57,6 +57,13 @@ Microsoft MS-DOS uses the original, unmodified Microsoft 2.00 kernel and COMMAND
 2.02 with the board's OEM I/O layer. The image includes DEBUG, HELLO and
 [Zork I](software/msdos/zork/README.md). Type `ZORK1` at the `A>` prompt to
 play on a board with at least 256 KiB of RAM.
+
+To include Digger, copy your original DOS files into the local folder
+below before running `make msdos`. Git ignores its contents.
+
+- Digger needs `DIGGER.COM` and `DIGGER.TXT` in `software/msdos/digger/original/`.
+  Run `DIGGER` with 256 KiB RAM and Smart IO mode 4 support. F10 returns to DOS.
+
 Prepare a working copy after building DOS, then boot it through the same BIOS
 and boardctl (from the repository root):
 
@@ -67,7 +74,7 @@ tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk firmware/8088-mainboard/disks/msdos20.img --boot
 ```
 
-The supported DOS configuration uses the UART console and writable disk images.
+DOS supports the UART console and Smart IO TFT with writable disk images.
 Add `--disk-readonly` to protect an image from guest writes.
 See the [DOS guide](software/msdos/README.md) for tested programs
 and current hardware and storage limits.

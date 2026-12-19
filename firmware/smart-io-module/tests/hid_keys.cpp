@@ -45,4 +45,12 @@ int main() {
     uint8_t f12[] = {0,0,69,0,0,0,0,0};
     for (int i=0; i<10; ++i) assert(keys.report(f12, sizeof f12, emit, true));
     assert(text == "\x1F");
+    report(0, 79, 58);
+    assert(keys.controls() == 17);
+    report(0, 1, 1);
+    assert(keys.controls() == 17);
+    report(0, 80, 82);
+    assert(keys.controls() == 10);
+    report(0, 0, 0);
+    assert(!keys.controls());
 }

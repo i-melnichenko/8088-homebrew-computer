@@ -49,7 +49,7 @@ isolation. Keep IF enabled for background timer/UART service.
 | 0Ch | UART IRQ4 ISR: bounded RX FIFO drain into private ring |
 | 0Dh, 0Eh | Optional Smart IO keyboard IRQ5 or IRQ6 notification |
 | 0Fh | Spurious IRQ7 return, IR7 remains masked |
-| 10h | OS-mode UART console, below |
+| 10h | OS text console and Smart IO graphics, below |
 | 11h | Equipment word from BDA; one floppy after boot |
 | 12h | AX = conventional RAM in KiB |
 | 13h | Virtual floppy with mount-controlled sector writes, below |
@@ -90,7 +90,32 @@ LCD is a separate board display and shows OS/disk status by default.
 | 03h | page zero | DX=logical cursor, CX=0607h |
 | 09h | BH=0, AL=CP437, BL=attribute, CX=count | TFT mode only. Repeat without moving cursor, clipped at page end. Low nibble foreground, high nibble background. UART omits color and control glyphs |
 | 0Eh | AL=character | Teletype output, track CR/LF/BS/wrap, scroll at bottom |
-| 0Fh | none | AX=5003h or 2801h, BH=0 |
+| 0Fh | none | AX=5003h, 2801h or 2804h, BH=0 |
+
+### Smart IO graphics
+
+Mode 04h uses a 320×200 four-color page centered on the TFT with 20 black
+lines above and below. BDA 0449h, 044Ch and 0484h report mode 4, page size
+4000h and last character row 24. The 16 KiB page lives on the ESP32.
+The physical B8000h window remains unpopulated. See the [module wiring](../../../docs/smart-io-module.md#graphics).
+
+| INT 10h | Inputs | Action |
+| --- | --- | --- |
+| AX=0004h | Updated TFT firmware required | Clear page and select graphics. Older firmware returns CF=1 |
+| AH=0Bh | BH=0, BL=background (bits 0..3) and intensity (bit 4) | Change background and intensity |
+| AH=0Bh | BH=1, BL=0 or 1 | Select green/red/brown or cyan/magenta/white |
+| AH=0Ch | BH=0, CX=x, DX=y, AL=color 0..3, bit 7 for XOR | Write one pixel |
+| AH=80h | DS:SI=source, CX=1..256, DX=page offset | Board extension to copy packed bytes |
+| AX=0003h or 0001h | | Return to the negotiated text console |
+
+Graphics calls above clear CF on success. Invalid ranges return CF=1/AH=86h
+before transferring any data. A lost link can leave a partial update.
+The source must fit in conventional RAM above 04FFh without segment wrap.
+The offset for pixel (x,y) is `(y & 1)*8192 + (y >> 1)*80 + (x >> 2)`.
+Bits 7..6 contain the leftmost pixel. Mode 4 also supports cursor position
+and teletype (BL low two bits for ink). Pixel reads and AH=09h in graphics
+mode are unsupported. UART carries text only. Return to text before granting
+exclusive mailbox ownership to a utility.
 
 During direct C0h ownership (INT 60h/0Bh) the UART continues to carry
 output. After a timeout, INT 16h polling reestablishes communication.
@@ -181,6 +206,7 @@ boardctl; applications should disable UART animation in that mode.
 | 00h | Wait/consume; AL=ASCII, AH=PC-style scan |
 | 01h | Peek; ZF=1 empty (AX unchanged), otherwise ZF=0 and AX=key |
 | 02h | AL=0, no modifier tracking |
+| 80h | Mode 4 only. AX bits 0..4 indicate held BLE Right, Left, Down, Up and F1. CF=0 on success. Leaves queued presses intact |
 
 Only AH=01h changes ZF. The standard BDA ring holds fifteen keys. boardctl
 translates ANSI arrows/function keys into scan codes. Raw bytes have translated

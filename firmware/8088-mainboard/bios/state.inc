@@ -68,6 +68,7 @@ UI_TEXT_ONLY          equ 01F3h       ; F5 timed out, retry as keyboard only
 UI_ACTIVE             equ 01F4h       ; TFT owns navigation
 UI_PENDING            equ 01F5h
 IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
+SMART_GRAPHICS        equ 01F8h       ; OS only, set after graphics acknowledgement
 INFO_TOP              equ 01FEh       ; first visible row of the Info list
 
 IRQ_TEST_SEQUENCE     equ 01FFh
