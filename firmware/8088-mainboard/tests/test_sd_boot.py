@@ -403,19 +403,32 @@ class SDTest(unittest.TestCase):
         self.assertIn('> HOME8088.IMG', b.screen()[3])
         b.keys.append(0x13)
         b.advance(180000)
-        self.assertIn('> HOME8088.IMG', b.tft()[9])
+        self.assertIn('> HOME8088.IMG', b.tft()[6])
         self.assertEqual(b.requests, [(1, 0)])
+
+    def test_single_image_needs_no_navigation(self):
+        b = CardBoard()
+        b.names = [b'HOME8088.IMG']
+        b.choose()
+        b.advance(200000)
+        page = b.tft()
+        self.assertIn('> HOME8088.IMG', page[3])
+        self.assertNotIn('Move', page[29])
+        self.assertIn('Enter Boot', page[29])
+        self.assertIn('Esc Back', page[29])
 
     def test_full_catalog_without_lcd(self):
         b = CardBoard(lcd_present=False)
         b.names = [f'DISK{i:02}.IMG'.encode() for i in range(16)]
         b.choose()
         b.advance(300000)
-        self.assertEqual([s.strip('> ') for s in b.tft()[6:22]],
+        self.assertEqual([s[:19].strip('> ') for s in b.tft()[3:19]],
                          [n.decode() for n in b.names])
+        self.assertIn('Move', b.tft()[29])
+        self.assertIn('Enter Boot', b.tft()[29])
         b.keys.extend([6]*15)
         b.advance(350000)
-        self.assertIn('> DISK15.IMG', b.tft()[21])
+        self.assertIn('> DISK15.IMG', b.tft()[18])
         b.keys.append(13)
         b.run_until(b'A> ')
         self.assertEqual(b.requests[1], (10,15))
@@ -424,11 +437,11 @@ class SDTest(unittest.TestCase):
     def test_autonomous_boot(self):
         b = CardBoard()
         b.choose()
-        self.assertIn('> OLD.IMG', b.tft()[6])
+        self.assertIn('> OLD.IMG', b.tft()[3])
         self.assertIn('SMART IO CONNECTED', b.screen()[2])
         b.keys.extend(b'\x06'*3)
         b.advance(50000)
-        self.assertIn('> HOME8088.IMG', b.tft()[9])
+        self.assertIn('> HOME8088.IMG', b.tft()[6])
         b.keys.append(13)
         b.run_until(b'A> ')
         self.assertIn(b'HOME8088 OS', b.text())
@@ -449,11 +462,11 @@ class SDTest(unittest.TestCase):
             b.error, b.corrupt = error, corrupt
             b.choose()
             self.assertEqual(b.screen()[1].strip(), title)
-            self.assertEqual(b.tft()[11].strip(), title)
+            self.assertEqual(b.tft()[8].strip(), title)
             b.keys.extend(b'\x1b\x1b')
             b.advance(50000)
             b.advance(200000)
-            self.assertIn('> Boot', b.tft()[15])
+            self.assertIn('> Boot', b.tft()[3])
             self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_invalid_signature_stays_in_menu(self):

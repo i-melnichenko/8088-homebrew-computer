@@ -168,6 +168,10 @@ info_items:
     dw info_timer_software, info_uart_polling, info_smart_polling
 info_items_end:
 INFO_ITEM_COUNT equ (info_items_end - info_items) / 2
+; Three padded bands take 12 pixels, leaving rows 0..26 fully visible.
+%if UI_FIRST_ROW + INFO_ITEM_COUNT - 1 > UI_BOTTOM - 2
+    %error TFT Info pane overflows the menu (BIOS version is already in the title)
+%endif
 
 info_title: db 'INFO', 0
 info_version: db 'BIOS: ', BIOS_VERSION, 0

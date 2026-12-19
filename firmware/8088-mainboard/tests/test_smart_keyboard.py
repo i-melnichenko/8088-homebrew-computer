@@ -1,5 +1,6 @@
 """One ROM, with an optional Smart IO Rev 1.0 at C0h."""
 from collections import deque
+import struct
 import unittest
 from unittest.mock import patch
 
@@ -280,24 +281,24 @@ class SmartIRQTest(fw.FirmwareTest):
         count = len(b.commands)
         b.advance(100000)
         self.assertLess(len(b.commands) - count, 12)  # only watchdog polls
-        b.type_keys(b'\x05\r')
+        b.type_keys(b'\x05')
         b.advance(270000)
-        self.assertIn('SMART KBD: IRQ5', b.tft()[26])
+        self.assertEqual(b.tft()[22][21:].split(), ['SMART','KBD','IRQ5'])
         self.assertEqual(b.interrupts.count(0x0d), 2)
         self.assertEqual(b.transact(fw.PING), b'\0')
         # A disconnected jumper after a good probe cannot strand a key.
         b.irq_mask = 0
-        b.type_keys(b'\x1b')
+        b.type_keys(b'\x06')
         b.advance(260000)
-        self.assertIn('> Info', b.tft()[18])
+        self.assertIn('> Boot', b.tft()[3])
         self.assertEqual(b.interrupts.count(0x0d), 2)
 
     def test_jp4_selects_only_irq6(self):
         b = IRQBoard(pic=True, pit='running', irq_delivery='working', irq_mask=0x40)
         self.assertEqual(b.pic_mask, 0xae)
-        b.type_keys(b'\x05\r')
+        b.type_keys(b'\x05')
         b.advance(270000)
-        self.assertIn('SMART KBD: IRQ6', b.tft()[26])
+        self.assertEqual(b.tft()[22][21:].split(), ['SMART','KBD','IRQ6'])
         self.assertNotIn(0x0d, b.interrupts)
         self.assertGreaterEqual(b.interrupts.count(0x0e), 2)
 
@@ -313,9 +314,9 @@ class SmartIRQTest(fw.FirmwareTest):
                 self.assertEqual(b.pic_mask & 0x60, 0x60)
                 self.assertNotIn(0x0d, b.interrupts)
                 self.assertNotIn(0x0e, b.interrupts)
-                b.type_keys(b'\x05\r')
+                b.type_keys(b'\x05')
                 b.advance(270000)
-                self.assertIn('SMART KBD: POLLING', b.tft()[26])
+                self.assertEqual(b.tft()[22][21:].split(), ['SMART','KBD','POLLING'])
 
     def test_utility_masks_irq_then_resumes_with_early_edge(self):
         class EarlyIRQ(IRQBoard):
@@ -377,26 +378,104 @@ class SmartIRQTest(fw.FirmwareTest):
 
 
 class MonitorVideoTest(unittest.TestCase):
+    def test_tft_colors_hints_and_footer(self):
+        b = VideoBoard()
+        page = b.tft()
+        self.assertIn((14, 0x4b), b.words)
+
+        def ink(row, label, expected):
+            pos = 40*row + page[row].index(label)
+            self.assertEqual(b.colors[pos:pos+len(label)], bytes([expected])*len(label))
+
+        self.assertTrue(page[0].startswith(' HOME 8088') and 'BIOS ' in page[0])
+        ink(0, 'HOME 8088', 0x1f)
+        self.assertEqual(b.colors[:40], bytes([0x1f])*40)
+        self.assertTrue(all(c in (0x1e, 0x1f) for c in b.colors[-40:]))
+        ink(1, 'MAIN MENU', 0x30)
+        ink(1, 'ITEM HELP', 0x30)
+        self.assertEqual(b.colors[40:80], bytes([0x30])*40)
+        self.assertNotIn('SYSTEM INFORMATION', ''.join(page))
+        self.assertNotIn('RAM:', ''.join(page))
+        self.assertTrue(all(line[19]=='│' for line in page[1:29]))
+        ink(3, 'UART disk', 0x0b)
+        ink(7, 'microSD', 0x0b)
+        ink(3, '│', 0x03)
+        self.assertEqual(page[3].index('UART disk'), 21)
+        ink(29, 'Enter', 0x1e)
+        ink(29, 'Open', 0x1f)
+        ink(29, 'F2', 0x1e)
+        self.assertNotIn('Esc', page[29])
+        b.keys.append(6)
+        b.advance(100000)
+        page = b.tft()
+        ink(3, 'Erases RAM', 0x0e)
+        ink(5, 'Checks each byte', 0x0f)
+        ink(5, '> Memory check', 0x70)
+        self.assertNotIn('microSD', ''.join(page))
+        b.keys.append(13)
+        b.advance(300000)
+        page = b.tft()
+        ink(10, 'RAM WILL BE ERASED!', 0x4f)
+        ink(29, 'Esc', 0x1e)
+        ink(29, 'Cancel', 0x1f)
+
     def test_auto_without_lcd_or_timer_and_fast_selection(self):
         b = VideoBoard(lcd_present=False)
         page = b.tft()
-        self.assertIn('HOME 8088', page[1])
-        self.assertIn('F2 LCD', page[28])
-        self.assertIn('RAM: 640 KiB', page[7])
-        self.assertEqual(page[15].strip(), '> Boot')
-        self.assertEqual(b.colors[15*40+6], 0x70)
+        self.assertIn('HOME 8088', page[0])
+        self.assertIn('F2 LCD', page[29])
+        self.assertIn('Boot from your PC', page[4])
+        self.assertEqual(page[3][:19].strip(), '> Boot')
+        self.assertEqual(b.colors[3*40], 0x70)
         start = len(b.words)
         b.keys.extend([6,6,6])
         b.advance(100000)
         page = b.tft()
-        self.assertEqual([r.strip() for r in page if '>' in r], ['> Info'])
+        self.assertEqual([r[:19].strip() for r in page if '>' in r], ['> Info'])
         self.assertNotIn((14,70), b.words[start:])
-        b.keys.append(13)
         b.advance(250000)
         page = b.tft()
-        self.assertIn('BIOS:', page[6])
-        self.assertIn('UART RX: POLLING', page[25])
+        self.assertIn('MAIN MENU', page[1][:19])
+        self.assertEqual(page[1][21:], 'SYSTEM INFORMATION')
+        self.assertTrue(all(line[19:21] == '│ ' and len(line)==39 for line in page[3:23]))
+        self.assertEqual(page[3][21:].split(), ['BOARD', 'REV', '2'])
+        self.assertEqual(page[5][21:].split(), ['RAM', '640', 'KiB'])
+        self.assertEqual(page[11][21:].split(), ['ROM', 'AT', 'F800:0000'])
+        self.assertEqual(page[14][21:].split(), ['BANKS', '0,1,2,3,4'])
+        self.assertEqual(page[16][21:], 'SOFT INT AVAILABLE')
+        self.assertEqual(page[21][21:].split(), ['UART', 'RX', 'POLLING'])
+        self.assertEqual(page[28][19:], '│')
+        self.assertNotIn('Enter', page[29])
+        self.assertEqual(b.colors[5*40+21], 0x0b)
+        self.assertEqual(b.colors[5*40+38], 0x0f)
+        b.keys.append(13)            # no second page on the TFT
+        b.advance(80000)
+        self.assertEqual(b.tft(), page)
+        b.keys.extend([6,6])         # replace the hint while erasing the long pane
+        b.advance(300000)
+        page = b.tft()
+        self.assertIn('ITEM HELP', page[1])
+        self.assertIn('> Memory check', page[5])
+        self.assertIn('Erases RAM', page[3])
+        self.assertTrue(all(line[19:] == '│' for line in page[10:29]))
+        self.assertIn('Enter Open', page[29])
+        self.assertNotIn((14,70), b.words[start:])
         self.assertEqual(b.transact(fw.PING), b'\0')
+
+    def test_info_switch_between_lcd_list_and_tft_pane(self):
+        b = VideoBoard()
+        b.keys.extend([5,0x13,13,6])    # Info, F2, Enter, scroll the LCD
+        b.advance(180000)
+        self.assertEqual(b.screen()[0].strip(), 'INFO')
+        self.assertIn('BOARD: REV 2', b.screen()[1])
+        b.keys.append(0x13)
+        b.advance(350000)
+        self.assertIn('> Info', b.tft()[9])
+        self.assertEqual(b.tft()[1][21:], 'SYSTEM INFORMATION')
+        b.keys.append(6)
+        b.advance(300000)
+        self.assertIn('> Boot', b.tft()[3])
+        self.assertEqual(b.tft()[1][21:], 'ITEM HELP')
 
     def test_f2_from_ble_and_uart_preserves_selection(self):
         b = VideoBoard()
@@ -408,7 +487,7 @@ class MonitorVideoTest(unittest.TestCase):
         b.transact(fw.KEYBOARD_MODE, b'\1')
         b.transact(fw.KEYBOARD_EVENT, b'\0\x3c')
         b.advance(230000)
-        self.assertIn('> Memory check', b.tft()[16])
+        self.assertIn('> Memory check', b.tft()[5])
         self.assertIn('F2 SWITCH DISPLAY', b.screen()[3])
 
     def test_delayed_esp32_without_ram0(self):
@@ -426,8 +505,12 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertIn('> Memory check', b.screen()[2])
         b.started = True
         b.advance(300000)
-        self.assertIn('> Memory check', b.tft()[16])
-        self.assertIn('RAM: 128 KiB', b.tft()[7])
+        self.assertIn('> Memory check', b.tft()[5])
+        self.assertIn('Erases RAM', b.tft()[3])
+        b.keys.extend([6,6])
+        b.advance(500000)
+        self.assertEqual(b.tft()[5][21:].split(), ['RAM', '128', 'KiB'])
+        self.assertEqual(b.tft()[16][21:].split(), ['SOFT', 'INT', 'NO', 'RAM0'])
         self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_drop_and_late_hello_restore_current_page(self):
@@ -442,7 +525,10 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertEqual(b.transact(fw.PING), b'\0')
         b.online = True
         b.advance(200000)
-        self.assertIn('> microSD images', b.tft()[10])
+        self.assertIn('> microSD images', b.tft()[5])
+        self.assertIn('1.44 MB images', b.tft()[3])
+        self.assertNotIn('Not mounted', ''.join(b.tft()))
+        self.assertIn('Enter Open', b.tft()[29])
         self.assertIn('SMART IO CONNECTED', b.screen()[2])
 
     def test_uart_mount_status_and_handoff(self):
@@ -451,28 +537,155 @@ class MonitorVideoTest(unittest.TestCase):
         b = session.board
         b.keys.append(13)
         b.advance(180000)
-        self.assertIn('Not mounted', b.tft()[14])
+        self.assertEqual(b.tft()[3][21:], 'Not mounted')
+        self.assertNotIn('Enter', b.tft()[29])
         b.transact(fw.KEYBOARD_MODE, b'\2')
+        b.transact(fw.DISK_MOUNT, b'\0')
+        b.advance(120000)
+        self.assertEqual(b.tft()[3][21:], 'Read only')
+        self.assertIn('Enter Boot', b.tft()[29])
         b.transact(fw.DISK_MOUNT, b'\1')
         b.advance(120000)
-        self.assertIn('Read / write', b.tft()[14])
+        self.assertEqual(b.tft()[3][21:], 'Read / write')
+        self.assertNotIn('Mount an image', ''.join(b.tft()))
+        b.keys.append(6)
+        b.advance(150000)
+        self.assertNotIn('Read / write', ''.join(b.tft()))
+        self.assertIn('Enter Open', b.tft()[29])
+        b.keys.append(5)
+        b.advance(150000)
+        self.assertEqual(b.tft()[3][21:], 'Read / write')
+        self.assertIn('Enter Boot', b.tft()[29])
         self.assertEqual(b.transact(fw.KEYBOARD_EVENT, b'\r\x1c'), b'\0\1')
         self.assertIn(b'HOME8088 OS', session.until())
         self.assertIn(b'HOME8088 OS', b.text())
 
-    def test_diagnostics(self):
+    def test_memory_confirmation_progress_and_stop(self):
         b = VideoBoard()
         b.keys.extend([6,13])
-        b.advance(160000)
-        self.assertIn('RAM WILL BE ERASED!', b.tft()[11])
-        self.assertIn('Esc  Cancel', b.tft()[28])
+        b.advance(300000)
+        page = b.tft()
+        self.assertEqual(page[1].strip(), 'MEMORY CHECK')
+        self.assertEqual(page[3].split(), ['Installed', 'RAM', '640', 'KiB'])
+        self.assertTrue(page[5].endswith('0,1,2,3,4'))
+        self.assertEqual(page[7].split(), ['Patterns', '00', 'FF', '55', 'AA', 'Address'])
+        self.assertIn('RAM WILL BE ERASED!', page[10])
+        self.assertEqual(b.colors[10*40:11*40], bytes([0x4f])*40)
+        self.assertIn('Esc  Cancel', page[29])
+        self.assertEqual(b.transact(fw.RAM_TEST, b'\0')[1], 0)
+        b.keys.extend([27,13])       # back to the same selection, then reopen
+        b.advance(300000)
+        self.assertEqual(b.tft(), page)
         b.keys.append(13)
-        b.advance(360000)
-        self.assertIn('RAM: ', b.tft()[12])
-        self.assertIn('OK:', b.tft()[13])
-        b.keys.extend([27,6,13])
-        b.advance(400000)
-        self.assertIn('PIC NOT DETECTED', b.tft()[11])
+        b.advance(420000)
+        page = b.tft()
+        self.assertIn('RUNNING', page[1])
+        self.assertEqual(page[8], ' ' + '░'*33 + '   0%')
+        self.assertEqual(page[11].split(), ['Pass','1','/','10','Write','00'])
+        self.assertRegex(page[13], r' Bank 0 +[0-9A-F]{4}0 - [0-9A-F]{4}F$')
+        self.assertEqual(page[17].split(), ['Checks','passed','0'])
+        self.assertIn('Esc  Stop test', page[29])
+        self.assertEqual(b.transact(fw.PING), b'\0')
+        b.keys.append(27)
+        b.advance(300000)
+        self.assertIn('> Memory check', b.tft()[5])
+        self.assertEqual(b.transact(fw.RAM_TEST, b'\0')[1], 3)
+
+    def test_memory_sparse_banks_and_cancelled_snapshot(self):
+        b = VideoBoard(ram_mask=5)
+        b.transact(fw.RAM_TEST, b'\1\xa5')
+        # Four passes over two 128 KiB banks. Unpopulated banks carry no weight.
+        b.cpu.mem_write(0x8680, struct.pack('<HB', 0, 4))
+        b.cpu.mem_write(0x8768, struct.pack('<I', 4*2*8192))
+        b.cpu.mem_write(0x8698, struct.pack('<I', 2*2*131072))
+        b.advance(380000)
+        page = b.tft()
+        self.assertEqual(page[3].split(), ['Installed', 'RAM', '256', 'KiB'])
+        self.assertEqual(page[5].split(), ['Memory', 'banks', '0,2'])
+        self.assertEqual(page[8], ' ' + '█'*13 + '░'*20 + '  40%')
+        self.assertEqual(page[11].split(), ['Pass','5','/','10','Write','55'])
+        self.assertEqual(page[17].split(), ['Checks','passed','524,288'])
+        self.assertEqual(b.transact(fw.RAM_TEST, b'\2')[1], 3)
+        b.advance(350000)
+        page = b.tft()
+        self.assertIn('STOPPED', page[1])
+        self.assertTrue(page[8].endswith('40%'))
+        self.assertEqual(page[29].strip(), 'Esc  Back')
+
+    def test_memory_result_and_first_mismatch(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                b = VideoBoard()
+                b.transact(fw.RAM_TEST, b'\1\xa5')
+                # Resume at the final 16 bytes. Let the ROM verify real SRAM.
+                b.cpu.mem_write(0x8680, struct.pack('<HB', 0xfff0, 9))
+                b.cpu.mem_write(0x8762, b'\x09')
+                b.cpu.mem_write(0x8698, struct.pack('<I', 3276800-16))
+                b.cpu.mem_write(0x8768, struct.pack('<I', 409599))
+                tail = bytearray((i & 255) ^ 0xff ^ 9 for i in range(0xfff0, 0x10000))
+                if fail:
+                    tail[4:6] = b'\xab\xcd'
+                b.cpu.mem_write(0x9fff0, bytes(tail))
+                b.advance(400000)
+                page = b.tft()
+                self.assertIn('FAIL' if fail else 'PASS', page[1])
+                self.assertEqual(b.colors[1*40+34], 0x4f if fail else 0x2f)
+                self.assertNotIn('█', ''.join(page))
+                self.assertNotIn('Verify address pattern', ''.join(page))
+                self.assertEqual(page[8].split(), ['Checks','passed','3,276,798' if fail else '3,276,800'])
+                self.assertEqual(page[10].split(), ['Errors','2' if fail else '0'])
+                self.assertEqual(page[13].split(),
+                                 ['First','error','9FFF4','Expected','02','Got','AB'] if fail else [])
+                self.assertEqual(page[29].strip(), 'Esc  Back')
+
+    def test_irq_wait_and_delivery(self):
+        for mode, status, received in [('working', 'PASS', '8'), ('broken', 'TIMEOUT', '0')]:
+            with self.subTest(mode=mode):
+                b = VideoBoard(pic=True, pit='running', irq_delivery=mode)
+                vector = bytes(b.cpu.mem_read(8*4,4))
+                b.keys.extend([6,6,13])
+                b.advance(760000 if mode == 'working' else 2700000)
+                # The last clear separates the waiting screen from the result.
+                end = len(b.words)-1-b.words[::-1].index((14,70))
+                with patch.object(b, 'words', b.words[:end]):
+                    waiting = b.tft()
+                    self.assertIn('RUNNING', waiting[1])
+                    self.assertNotIn('Interrupts received', ''.join(waiting))
+                    self.assertIn('Waiting for 8 timer interrupts', waiting[7])
+                    self.assertFalse(waiting[29])
+                page = b.tft()
+                self.assertEqual(page[1].split(), ['IRQ0', 'TEST', status])
+                self.assertEqual(b.colors[1*40+34], 0x2f if received == '8' else 0x4f)
+                self.assertTrue(page[5].endswith('Channel 0, 18.2 Hz'))
+                self.assertTrue(page[12].endswith('AVAILABLE'))
+                self.assertTrue(page[14].endswith('RUNNING'))
+                self.assertTrue(page[16].endswith('DETECTED'))
+                self.assertEqual(page[7].split(), ['Interrupts', 'received', received, '/', '8'])
+                self.assertEqual(b.colors[7*40+38], 0x0a if received == '8' else 0x0c)
+                self.assertEqual(page[29].strip(), 'Esc  Back')
+                self.assertEqual(bytes(b.cpu.mem_read(8*4,4)), vector)
+                self.assertEqual(b.transact(fw.PING), b'\0')
+
+    def test_irq_prerequisites(self):
+        for config, row, label, detail in [
+                (dict(ram_mask=2), 12, 'RAM0 (vectors)', 'NOT DETECTED'),
+                ({}, 16, 'Controller (PIC)', 'NOT DETECTED'),
+                (dict(pic=True), 14, 'Timer (PIT)', 'NOT DETECTED'),
+                (dict(pic=True, pit='stopped'), 14, 'Timer (PIT)', 'STOPPED')]:
+            with self.subTest(config=config):
+                b = VideoBoard(**config)
+                b.keys.extend([6,6,13])
+                b.advance(600000)
+                page = b.tft()
+                self.assertIn('NOT RUN', page[1])
+                self.assertEqual(page[row].split(), (label+' '+detail).split())
+                self.assertEqual(b.colors[row*40+38], 0x0c)
+                self.assertNotIn('Interrupts received', ''.join(page))
+                self.assertNotIn(' / 8', ''.join(page))
+                b.keys.append(27)
+                b.advance(250000)
+                self.assertIn('> IRQ test', b.tft()[7])
+                self.assertIn('Enter Test', b.tft()[29])
 
 
 @patch.object(fw, 'Board', VideoBoard)

@@ -25,6 +25,14 @@ MEM_EXPECTED          equ 0184h
 MEM_ACTUAL            equ 0185h
 MEM_FAIL_ADDR         equ 0186h
 MENU_DIRTY            equ 0188h
+UI_INK                equ 0189h       ; current TFT attribute across eight-cell bursts
+UI_INK_XOR            equ 018Ah       ; attribute change for two-color rows
+UI_HELP_ROW           equ 018Bh       ; next right-column row, zero when done
+UI_HELP_PTR           equ 018Ch       ; ROM pointer to next hint, zero for Info
+UI_HELP_END           equ 018Eh       ; exclusive bottom of pane to repaint
+UI_RAM_PERCENT        equ 018Fh       ; TFT memory check, based on installed banks
+UI_RAM_PHASE          equ 0190h       ; pass displayed alongside progress
+UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
 FLASHER_FAR           equ 0192h
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
@@ -123,6 +131,7 @@ PAGE_IMAGES equ 10
 PAGE_SD_BUSY equ 11
 PAGE_SD_ERROR equ 12
 MENU_ITEMS equ 4                       ; boot, memory, IRQ, info
+MENU_INFO_INDEX equ 3
 
 %include "uart/constants.inc"
 

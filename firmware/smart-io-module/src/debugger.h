@@ -8,15 +8,28 @@ class Debugger {
     TextScreen::SavedPage guest;
     uint8_t data[34 + 11*9]; // 14 registers, mode, edit count, address, masked rows
     unsigned nibbles = 0;
-    bool visible = false;
+    bool visible = false, inspecting = false;
+    static constexpr uint8_t confirm = 4, noStep = 8, waiting = 16, stepped = 32;
+
+    // Match bios/ui/tft.inc. Full-width bars with one cell of text padding,
+    // cyan labels, white values, yellow actions and red warnings.
+    static constexpr uint8_t blue = 0x1F, hotkey = 0x1E, section = 0x30;
+    static constexpr uint8_t label = 0x0B, text = 0x0F, accent = 0x0E;
+    static constexpr uint8_t highlight = 0x70, warning = 0x4F;
 
     static unsigned word(const uint8_t *p) { return p[0] | (p[1] << 8); }
     static void print(TextScreen &s, int row, int x, uint8_t attr, const char *str) {
         while (*str && x < s.cols) s.page[row*s.cols+x++] = {uint8_t(*str++), attr};
     }
-    static void bar(TextScreen &s, int row, uint8_t color, const char *title) {
+    static void band(TextScreen &s, int row, uint8_t color, const char *title,
+                     const char *right="") {
         for (int i=0; i<s.cols; ++i) s.page[row*s.cols+i] = {' ',color};
         print(s,row,1,color,title);
+        print(s,row,s.cols-1-strlen(right),color,right);
+    }
+    static void action(TextScreen &s, int row, int x, const char *key, const char *name, bool enabled=true) {
+        print(s,row,x,enabled ? hotkey : 0x18,key);
+        print(s,row,x+strlen(key)+1,enabled ? blue : 0x18,name);
     }
     static void dump(TextScreen &s, int row, int x, const uint8_t *line, bool ascii) {
         const char hex[] = "0123456789ABCDEF";
@@ -24,7 +37,7 @@ class Debugger {
             bool valid = line[0] & (1 << i);
             uint8_t b = line[i+1];
             int pos = row*s.cols + x + 3*i;
-            uint8_t color = valid ? (ascii ? 0x0F : 0x0E) : 0x08;
+            uint8_t color = valid ? text : 0x08;
             s.page[pos] = {uint8_t(valid ? hex[b>>4] : '?'),color};
             s.page[pos+1] = {uint8_t(valid ? hex[b&15] : '?'),color};
             if (ascii) s.page[row*s.cols+31+i] =
@@ -76,66 +89,140 @@ class Debugger {
             snprintf(line,sizeof line,"DB %02Xh",op);
         }
     }
+    void registers(TextScreen &s) const {
+        const uint8_t mode = data[28];
+        band(s,1,section,"CPU REGISTERS",
+             mode&waiting ? "INT 16h" : mode&stepped ? "STEP" : "PAUSED");
+        static const char *const names[] =
+            {"AX","BX","CX","DX","SI","DI","BP","SP","CS","DS","ES","SS"};
+        static const uint8_t offset[] = {14,12,10,8,6,4,16,24,20,2,0,26};
+        for (int i=0; i<12; ++i) {
+            char value[5];
+            snprintf(value,sizeof value,"%04X",word(data+offset[i]));
+            int y = 3+i/4, x = 1+10*(i%4);
+            print(s,y,x,label,names[i]);
+            print(s,y,x+4,text,value);
+        }
+    }
+
+    void current(TextScreen &s, int y) const {
+        char line[41];
+        snprintf(line,sizeof line,"%04X:%04X",word(data+20),word(data+18));
+        print(s,y,1,label,line);
+        instruction(line);
+        print(s,y,16,accent,line);
+    }
+
+    void overview(TextScreen &s) const {
+        const uint8_t mode = data[28];
+        band(s,7,section,mode&waiting ? "RETURN ADDRESS" : "CURRENT INSTRUCTION");
+        current(s,9);
+        print(s,10,1,label,"Bytes");
+        dump(s,10,16,data+34,false);
+        const unsigned flags = word(data+22);
+        char value[5];
+        snprintf(value,sizeof value,"%04X",flags);
+        band(s,12,section,"FLAGS",value);
+        static const char *const names[] = {"CF","PF","AF","ZF","SF","OF","TF","IF","DF"};
+        static const uint8_t bits[] = {0,2,4,6,7,11,8,9,10};
+        for (int i=0; i<9; ++i) {
+            const bool set = flags & (1u<<bits[i]);
+            int y=14+i/3, x=1+17*(i%3);
+            print(s,y,x,label,names[i]);
+            print(s,y,x+3,set ? accent : text,set ? "1" : "0");
+        }
+        if (mode & waiting) {
+            print(s,20,1,accent,"Waiting for a key. F5 resumes input.");
+        } else if (mode & noStep) {
+            print(s,20,1,accent,"Single step unavailable here");
+        }
+    }
+
+    void memory(TextScreen &s) const {
+        current(s,7);
+        static const char *const views[] = {"MEMORY","STACK","CODE","EXTRA"};
+        unsigned offset = word(data+32);
+        char line[41];
+        constexpr int heading = 10, firstRow = heading + 2, hints = firstRow + 12;
+        band(s,heading,section,data[29] ? "GO TO" : views[data[28]&3]);
+        constexpr int addressX = 10;
+        snprintf(line,sizeof line,"%04X:%04X",word(data+30),offset);
+        print(s,heading,addressX,section,line);
+        print(s,heading,31,section,"ASCII");
+        for (int i=0; i<10; ++i) {
+            snprintf(line,sizeof line,"%04X",(offset+8*i)&65535);
+            print(s,firstRow+i,1,label,line);
+            dump(s,firstRow+i,6,data+43+9*i,true);
+        }
+        if (data[29]) {
+            const int digit = data[29]-1;
+            if (digit<8) s.page[heading*s.cols+addressX+digit+(digit>=4)].attr = highlight;
+        } else {
+            band(s,hints,blue,"");
+            band(s,hints+1,blue,"");
+            action(s,hints,1,"\x1D","Byte");
+            action(s,hints,14,"\x12","Row");
+            action(s,hints,27,"PgUp/Dn","Page");
+            action(s,hints+1,1,"F6","Code");
+            action(s,hints+1,14,"F10","ES:DI");
+            action(s,hints+1,27,"G","Address");
+        }
+    }
+
     void render(TextScreen &s) const {
         s.clear();
         s.accept(0xE4,0x97,0); // cursor off
+        s.accept(0xE4,0x9B,0); // padded monitor bands
         const uint8_t mode = data[28];
-        bar(s,0,0x1F,mode&16 ? "8088 DEBUG             INT 16h WAIT" :
-                     mode&32 ? "8088 DEBUG              SINGLE STEP" : "8088 DEBUG                    BREAK");
-        static const char *const names[] =
-            {"ES","DS","DI","SI","DX","CX","BX","AX","BP","IP","CS","FL","SP","SS"};
-        static const uint8_t order[] = {7,6,5,4,3,2,8,12,10,1,0,13,9,11};
-        char line[41];
-        for (int i=0; i<14; ++i) {
-            int r = order[i];
-            snprintf(line,sizeof line,"%s %04X",names[r],word(data+2*r));
-            print(s,2+i/4,1+10*(i%4),0x0F,line);
+        band(s,0,blue,"HOME 8088","DEBUGGER");
+        band(s,29,blue,"");
+        if (mode & confirm) {
+            band(s,1,section,"RETURN TO BIOS");
+            band(s,8,warning,"Unsaved work will be lost!");
+            action(s,29,2,"Enter","Restart BIOS");
+            action(s,29,26,"Esc","Cancel");
+            return;
         }
-        const unsigned flags = word(data+22);
-        static const uint8_t bits[] = {11,10,9,8,7,6,4,2,0};
-        for (int i=0; i<9; ++i)
-            s.page[5*s.cols+21+i*2] = {uint8_t("ODITSZAPC"[i]),
-                                       uint8_t(flags & (1<<bits[i]) ? 0x0E : 0x08)};
-        snprintf(line,sizeof line,"%04X:%04X",word(data+20),word(data+18));
-        print(s,7,1,0x0B,line);
-        dump(s,7,12,data+34,false);
-        instruction(line);
-        print(s,8,12,0x0E,line);
-        static const char *const views[] = {"MEMORY","STACK","CODE","EXTRA"};
-        unsigned offset = word(data+32);
-        snprintf(line,sizeof line,"%-7s  %04X:%04X            ASCII",views[mode&3],word(data+30),offset);
-        bar(s,10,0x30,line);
-        for (int i=0; i<10; ++i) {
-            snprintf(line,sizeof line,"%04X",(offset+8*i)&65535);
-            print(s,11+i,1,0x0B,line);
-            dump(s,11+i,6,data+43+9*i,true);
-        }
-        print(s,22,1,0x07,"F6 Code    F8 Memory    F9 Stack");
-        print(s,23,1,0x07,"F10 ES:DI  G Address    PgUp/Dn Page");
-        print(s,24,1,0x07,"Up/Dn Row  Left/Right Byte");
-        if (mode & 4) {
-            bar(s,27,0x4F,"Restart BIOS? Unsaved work is lost.");
-            bar(s,28,0x4F,"Enter Restart      Esc Cancel");
-        } else if (data[29]) {
-            snprintf(line,sizeof line,"Go to %04X:%04X   Enter Go  Esc Cancel",word(data+30),offset);
-            bar(s,27,0x1F,line);
-            int digit = data[29]-1;
-            if (digit<8) s.page[27*s.cols+7+digit+(digit>=4)].attr = 0x70;
+        registers(s);
+        if (inspecting) memory(s);
+        else overview(s);
+        if (data[29]) {
+            action(s,29,2,"Enter","Go");
+            action(s,29,13,"Bksp","Left");
+            action(s,29,26,"Esc","Cancel");
         } else {
-            if (mode&8) print(s,26,1,0x0E,mode&16 ? "Waiting for a key in the program" :
-                                                     "Step unavailable at this instruction");
-            bar(s,28,0x1F,mode&8 ? "F5 Continue                Esc BIOS" :
-                                     "F5 Continue    F7 Step     Esc BIOS");
+            action(s,29,1,"F5","Run");
+            action(s,29,8,"F7","Step",!(mode & noStep));
+            action(s,29,16,"F8","Mem");
+            action(s,29,23,"F9","Stack");
+            action(s,29,32,"Esc",inspecting ? "Back" : "BIOS");
         }
     }
 public:
+    // The existing ROM sends all registers and one memory window together.
+    // Keep navigation local, including Esc back to the same paused frame.
+    bool backToCpu(uint8_t key) const {
+        return active && visible && inspecting && !data[29] && !(data[28]&confirm) && key==0x1B;
+    }
+
+    void keyLatched(uint8_t key, TextScreen &s) {
+        if (!visible || data[29] || (data[28]&confirm)) return;
+        if (backToCpu(key)) {
+            inspecting = false;
+            render(s);
+        } else if (key==0x17 || key==0x19 || key==0x1D || key==0x1E || // F6, F8, F9, F10
+                   key=='G' || key=='g' || (key>=5 && key<=7) || key==10 || key==14 || key==15) {
+            inspecting = true; // BIOS will send the requested page
+        }
+    }
+
     bool enabled = false, requested = false, pulsed = false, active = false;
 
     bool canPoll() const { return !active || visible; }
 
     void close(TextScreen &s) {
         if (active) s.restore(guest);
-        active = requested = pulsed = visible = false;
+        active = requested = pulsed = visible = inspecting = false;
     }
     bool respond(uint8_t cmd, uint8_t &reply) const {
         if (cmd==0xFB && enabled) reply = 0xDB;

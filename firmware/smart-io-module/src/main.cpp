@@ -194,6 +194,7 @@ void pollMailbox() {
     uint8_t bit = video && ((previous >> 4) == 9 || previous == 0x51 || previous == 0xFA)
                   ? 0 : (previous ^ 1) & 1;
     bool debugCommand = false;
+    uint8_t key = 0;
     if (cmd == 0xF0) {
         endSession();
         video = false;
@@ -208,10 +209,11 @@ void pollMailbox() {
         reply = high ? 0x7F : 0xD5;
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
                cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
-        uint8_t key = debugger.requested ? 0x1F : keyboard::peek();
+        key = debugger.requested ? 0x1F : keyboard::peek();
         // Legacy ROMs ignore reserved status 04h. F3 uses it for notices.
         if (!pairingUI && !debugger.active && key <= 1) key = irqOffer;
-        reply = ((cmd & 1) << 7) | key;
+        // Esc in a subview is local. Echo an idle poll so BIOS keeps waiting.
+        reply = ((cmd & 1) << 7) | (debugger.backToCpu(key) ? 0 : key);
     } else {
         endSession();
         video = false;
@@ -234,8 +236,8 @@ void pollMailbox() {
         else if (low) tft::screen.accept(previous, cmd, millis());
     } else if (armed) {
         // Never pop a key that arrived between an idle peek and the latch.
-        if (!debugger.requested && (pairingUI || (reply & 0x7F) != irqOffer))
-            keyboard::consume(reply & 0x7F);
+        if (debugger.active) debugger.keyLatched(key, tft::screen);
+        if (!debugger.requested && (pairingUI || key != irqOffer)) keyboard::consume(key);
         // Dispatch only once, after the reply was actually latched.
         const char commands[] = " sd123456789";
         if (cmd >= 0x62) keyboard::console(commands[(cmd - 0x60) / 2]);

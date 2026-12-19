@@ -74,12 +74,24 @@ remain short and must not reenter cooperative transport processing.
 ## Monitor
 
 The menu contains Boot, Memory check, IRQ test and Info. Use Up/Down
-to select and Enter to open. On the TFT, all four items and a POST summary
-are visible together. Info fits on one screen. On LCD the lists scroll.
+to select an item. On the TFT, the right pane shows help for that item.
+The bottom row shows what Enter will do. **Open** leads to another menu
+or a confirmation, **Test** starts the IRQ check and **Boot** starts a disk.
+Highlight **Info** to see POST results and hardware status in the right pane.
+On the 20×4 LCD, press Enter on **Info** and scroll the list with Up/Down.
 In auto mode, **F2** switches between LCD and TFT while Smart IO video is
-available. The page and selection stay intact. The manual LCD choice lasts
+available. Switching from the LCD Info list to the TFT highlights **Info**
+in the main menu. Other pages keep their selection. The manual LCD choice lasts
 until another F2 or reset. Both the paired BLE keyboard and boardctl
 keyboard events can send F2.
+
+The [TFT menu and debugger](../../docs/renders/tft-bios-debugger.png)
+use all 40 columns. The blue title fills the first row, the teal heading
+follows directly below and shortcuts occupy the last row. Control 4Bh
+adds two pixels above and below each blue or teal band’s 8×8 characters.
+The extra height comes from unused rows above the shortcuts. Clear (46h)
+restores the regular 40×30 grid for applications. Yellow keys
+are available, gray keys are disabled.
 
 The BIOS polls C0h during normal monitor work, including while the ESP32
 starts. It checks F0h/4Bh and F5h/D5h. This detects a video-capable ESP32.
@@ -91,15 +103,30 @@ While TFT is primary, LCD shows the BIOS version, installed memory and
 link status, diagnostic progress or errors. When booting from microSD,
 the selected filename remains visible on LCD alongside the drive mode.
 
-IRQ test checks eight PIT channel 0 → PIC IRQ0 → CPU
-interrupts, reports PASS/TIMEOUT or missing hardware, and restores the runtime.
+The [TFT diagnostic screens](../../docs/renders/tft-bios-diagnostics.png)
+show the test state in the upper right.
+
+- **Memory check** lists the installed banks and asks for confirmation.
+  Enter starts a destructive test. Esc cancels before it starts or stops
+  it while running. Stopping cannot recover overwritten data. The percentage
+  covers ten passes over the installed banks. The current pass, pattern and
+  16-byte block appear while testing. The result shows successful and failed
+  byte checks and the first mismatch with its address, expected byte and
+  actual byte.
+- **IRQ test** checks eight timer interrupts from PIT channel 0 through
+  PIC IRQ0 to the CPU, then restores the runtime. **PASS** and **TIMEOUT**
+  show the received count. For **NOT RUN**, check the hardware rows in red.
+  The target rate is the timer setting.
+
 Esc returns to the menu. Info includes the same POST/runtime fields as UART
 `boardctl info`, including tested RAM banks, PIC/PIT, timer and UART RX mode.
 
 **Boot** opens a source menu. Both sources require RAM0 and a working IRQ0 timer.
 
 - **UART disk** is selected first. It boots a boardctl mount and works with
-  an empty Smart IO slot. Without a mount, the menu shows NO BOOT TARGET.
+  an empty Smart IO slot. The TFT shows the mount status in the right pane
+  and offers **Enter Boot** once a disk is mounted. Pressing Enter without
+  a mount still shows NO BOOT TARGET.
   The boardctl `--boot` option still boots directly.
 - **microSD images** requests the root directory from Smart IO on C0h.
   Use Up/Down and Enter to boot an image as A: without boardctl.
@@ -109,8 +136,8 @@ Esc returns to the menu. Info includes the same POST/runtime fields as UART
   the monitor available. See [wiring and card preparation](../smart-io-module/README.md#microsd).
 
 There is no automatic countdown.
-The RAM test explicitly confirms erasure and preserves live BIOS state/stack
-while probing reserved bytes. UART tests stop when host heartbeats disappear.
+The RAM test preserves live BIOS state and stack while probing reserved bytes.
+UART tests stop when host heartbeats disappear.
 
 ```sh
 # From tools/boardctl, after building its current binary:
@@ -142,9 +169,9 @@ the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
 Only pairing, diagnostics and OTA need the updated Smart IO utilities.
 
 The standard ROM detects [D2 with JP3 or JP4](../../docs/smart-io-module.md#interrupt-request)
-on the first idle keyboard reply. **Info** reports `SMART KBD: IRQ5` or
-`SMART KBD: IRQ6` after a successful interrupt test. Older firmware, open
-jumpers or an unavailable IRQ0 timer keep `SMART KBD: POLLING`. The same
+on the first idle keyboard reply. The **SMART KBD** field in **Info** reports `IRQ5` or
+`IRQ6` after a successful interrupt test. Older firmware, open
+jumpers or an unavailable IRQ0 timer keep the field at `POLLING`. The same
 INT 16h calls work in either mode.
 
 At disk boot the ROM checks for Smart IO video support again. A compatible ESP32
@@ -166,18 +193,23 @@ D4 the request waits for a BIOS keyboard poll. The same builds support both
 configurations. The BIOS menu, pairing utility and EEPROM updater do not
 enable this feature.
 
+F12 opens the CPU view. The program stays paused while you inspect memory.
+Use **F8** for memory or **F9** for the stack, then **Esc** to return to
+the registers. **F5** continues the program from either view.
+
 | Key | Action |
 | --- | --- |
 | F5 | Restore the saved text, colors and cursor and continue execution |
 | F7 | Execute one supported instruction and stop again |
 | F6 / F8 / F9 / F10 | Inspect CS:IP, DS:SI, SS:SP or ES:DI respectively |
 | Left / Right, Up / Down, PgUp / PgDn | Move by a byte, eight bytes or a page of 80 bytes |
-| G | Type the segment and offset as eight hex digits, e.g. `0040006C` for `0040:006C`. Backspace moves left, Enter accepts and Esc cancels |
-| Esc, then Enter | Restart the BIOS, discarding unsaved work. Esc again cancels |
+| G | Edit the address above the dump. Type eight hex digits, e.g. `0040006C` for `0040:006C`. Backspace moves left, Enter accepts and Esc cancels |
+| Esc in a memory view | Return to the CPU view without executing an instruction |
+| Esc in the CPU view, then Enter | Restart the BIOS, discarding unsaved work. Esc again cancels |
 
-The top panel shows registers, highlighted flags and eight bytes at CS:IP.
+The CPU view shows registers, flags as 0 or 1 and eight bytes at CS:IP.
 Common instructions have a mnemonic. `DB` shows an undecoded byte and `??`
-marks unmapped memory. Inspection is read-only. F7 is hidden during a
+marks unmapped memory. Inspection is read-only. F7 is grayed out during a
 blocking INT 16h wait, when TF already belongs to a program, and for
 instructions outside the supported subset, including INT, IRET, HLT,
 prefixes and port I/O. During a keyboard wait, the address shown is the

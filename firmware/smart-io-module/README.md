@@ -46,8 +46,9 @@ verify the route through D2 with power off.
 
 Update the BIOS and Smart IO firmware, boot HOME8088 or MS-DOS with
 the 40×30 TFT and press **F12** on the BLE keyboard. With D4 omitted,
-the request waits for the next BIOS keyboard poll. **F5** restores the
-program screen and continues. See the [debugger controls](../8088-mainboard/README.md#f12-debugger).
+the request waits for the next BIOS keyboard poll. **F8** opens memory,
+**F9** opens the stack and **Esc** returns to the registers. **F5** restores
+the program screen and continues. See the [debugger controls](../8088-mainboard/README.md#f12-debugger).
 
 ## microSD
 

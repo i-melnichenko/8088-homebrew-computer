@@ -20,6 +20,12 @@ ui_select:
     mov [es:UI_ACTIVE], ah
     mov byte [es:UI_PAGE], 0FFh
     mov byte [es:MENU_DIRTY], 1
+    test ah, ah
+    jz .done
+    cmp byte [es:MENU_PAGE], PAGE_INFO
+    jne .done
+    ; Returning from the scrolling LCD list keeps Info selected on the TFT.
+    mov byte [es:MENU_PAGE], PAGE_MENU
 .done:
     ret
 

@@ -9,6 +9,7 @@ TFT_CLEAR   equ 46h
 TFT_HIDE    equ 47h
 TFT_SHOW    equ 48h
 TFT_DEBUG   equ 4Ah                 ; 49h is reserved by packed SD reads
+TFT_UI      equ 4Bh                 ; padded monitor bands until TFT_CLEAR
 TFT_COLS    equ 40
 TFT_ROWS    equ 30
 

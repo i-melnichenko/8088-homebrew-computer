@@ -16,17 +16,19 @@ public:
         Cell cells[count];
         int x, y;
         uint8_t attr;
-        bool cursor;
+        bool cursor, ui;
     };
 
     void save(SavedPage &s) const {
         memcpy(s.cells, page, sizeof page);
         s.x = x; s.y = y; s.attr = attr; s.cursor = cursor;
+        s.ui = ui;
     }
 
     void restore(const SavedPage &s) {
         memcpy(page, s.cells, sizeof page);
         x = s.x; y = s.y; attr = s.attr; cursor = s.cursor;
+        ui = s.ui;
         scrolling = false;
         changed = true;
     }
@@ -41,6 +43,7 @@ public:
     }
 
     void clear() {
+        ui = false;
         scrolling = false;
         changed = true;
         for (auto &c : page) c = {' ', 7};
@@ -68,6 +71,7 @@ public:
             else if (value == 0x46) clear();
             else if (value == 0x47) cursor = false;
             else if (value == 0x48) cursor = true;
+            else if (value == 0x4B) ui = true;
             break;
         }
     }
@@ -90,12 +94,15 @@ public:
             changed = false;
             caret = nextCaret;
             memcpy(frame, page, sizeof frame);
+            layout();
             scan = 0;
         }
         while (scan < count && sent[scan] == signature(scan)) ++scan;
         if (scan == count) return false;
         first = scan;
         int end = scan + cols - scan % cols;
+        // Keep the original byte budget per mailbox poll, even on tall bands.
+        if (height(first / cols) == 12 && limit > 1) limit = limit * 8 / 12;
         if (end > first + limit) end = first + limit;
         // Four unchanged cells cost 512 bytes on SPI. Split there,
         // but include short gaps to avoid excessive U2 switching.
@@ -121,12 +128,40 @@ public:
     }
 
     uint8_t color(int i) const { return frame[i].attr; }
+    int top(int row) const { return offsets[row]; }
+    int height(int row) const { return top(row+1) - top(row); }
 
     uint8_t glyph(int i, int line) const {
+        // Continue the CP437 vertical rule through the band padding.
+        if (line < 0 || line >= 8)
+            return frame[i].ch == 0xB3 ? font8x8[0xB3][0] : 0;
         return i == caret && line >= 6 ? 255 : font8x8[frame[i].ch][line];
     }
 
 private:
+    bool ui = false;
+    uint8_t offsets[rows+1] = {};
+
+    // Freeze geometry with the frame. The monitor reserves the space
+    // above its footer for empty cells and the continuous column rule.
+    void layout() {
+        int y = 0;
+        for (int r = 0; r < rows; ++r) {
+            int bottom = y + 8;
+            if (ui) {
+                const auto ink = frame[r*cols].attr;
+                if (r == 0 || ink == 0x30 || ink == 0x1F) bottom += 4;
+                if (bottom > 228) bottom = 228;
+                if (r == rows-1) bottom = 240;
+            }
+            if (top(r) != y || top(r+1) != bottom)
+                memset(sent + r*cols, 0, cols * sizeof *sent);
+            offsets[r] = y;
+            y = bottom;
+        }
+        offsets[rows] = y;
+    }
+
     static constexpr uint32_t quietMs = 24, maxWaitMs = 110;
     uint32_t lastInput = 0, scrollStart = 0;
     bool scrolling = false;

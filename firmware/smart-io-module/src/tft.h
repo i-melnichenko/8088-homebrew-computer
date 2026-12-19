@@ -33,9 +33,10 @@ static constexpr uint16_t palette[16] = {
 static RowSPI spi;
 alignas(4) static uint8_t pixels[RowSPI::rowBytes];
 
-inline void raster(int first, int length) {
+inline void raster(int first, int length, int height) {
     auto dst = pixels;
-    for (int line = 0; line < 8; ++line) {
+    for (int y = 0; y < height; ++y) {
+        const int line = height == 12 ? y - 2 : y;
         for (int i = first; i < first + length; ++i) {
             uint8_t bits = screen.glyph(i, line);
             uint8_t attr = screen.color(i);
@@ -57,14 +58,16 @@ inline bool transfer(uint8_t op, const uint8_t *data, unsigned len) {
 
 inline void draw(int first, int length) {
     const unsigned col = (first % TextScreen::cols) * 8;
-    const unsigned row = (first / TextScreen::cols) * 8;
+    const unsigned row = screen.top(first / TextScreen::cols);
+    const unsigned height = screen.height(first / TextScreen::cols);
+    if (!height) return;
     const unsigned right = col + length*8 - 1;
-    const unsigned bytes = length * 128;
-    raster(first, length);
+    const unsigned bytes = length * 16 * height;
+    raster(first, length, height);
     begin();
     if (spi.available) {
         const uint8_t columns[] = {uint8_t(col >> 8), uint8_t(col), uint8_t(right >> 8), uint8_t(right)};
-        const uint8_t rows[] = {0, uint8_t(row), 0, uint8_t(row+7)};
+        const uint8_t rows[] = {0, uint8_t(row), 0, uint8_t(row+height-1)};
         spi.attach();
         bool ok = transfer(0x2A, columns, 4) && transfer(0x2B, rows, 4) &&
                   transfer(0x2C, pixels, bytes);
@@ -76,7 +79,7 @@ inline void draw(int first, int length) {
         }
     } else {
         command(0x2A); word16(col); word16(right);
-        command(0x2B); word16(row); word16(row + 7);
+        command(0x2B); word16(row); word16(row + height - 1);
         command(0x2C);
         for (unsigned i=0; i<bytes; ++i) writeByte(pixels[i]);
     }

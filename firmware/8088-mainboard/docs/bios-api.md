@@ -254,6 +254,12 @@ follow, each with a validity mask (bit 0 first) and eight bytes. The first
 row starts at CS:IP. The remaining ten start at the viewer address and wrap
 the offset within the segment. Only POST-tested RAM banks and ROM are read.
 
+Smart IO initially displays the CPU registers, instruction and flags.
+Memory navigation keys select the detailed view on the next complete frame.
+In that view Esc redraws the CPU view from the cached frame and returns a
+tagged idle reply. Address editing, reset confirmation and Esc from the CPU
+view remain BIOS commands.
+
 F7 temporarily installs the INT 1 handler, sets TF and clears IF for one
 supported instruction. The trap restores the previous vector and IF before
 displaying the next frame. The ROM resumes execution on a transfer timeout

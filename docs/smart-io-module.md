@@ -126,11 +126,11 @@ fitted. U2 pin 4 (QE) drives D2 pad 2 (anode). Pad 1 (cathode, marked end)
 goes to the common side of JP3 and JP4. Choose one unused IRQ line or
 leave both jumpers open for polling. **Never bridge both.**
 
-| IRQ jumper | Route on the rev 2 mainboard | BIOS Info |
+| IRQ jumper | Route on the rev 2 mainboard | BIOS Info → SMART KBD |
 | --- | --- | --- |
-| Neither | No IRQ connection | `SMART KBD: POLLING` |
-| JP3 (preferred) | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `SMART KBD: IRQ5` |
-| JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `SMART KBD: IRQ6` |
+| Neither | No IRQ connection | `POLLING` |
+| JP3 (preferred) | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `IRQ5` |
+| JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `IRQ6` |
 
 Here J4 is the module's expansion connector B. D3 connects U2 QG to CPU
 HOLD (J4 pin 3). The firmware keeps QG low even when D3 is fitted.
@@ -139,7 +139,8 @@ The standard BIOS and ESP32 images cover all three configurations.
 After a successful IRQ0 test, the BIOS looks for a keyboard IRQ offer and
 verifies delivery through the edge-triggered 8259A. A missing jumper or
 failed test leaves the keyboard in polling mode. The menu's **IRQ test**
-checks IRQ0. Use **Info** to check the keyboard mode after startup.
+checks IRQ0. On the TFT, highlight **Info** and read **SMART KBD** at
+the bottom of the right pane. On the LCD, open **Info** and scroll down.
 See the [keyboard protocol](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
 
 ## F12 debugger

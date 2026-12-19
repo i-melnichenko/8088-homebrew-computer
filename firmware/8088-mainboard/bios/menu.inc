@@ -59,7 +59,7 @@ menu_key:
     je .memory
     cmp byte [es:MENU_SELECTED], 2
     je .irq
-    cmp byte [es:MENU_SELECTED], 3
+    cmp byte [es:MENU_SELECTED], MENU_INFO_INDEX
     je .show_info
     mov byte [es:BOOT_ITEM], 0
     mov byte [es:MENU_PAGE], PAGE_BOOT
@@ -71,6 +71,8 @@ menu_key:
     mov byte [es:MENU_PAGE], PAGE_IRQ_TEST
     jmp .changed
 .show_info:
+    cmp byte [es:UI_ACTIVE], 0       ; TFT shows Info as soon as it is selected
+    jne .nothing
     mov byte [es:MENU_PAGE], PAGE_INFO
     mov byte [es:INFO_TOP], 0
 .changed:

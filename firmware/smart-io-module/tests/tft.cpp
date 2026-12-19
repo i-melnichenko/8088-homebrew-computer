@@ -159,6 +159,25 @@ int main() {
     assert(sparse.nextSpan(20, first, length) && first == 0 && length == 5);
     assert(sparse.nextSpan(21, first, length) && first == 39 && length == 1);
     assert(!sparse.nextSpan(22, first, length));
+    // Padded bands share a boundary and leave the last shortcut at pixel 239.
+    TextScreen monitor;
+    monitor.clear();
+    monitor.accept(0xe4, 0x97, 0);
+    monitor.page[40] = {'A', 0x30};
+    monitor.page[41] = {0xb3, 0x30};
+    TextScreen::SavedPage guest;
+    monitor.save(guest);
+    monitor.accept(0xe4, 0x9b, 0);
+    while (monitor.nextSpan(0, first, length)) {
+        assert(length * monitor.height(first/40) * 16 <= tft::RowSPI::rowBytes);
+    }
+    assert(monitor.top(0) == 0 && monitor.top(1) == 12 && monitor.top(2) == 24);
+    assert(monitor.top(29) == 228 && monitor.top(30) == 240);
+    assert(!monitor.glyph(40, -2) && !monitor.glyph(40, 9));
+    assert(monitor.glyph(41, 8) == font8x8[0xb3][0]);
+    monitor.restore(guest);
+    assert(monitor.nextSpan(20, first, length) && first == 0);
+    for (int r = 0; r <= 30; ++r) assert(monitor.top(r) == r*8);
     // An IRQ survives every latch update in a complete TFT transfer.
     assert(!irqEdges && !nmiEdges);
     tft::pulseNmi();
