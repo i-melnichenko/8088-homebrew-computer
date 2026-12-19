@@ -58,11 +58,15 @@ Microsoft MS-DOS uses the original, unmodified Microsoft 2.00 kernel and COMMAND
 [Zork I](software/msdos/zork/README.md). Type `ZORK1` at the `A>` prompt to
 play on a board with at least 256 KiB of RAM.
 
-To include Digger, copy your original DOS files into the local folder
-below before running `make msdos`. Git ignores its contents.
+To include either optional game, copy your original DOS files into the
+following local folders before running `make msdos`. Create the folders
+if needed. Git ignores their contents.
 
 - Digger needs `DIGGER.COM` and `DIGGER.TXT` in `software/msdos/digger/original/`.
   Run `DIGGER` with 256 KiB RAM and Smart IO mode 4 support. F10 returns to DOS.
+- Prince of Persia 1.4 needs `PRINCE.EXE` and its `.DAT` files in
+  `software/msdos/pop1_4/original/`. Run `PRINCE` with 640 KiB RAM and
+  Smart IO mode 13h support in both the BIOS and ESP32 firmware.
 
 Prepare a working copy after building DOS, then boot it through the same BIOS
 and boardctl (from the repository root):

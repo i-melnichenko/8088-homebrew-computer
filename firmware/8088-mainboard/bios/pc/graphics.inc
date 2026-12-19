@@ -1,5 +1,5 @@
-; INT 10h mode 04h on Smart IO. No physical B800h aperture. The ESP32
-; owns the 16 KiB CGA page. AH=80h copies a span from conventional RAM.
+; INT 10h modes 04h and 13h. Smart IO owns the page, with no B800h
+; or A000h aperture. AH=80h copies spans from conventional memory.
 ; ES=BIOS state, BP=API frame. All guest registers preserved.
 pc_graphics_start:
     cmp byte [es:SMART_VIDEO], 1
@@ -7,7 +7,7 @@ pc_graphics_start:
     cmp byte [es:SMART_OFFLINE], 0
     jne api_error
     ; Drain a pending key first. Old firmware acknowledges unknown controls
-    ; with D5h. Only D6h after control 4Ch confirms graphics support.
+    ; with D5h. Only D6h confirms support for the requested 4Ch/4Eh mode.
     mov ax, (TFT_CONTROL << 8) | 49h
     call smart_video_send
     cmp byte [es:SMART_PHASE], SMART_READY
@@ -16,13 +16,23 @@ pc_graphics_start:
     call smart_video_exchange
     jc pc_graphics_timeout
     mov ax, 0D69Ch
+    cmp byte [ss:bp-2], 4
+    je .start
+    mov al, 9Eh
+.start:
     call smart_video_exchange
     jc .legacy
-    mov byte [es:SMART_GRAPHICS], 1
     xor ax, ax
     mov ds, ax
-    mov byte [0449h], 4
-    mov word [044Ch], 4000h
+    mov al, [ss:bp-2]
+    mov [es:SMART_GRAPHICS], al
+    mov [0449h], al
+    mov bx, 4000h
+    cmp al, 4
+    je .size
+    mov bx, 0FA00h
+.size:
+    mov [044Ch], bx
     mov word [0450h], 0
     mov byte [0484h], 24
     mov byte [0466h], 20h         ; black, cyan/magenta/white
@@ -38,15 +48,15 @@ pc_graphics_timeout:
     mov byte [es:SMART_SETTLE], 0
     jmp api_error
 
-; INT 16h/AH=80h. Snapshot held BLE arrows and F1 without consuming the
-; BIOS queue. Like a video word, 4Dh ends with a reply tagged bit 7.
+; INT 16h/AH=80h. Read held BLE arrows and F1 (also Shift in 13h)
+; without consuming keys. The 4Dh reply always has bit 7 set.
 pc_graphics_keys:
-    cmp byte [es:SMART_GRAPHICS], 1
-    jne api_error
+    cmp byte [es:SMART_GRAPHICS], 0
+    je api_error
     mov ax, (TFT_CONTROL << 8) | 49h
     call smart_video_send
-    cmp byte [es:SMART_GRAPHICS], 1
-    jne api_error
+    cmp byte [es:SMART_GRAPHICS], 0
+    je api_error
     mov ax, 7FE4h
     call smart_video_exchange
     jc pc_graphics_timeout
@@ -71,7 +81,7 @@ pc_graphics_keys:
     jmp api_board_ok
 
 pc_graphics_palette:
-    cmp byte [es:SMART_GRAPHICS], 1
+    cmp byte [es:SMART_GRAPHICS], 4
     jne api_error
     xor ax, ax
     mov ds, ax
@@ -96,7 +106,7 @@ pc_graphics_palette:
 
 ; AH=0Ch, BH=0, CX=x, DX=y, AL=color with optional XOR bit.
 pc_graphics_pixel:
-    cmp byte [es:SMART_GRAPHICS], 1
+    cmp byte [es:SMART_GRAPHICS], 4
     jne api_error
     test bh, bh
     jnz api_error
@@ -131,15 +141,19 @@ pc_graphics_pixel:
 pc_graphics_control:
     mov ah, TFT_CONTROL
     call smart_video_send
-    cmp byte [es:SMART_GRAPHICS], 1
-    jne api_error
+    cmp byte [es:SMART_GRAPHICS], 0
+    je api_error
     jmp api_board_ok
 
-; DX=14-bit CGA byte offset. The first word drains keyboard ownership.
+; DX=14-bit CGA or 16-bit VGA byte offset. The first word drains keyboard ownership.
 pc_graphics_address:
-    mov ah, TFT_CONTROL
     mov al, dh
+    mov ah, TFT_TEXT
+    cmp byte [es:SMART_GRAPHICS], 13h
+    je .high
+    mov ah, TFT_CONTROL
     or al, 80h
+.high:
     call smart_video_send
     mov ah, TFT_ATTR
     mov al, dl
@@ -148,8 +162,8 @@ pc_graphics_address:
 ; DS:SI source, CX=1..256 bytes, DX=destination. Check both endpoints
 ; before touching the latch. A span may end exactly at the segment limit.
 pc_graphics_span:
-    cmp byte [es:SMART_GRAPHICS], 1
-    jne api_error
+    cmp byte [es:SMART_GRAPHICS], 0
+    je api_error
     mov di, cx
     dec di
     cmp di, 255
@@ -157,7 +171,12 @@ pc_graphics_span:
     mov ax, dx
     add ax, di
     jc api_error
-    cmp ax, 4000h
+    mov bx, 4000h
+    cmp byte [es:SMART_GRAPHICS], 13h
+    jne .limit
+    mov bx, 0FD00h                  ; 64000 indices then 256 RGB triplets
+.limit:
+    cmp ax, bx
     jae api_error
     mov cl, 4
     mov ax, si
@@ -177,8 +196,8 @@ pc_graphics_span:
     cmp ax, bx
     jae api_error
     call pc_graphics_address
-    cmp byte [es:SMART_GRAPHICS], 1
-    jne api_error
+    cmp byte [es:SMART_GRAPHICS], 0
+    je api_error
     inc di
     ; Once drained, no other foreground operation can use C0h until
     ; return. Avoid saving/restoring the whole context for every byte.

@@ -1,4 +1,4 @@
-"""Exercise mode 4 on the ROM and optionally the supplied Digger under DOS."""
+"""Exercise Smart IO graphics on the ROM and the supplied Digger under DOS."""
 import unittest
 from unittest.mock import patch
 
@@ -6,7 +6,7 @@ from test_sd_boot import CardBoard, IMAGE, VideoBoard, fw, pc
 
 
 class Graphics:
-    """Track only confirmed mode-4 words, leaving text and SD to their models."""
+    """Track only confirmed graphics words, leaving text and SD to their models."""
     page = None
     held = frames = 0
 
@@ -15,9 +15,9 @@ class Graphics:
         if port != 0xc0 or self.mode != 'video' or value >> 4 != 9:
             return
         op, data = self.words[-1]
-        if (op, data) == (14, 0x4c):
+        if op == 14 and data in (0x4c, 0x4e):
             self.reply = 0xd6
-            self.page = bytearray(16384)
+            self.page = bytearray(16384 if data == 0x4c else 0xfd00)
             self.address = 0
         elif self.page is not None:
             if (op, data) == (14, 0x46):
@@ -27,6 +27,8 @@ class Graphics:
                 self.frames += 1
             elif op == 14 and data >> 6 == 2:
                 self.address = (data & 63) << 8
+            elif op == 8 and len(self.page) == 0xfd00:
+                self.address = data << 8
             elif op == 10:
                 self.address |= data
             elif op == 12:
@@ -107,9 +109,53 @@ class GraphicsTest(unittest.TestCase):
             (14, 0xbf), (10, 0xfe), (12, 0x55), (12, 0xaa), (14, 0x46)])
         self.assertIsNone(b.page)
 
+    def test_indexed_page_and_dac(self):
+        b = self.run_program(GraphicsBoard, """
+            mov ax,13h
+            int 10h
+            jc .fail
+            mov ah,0fh
+            int 10h
+            cmp ax,2813h
+            jne .fail
+            mov ax,0c01h
+            xor bx,bx
+            int 10h
+            jnc .fail
+            mov ah,80h
+            mov cx,3
+            mov si,pixels
+            mov dx,0fcfeh
+            int 10h
+            jnc .fail
+            mov ah,80h
+            dec dx
+            int 10h
+            jc .fail
+            mov cx,1
+            mov dx,0f9ffh
+            int 10h
+            jc .fail
+            mov ax,3
+            int 10h
+            mov ax,0e21h
+            int 10h
+        .fail:
+            ret
+        pixels: db 255,0,31
+        """)
+        start = b.words.index((14, 0x4e))
+        self.assertEqual(b.words[start:start+10], [
+            (14, 0x4e), (8, 0xfc), (10, 0xfd), (12, 255), (12, 0), (12, 31),
+            (8, 0xf9), (10, 255), (12, 255), (14, 0x46)])
+        self.assertIsNone(b.page)
+
     def test_legacy_tft_declines_graphics(self):
         self.run_program(VideoBoard, """
             mov ax,4
+            int 10h
+            jnc .fail
+            mov ax,13h
             int 10h
             jnc .fail
             mov ax,0e21h

@@ -3,10 +3,13 @@
 #include <string.h>
 #include "font8x8.h"
 
-// Mode 4 layout, including both unused 192-byte bank tails. The TFT
+// Share one page between CGA mode 4 and indexed mode 13h. The TFT
 // centers the 200 visible lines between two 20-pixel black borders.
-class CgaScreen {
-    uint8_t page[16384] = {};
+class GraphicsScreen {
+    static constexpr unsigned vgaSize = 320 * 200;
+    uint8_t page[vgaSize] = {};
+    uint8_t dac[256*3] = {};
+    uint16_t rgb[256] = {};
     uint8_t colors = 0x20, ink = 3;
     unsigned address = 0, x = 0, y = 0;
     uint8_t left[30], right[30];
@@ -23,8 +26,29 @@ class CgaScreen {
         if (p >= 8000) return;
         unsigned row = (20 + 2 * (p / 80) + (i >> 13)) / 8;
         unsigned col = (p % 80) / 2;
+        dirty(row, col);
+    }
+    void dirty(unsigned row, unsigned col) {
         if (col < left[row]) left[row] = col;
         if (col + 1 > right[row]) right[row] = col + 1;
+    }
+    void writeVga(unsigned i, uint8_t v) {
+        if (i < vgaSize) {
+            if (page[i] == v) return;
+            page[i] = v;
+            dirty((20 + i / 320) / 8, (i % 320) / 8);
+            return;
+        }
+        i -= vgaSize;
+        v &= 63;
+        if (i >= sizeof dac || dac[i] == v) return;
+        dac[i] = v;
+        const unsigned k = i / 3;
+        const uint8_t *p = dac + k * 3;
+        rgb[k] = ((p[0] >> 1) << 11) | (p[1] << 5) | (p[2] >> 1);
+        // Keep the scan position through a fade to avoid starving lower bands.
+        memset(left, 0, sizeof left);
+        memset(right, 40, sizeof right);
     }
     void put(uint8_t ch) {
         if (ch == 13) x = 0;
@@ -43,7 +67,7 @@ class CgaScreen {
             if (++x == 40) { x = 0; ++y; }
         }
         if (y == 25) {
-            for (unsigned bank = 0; bank < sizeof page; bank += 8192) {
+            for (unsigned bank = 0; bank < 16384; bank += 8192) {
                 memmove(page + bank, page + bank + 320, 7680);
                 memset(page + bank + 7680, 0, 320);
             }
@@ -53,7 +77,7 @@ class CgaScreen {
     }
 
 public:
-    bool active = false;
+    bool active = false, vga = false;
     void invalidate() {
         memset(left, 0, sizeof left);
         memset(right, 40, sizeof right);
@@ -65,22 +89,31 @@ public:
     bool accept(uint8_t high, uint8_t low, uint32_t now) {
         const uint8_t op = high & 0xF0;
         const uint8_t v = (high << 4) | (low & 15);
-        if (op == 0xE0 && v == 0x4C) {
+        if (op == 0xE0 && (v == 0x4C || v == 0x4E)) {
+            vga = v == 0x4E;
             active = true;
             address = x = y = 0;
             ink = 3;
             colors = 0x20;
-            memset(page, 0, sizeof page);
+            memset(page, 0, vga ? sizeof page : 16384);
+            memset(dac, 0, sizeof dac);
+            memset(rgb, 0, sizeof rgb);
             invalidate();
         }
         if (!active) return false;
         lastInput = now;
+        if (op == 0xE0 && v == 0x46) { active = false; return false; }
+        if (vga) {
+            if (op == 0x80) address = unsigned(v) << 8;
+            else if (op == 0xA0) address = (address & 0xFF00) | v;
+            else if (op == 0xC0 && address < vgaSize + sizeof dac) writeVga(address++, v);
+            return true;
+        }
         if (op == 0xA0) address = (address & 0x3F00) | v;
         else if (op == 0xC0) {
             store(address, v);
             address = (address + 1) & 0x3FFF;
         } else if (op == 0x80) put(v);
-        else if (v == 0x46) { active = false; return false; }
         else if (v < 40) x = v;
         else if (v < 65) y = v - 40;
         else if ((v & 0xFC) == 0x50) ink = v & 3;
@@ -113,6 +146,12 @@ public:
             return true;
         }
         return false;
+    }
+
+    uint16_t pixel(unsigned col, unsigned row, const uint16_t *palette) const {
+        if (row < 20 || row >= 220) return 0;
+        if (vga) return rgb[page[(row - 20) * 320 + col]];
+        return palette[color(col, row)];
     }
 
     uint8_t color(unsigned col, unsigned row) const {

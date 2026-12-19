@@ -1,6 +1,6 @@
 #pragma once
 #include "tft_spi.h"
-#include "cga_screen.h"
+#include "graphics_screen.h"
 
 namespace tft {
 inline void writeByte(uint8_t value) {
@@ -26,7 +26,7 @@ inline void word16(uint16_t value) {
 }
 
 static TextScreen screen;
-static CgaScreen graphics;
+static GraphicsScreen graphics;
 
 inline void closeGraphics() {
     if (graphics.active) {
@@ -83,7 +83,7 @@ inline void draw(int first, int length, bool bitmap = false) {
         auto dst = pixels;
         for (unsigned y = row; y < row + height; ++y)
             for (unsigned x = col; x <= right; ++x) {
-                uint16_t color = palette[graphics.color(x, y)];
+                uint16_t color = graphics.pixel(x, y, palette);
                 *dst++ = color >> 8;
                 *dst++ = color & 255;
             }

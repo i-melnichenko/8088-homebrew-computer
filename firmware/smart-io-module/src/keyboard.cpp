@@ -428,8 +428,10 @@ void console(int cmd) {
 
 bool takeBreak() { return breakPending.exchange(false); }
 
-uint8_t controls() {
-    return connected && encrypted && active && !debugging ? heldControls.load() : 0;
+uint8_t controls(bool shiftAction) {
+    if (!connected || !encrypted || !active || debugging) return 0;
+    const uint8_t held = heldControls.load();
+    return (held & 31) | (shiftAction && (held & 32) ? 16 : 0);
 }
 
 void debugInput(bool on) {

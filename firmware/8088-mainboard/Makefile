@@ -93,7 +93,7 @@ $(BUILD_DIR)/kbd.com $(BUILD_DIR)/ota.com $(BUILD_DIR)/video.com: $(BUILD_DIR)/%
 $(BUILD_DIR)/kbd5.com $(BUILD_DIR)/ota5.com: $(BUILD_DIR)/%5.com: $(SMART_IO_DIR)/%.asm $(SMART_IO_DIR)/port.inc | $(BUILD_DIR)
 	$(NASM) -f bin -I $(SMART_IO_DIR)/ -DPORT=0xA0 -o $@ $<
 
-# DOS includes Zork I and adapts Digger when its local files are present.
+# DOS includes Zork I and adapts local Digger and Prince of Persia files.
 # MSDOS_SOURCE_DIR overrides the Microsoft download.
 .PHONY: msdos
 msdos: $(BUILD_DIR)/msdos-boot.bin $(BUILD_DIR)/msdos-io.bin $(BUILD_DIR)/doshello.com

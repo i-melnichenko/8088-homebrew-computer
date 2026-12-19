@@ -6,7 +6,7 @@
 // Standard keyboard input report, with the Report ID supplied separately by GATT.
 class HidKeys {
     uint8_t held[6] = {};
-    bool caps = false;
+    bool caps = false, shiftHeld = false;
 
     uint8_t translate(uint8_t key, uint8_t modifiers, bool bios) const {
         if (modifiers & 0xCC) return 0; // Alt/GUI
@@ -37,7 +37,7 @@ class HidKeys {
 public:
     // Snapshot for games. Rollover retains the last valid report.
     uint8_t controls() const {
-        uint8_t mask = 0;
+        uint8_t mask = shiftHeld ? 32 : 0;
         for (auto key : held) {
             if (key >= 79 && key <= 82) mask |= 1u << (key - 79);
             if (key == 58) mask |= 16; // F1
@@ -57,6 +57,7 @@ public:
             uint8_t c = translate(key, data[0], bios);
             if (c) emit(c);
         }
+        shiftHeld = data[0] & 0x22;
         memcpy(held, data+2, sizeof held);
         return true;
     }

@@ -272,8 +272,9 @@ MS-DOS is a supported OS option with a UART console and a FAT12 disk.
 boardctl mounts are writable by default; `--disk-readonly` protects the image.
 The image includes HELLO, Microsoft DEBUG and [Zork I](../../software/msdos/zork/README.md)
 with Infocom's DOS console interpreter. The game requires at least 256 KiB RAM.
-The same build adapts a local [Digger](../../software/msdos/digger/README.md)
-for the Smart IO graphics mode.
+The same build adapts local copies of [Digger](../../software/msdos/digger/README.md)
+and [Prince of Persia 1.4](../../software/msdos/pop1_4/README.md)
+for Smart IO modes 04h and 13h respectively.
 See [build and run instructions](../../software/msdos/README.md). The DOS target
 downloads verified Microsoft and Zork inputs into build output. The default build stays offline.
 Use the updated `dev-disk` BIOS and boardctl for write support. The Microsoft

@@ -45,12 +45,14 @@ pc_video:
     mov ax, (TFT_COLS << 8) | 1
     cmp byte [es:SMART_GRAPHICS], 0
     je .report
-    mov al, 4
+    mov al, [es:SMART_GRAPHICS]
 .report:
     mov [ss:bp - 2], ax
     mov byte [ss:bp - 3], 0
     jmp api_return
 .clear:
+    cmp al, 13h
+    je pc_graphics_start
     cmp al, 4
     je pc_graphics_start
     cmp al, 3                      ; existing OS clear-screen request
@@ -166,6 +168,8 @@ pc_video:
     jmp .uart_cursor
 
 .putc:
+    cmp byte [es:SMART_GRAPHICS], 13h
+    je .uart_only
     cmp byte [es:SMART_GRAPHICS], 0
     je .text
     push ax
@@ -178,6 +182,7 @@ pc_video:
 .text:
     mov ah, TFT_TEXT
     call smart_video_send
+.uart_only:
     call pc_putc
     xor dx, dx
     mov ds, dx

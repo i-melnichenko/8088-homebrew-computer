@@ -2,9 +2,10 @@
 
 ESP32-S3 firmware for the 8088 [BIOS](../8088-mainboard/README.md).
 It provides a BLE keyboard, a 40×30 ILI9341 text console, 320×200
-four-color graphics and a writable microSD floppy drive.
-See [Digger on MS-DOS](../../software/msdos/digger/README.md) for a
-game using the [graphics protocol](../../docs/smart-io-module.md#graphics).
+graphics in 4 or 256 colors and a writable microSD floppy drive.
+[Digger](../../software/msdos/digger/README.md) and
+[Prince of Persia 1.4](../../software/msdos/pop1_4/README.md) use the
+[graphics protocol](../../docs/smart-io-module.md#graphics) under MS-DOS.
 
 Run commands from `firmware/smart-io-module`. Replace the example serial
 ports with your own.

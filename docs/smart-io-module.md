@@ -79,9 +79,9 @@ for the keyboard assembly configuration, pairing and OTA instructions.
 
 The current PCB routes A0..A2 to the ESP32 through U6. J4 pin 11
 (`EXP_MEM_CS5#`) ends at the connector. JP1 and JP2 select I/O cycles
-only. Direct B8000h access would require hardware address decoding and
-bus-visible storage. [Mode 4](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
-uses a CGA-layout page in ESP32 RAM through the existing C0h mailbox.
+only. Direct A0000h or B8000h access would require hardware address decoding
+and bus-visible storage. [Modes 04h and 13h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
+share a page in ESP32 RAM through the existing C0h mailbox.
 
 Each video byte uses two strobes. The first carries the operation and high
 nibble and returns 7Fh. The second carries 90h OR the low nibble and normally
@@ -89,17 +89,22 @@ returns D5h. A completed word restarts keyboard polling at 60h.
 
 | Operation | Value (hex) | Meaning |
 | --- | --- | --- |
-| E0 | 4C | Enter and clear graphics, reply D6. Legacy D5 indicates no support |
+| E0 | 4C | Enter and clear mode 04h, reply D6. Legacy D5 indicates no support |
+| E0 | 4E | Enter mode 13h and clear pixels and palette, reply D6. Legacy D5 indicates no support |
 | E0 | 4D | In graphics, reply A0 OR the five held-key bits from INT 16h/AH=80h |
 | E0 | 46 | Clear and restore the text page |
-| E0 | 50..53 | Teletype ink for operation 80 |
-| E0 | 60..7F | Write one pixel. Bit 4 selects XOR, bits 3..2 index the pixel, bits 1..0 select color |
-| E0 | 80..BF | Set page offset bits 13..8 |
+| E0 | 50..53 | Mode 04h teletype ink for operation 80 |
+| E0 | 60..7F | Mode 04h pixel. Bit 4 selects XOR, bits 3..2 index the pixel, bits 1..0 select color |
+| E0 | 80..BF | Mode 04h page offset bits 13..8 |
+| 80 | 00..FF | Mode 13h page offset bits 15..8 |
 | A0 | 00..FF | Set page offset bits 7..0 |
-| C0 | 00..FF | Write four pixels and advance the offset |
+| C0 | 00..FF | Write one byte and advance the offset. Four packed pixels in mode 04h, one pixel or DAC component in mode 13h |
 | E0 | C0..FF | Set the six CGA color-select bits |
 
-The offset, pixel and palette operations apply only in graphics mode.
+Mode 13h stores 320×200 indices in row order at 0000..F9FF and the
+256 RGB triplets at FA00..FCFF. The TFT converts the six-bit components
+to RGB565. The module ignores writes past FCFF. Either Shift or F1 sets
+the action bit in mode 13h. F1 alone sets it in mode 04h.
 F12 temporarily displays the debugger over the retained page.
 
 ## Disk protocol

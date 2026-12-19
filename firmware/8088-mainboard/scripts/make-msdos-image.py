@@ -40,6 +40,39 @@ def digger_files(build_dir):
     return [('DIGGER.COM', target.read_bytes()), ('DIGGER.TXT', (source/'DIGGER.TXT').read_bytes())]
 
 
+def prince_files(build_dir):
+    source = MSDOS/'pop1_4'/'original'
+    binary = source/'PRINCE.EXE'
+    if not binary.exists():
+        return []
+    original = binary.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    if digest != '30f96da959e8a56739467fe6be4f57b0d0b9f219e08be2a9be2adc2160f38dbe':
+        raise ValueError('unsupported PRINCE.EXE revision for Smart IO')
+    target = build_dir.resolve()/'prince.exe'
+    subprocess.run(['nasm', '-f', 'bin', '-o', str(target), '../smart.asm'],
+                   cwd=source, check=True)
+    patched = target.read_bytes()
+    # DOS adds the load segment to each of these words at EXEC time.
+    count, paragraphs = struct.unpack_from('<HH', original, 6)
+    table = struct.unpack_from('<H', original, 24)[0]
+    header = paragraphs * 16
+    if len(patched) != len(original) or patched[:header] != original[:header]:
+        raise ValueError('PRINCE.EXE size or MZ header changed')
+    for offset, segment in struct.iter_unpack('<HH', original[table:table+4*count]):
+        pos = header + segment * 16 + offset
+        if original[pos:pos+2] != patched[pos:pos+2]:
+            raise ValueError('Smart IO code overlaps a PRINCE.EXE relocation')
+    # 1.4 requires a setup record even without external sound drivers.
+    resources = ('FAT GUARD GUARD1 GUARD2 IBM_SND1 IBM_SND2 KID LEVELS PRINCE PV '
+                 'SHADOW SKEL TITLE VDUNGEON VIZIER VPALACE').split()
+    files = [('PRINCE.EXE', patched), ('SETUP.DAT', bytes(26))]
+    for stem in resources:
+        name = stem + '.DAT'
+        files.append((name, (source/name).read_bytes()))
+    return files
+
+
 def upstream_files(cache, source=None):
     manifest = json.loads((MSDOS/'upstream.json').read_text())
     cache.mkdir(parents=True, exist_ok=True)
@@ -96,12 +129,16 @@ def main():
     programs = zork.build_files(build_dir)
     digger = digger_files(build_dir)
     programs.extend(digger)
+    prince = prince_files(build_dir)
+    programs.extend(prince)
     image = build((build_dir/'msdos-boot.bin').read_bytes(),
                   (build_dir/'msdos-io.bin').read_bytes(),
                   (build_dir/'doshello.com').read_bytes(), upstream, programs)
     target = build_dir/'msdos20.img'
     target.write_bytes(image)
     games = 'Zork I, Digger (Smart IO)' if digger else 'Zork I'
+    if prince:
+        games += ', Prince of Persia 1.4 (Smart IO)'
     print(f'{target}: Microsoft MS-DOS 2.00 / COMMAND 2.02, FAT12, {games}')
 
 

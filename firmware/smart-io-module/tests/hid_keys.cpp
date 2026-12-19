@@ -51,6 +51,10 @@ int main() {
     assert(keys.controls() == 17);
     report(0, 80, 82);
     assert(keys.controls() == 10);
+    report(2, 80, 82);
+    assert(keys.controls() == 42);
+    report(32, 0, 0);
+    assert(keys.controls() == 32);
     report(0, 0, 0);
     assert(!keys.controls());
 }

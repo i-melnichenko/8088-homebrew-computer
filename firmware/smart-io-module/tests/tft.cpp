@@ -205,6 +205,29 @@ int main() {
     assert(!g.nextSpan(millis()+5, first, length, 40));
     tft::draw(first, length, true);
     assert(tft::pixels[62] == 5 && tft::pixels[63] == 0x40);
+    video(0xE0, 0x4E); // 320x200, 8-bit indices
+    assert(g.active && g.vga);
+    video(0x80, 0xFC);
+    video(0xA0, 0xFD);
+    video(0xC0, 0xFF); // 6-bit red
+    video(0xC0, 0x20);
+    video(0xC0, 0x02);
+    video(0xC0, 0xFF); // past the DAC, must not wrap
+    assert(!g.pixel(0,20,tft::palette));
+    while (g.nextSpan(millis()+5, first, length, 40)) {}
+    video(0x80, 0xF9);
+    video(0xA0, 0xFF);
+    video(0xC0, 0xFF); // last pixel
+    assert(g.nextSpan(millis()+5, first, length, 40));
+    assert(first == 27 * 40 + 39 && length == 1);
+    tft::draw(first, length, true);
+    assert(tft::pixels[62] == 0xFC && tft::pixels[63] == 1);
+    video(0xC0, 63); // FA00h, change index 0 without touching any pixels
+    assert(g.pixel(0,20,tft::palette) == 0xF800);
+    assert(!g.pixel(0,19,tft::palette) && !g.pixel(319,220,tft::palette));
+    assert(g.nextSpan(millis()+5, first, length, 40));
+    video(0xE0, 0x4C);
+    assert(!g.vga && !g.color(319,219));
     video(0xE0, 0x46);
     assert(!g.active && screen.page[0].ch == ' ');
     // An IRQ survives every latch update in a complete TFT transfer.

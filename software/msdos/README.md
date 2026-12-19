@@ -40,7 +40,7 @@ make -C firmware/8088-mainboard msdos MSDOS_SOURCE_DIR=/path/to/MS-DOS
 
 Output: `firmware/8088-mainboard/build/msdos20.img`, a raw 1.44-MiB FAT12 floppy.
 The Microsoft MIT license is included as LICENSE.TXT on the disk. Third-party
-downloads stay in build output. Digger uses local input files only.
+downloads stay in build output. Digger and Prince of Persia use local input files only.
 
 ## Run on the board
 
@@ -134,6 +134,15 @@ adds the Smart IO build and `DIGGER.TXT` to the floppy. Type `DIGGER` at
 Use F10 to exit. See [Digger](digger/README.md) for controls, the graphics
 interface and score storage.
 
+## Prince of Persia 1.4
+
+Copy `PRINCE.EXE` and the DOS 1.4 `.DAT` files into `pop1_4/original/`.
+Then `make msdos`
+includes the [Smart IO edition](pop1_4/README.md) on the same floppy.
+Use 640 KiB RAM and the mode 13h BIOS and ESP32 firmware. Type `PRINCE`
+at `A>` and press Enter during the intro. Arrows move, Shift performs
+actions and F10 returns to DOS. This build runs without sound.
+
 ## Adding DOS programs
 
 Add the program's files to the same disk in
@@ -212,8 +221,8 @@ DOS shell, HELLO.COM, and DEBUG register inspection, single-step and execution.
 Zork I also reached its first prompt on the board. The emulator tests gameplay
 and restoring a saved game after reboot.
 
-Smart IO supports BIOS mode 04h and BLE keyboard input. The board has no
-memory-mapped CGA RAM or physical PC keyboard controller or printer.
+Smart IO supports BIOS modes 04h and 13h and BLE keyboard input. The board has
+no memory-mapped video RAM or physical PC keyboard controller or printer.
 AUX/PRN are stubs. Programs requiring those devices or additional BIOS functions
 need further support. Compatibility with arbitrary DOS software depends on
 each program's hardware requirements.
@@ -228,7 +237,9 @@ files, directories, batch execution and persistence after reboot. Boot failure
 tests cover read errors at the start, middle and end of COMMAND.COM, a missing
 COMMAND.COM, and an early kernel read failure. Clock arithmetic tests also run
 without downloading Microsoft files. `tests/test_digger.py` exercises
-mode 04h and the Digger build when present. The default
+both graphics modes and the Digger build when present. `tests/test_prince.py`
+boots the same floppy from emulated microSD, enters level one, checks
+movement on the indexed screen and returns to DOS. The default
 Docker `make test` rebuilds only BIOS/HOME8088 and excludes host build output,
 so DOS/Zork boot tests skip there. See the
 [full local test command](../../firmware/8088-mainboard/README.md#verification)

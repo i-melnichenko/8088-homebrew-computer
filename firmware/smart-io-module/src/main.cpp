@@ -208,9 +208,9 @@ void pollMailbox() {
         reply = cmd == irqProbe ? 0xD7 : 0xD9;
     } else if (high || low) {
         reply = high ? 0x7F : 0xD5;
-        if (low && previous == 0xE4 && cmd == 0x9C) reply = 0xD6;
+        if (low && previous == 0xE4 && (cmd == 0x9C || cmd == 0x9E)) reply = 0xD6;
         if (low && previous == 0xE4 && cmd == 0x9D && tft::graphics.active)
-            reply = 0xA0 | keyboard::controls();
+            reply = 0xA0 | keyboard::controls(tft::graphics.vga);
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
                cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
         key = debugger.requested ? 0x1F : keyboard::peek();
