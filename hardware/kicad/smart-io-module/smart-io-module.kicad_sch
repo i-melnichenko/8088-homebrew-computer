@@ -4,6 +4,9 @@
 	(generator_version "10.0")
 	(uuid "d7ba4e02-1466-47b2-8a45-a22342e50b5c")
 	(paper "A3")
+	(title_block
+		(rev "1.1")
+	)
 	(lib_symbols
 		(symbol "74xx:74HC595"
 			(exclude_from_sim no)
@@ -4923,10 +4926,6 @@
 		(uuid "7e84587b-46eb-4995-9f23-00de8b92ec7e")
 	)
 	(no_connect
-		(at 67.31 45.72)
-		(uuid "857b9102-0244-4547-9f37-ee731f484b92")
-	)
-	(no_connect
 		(at 118.11 55.88)
 		(uuid "8767043d-df35-4fa7-baae-6206acb68552")
 	)
@@ -5260,6 +5259,36 @@
 			(type default)
 		)
 		(uuid "fa9b380c-09c3-49c9-8031-b0b526c853c5")
+	)
+	(wire
+		(pts
+			(xy 40.64 45.72) (xy 67.31 45.72)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "480113af-b2e2-495f-afac-88569d875d91")
+	)
+	(wire
+		(pts
+			(xy 40.64 45.72) (xy 40.64 49.53)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "931853af-b511-40c9-b9c0-7db55cec5639")
+	)
+	(wire
+		(pts
+			(xy 40.64 57.15) (xy 40.64 59.69)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "babaddcf-2b49-4e71-b8b8-4a814fe66616")
 	)
 	(wire
 		(pts
@@ -7141,6 +7170,16 @@
 		)
 		(uuid "fdf584f6-0dfe-4cca-a3a4-ce28afc4edea")
 	)
+	(label "ESP_CHIP_PU"
+		(at 40.64 45.72 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "a3d18a2f-7c6f-43b5-8869-3321c156cea7")
+	)
 	(label "ESP_D_OUT2"
 		(at 50.8 71.12 0)
 		(effects
@@ -8410,6 +8449,164 @@
 			(justify left bottom)
 		)
 		(uuid "fee567e7-c763-4d48-bac8-27ea901e4208")
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 40.64 53.34 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "cf941da9-fe1c-4b6a-9695-21affc73c14d")
+		(property "Reference" "C9"
+			(at 44.45 52.07 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "4.7uF"
+			(at 44.45 54.61 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Capacitor_SMD:C_1206_3216Metric"
+			(at 40.64 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 40.64 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Unpolarized capacitor"
+			(at 40.64 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "2"
+			(uuid "de74ba95-06f8-40ff-91cc-6bb6a0b32f59")
+		)
+		(pin "1"
+			(uuid "b6bdeb33-7ff4-43f3-b20c-7539093c4e9a")
+		)
+		(instances
+			(project "smart-io-module"
+				(path "/d7ba4e02-1466-47b2-8a45-a22342e50b5c"
+					(reference "C9")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 40.64 59.69 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "1a79522c-09e7-4c30-8f93-42ab65c4883a")
+		(property "Reference" "#PWR041"
+			(at 40.64 66.04 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 40.64 64.77 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 40.64 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 40.64 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 40.64 59.69 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "dc452d03-12cd-4feb-b2a1-0364ac6ec1a4")
+		)
+		(instances
+			(project "smart-io-module"
+				(path "/d7ba4e02-1466-47b2-8a45-a22342e50b5c"
+					(reference "#PWR041")
+					(unit 1)
+				)
+			)
+		)
 	)
 	(symbol
 		(lib_id "74xx:74LS02")

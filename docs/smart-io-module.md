@@ -25,6 +25,7 @@ and SMD components.
 | R8 | 1 | 1 kΩ | 0805 SMD |
 | C1–C7 | 7 | 100 nF ceramic | 0805 SMD |
 | C8 | 1 | 220 µF electrolytic | Radial, 2.00 mm pitch |
+| C9 | 1 | 4.7 µF ceramic | 1206 SMD, bottom side, U1 EN to GND |
 | D1 | 1 | SS14 | SMA Schottky diode |
 | D2–D4 | 3 | BAT54WS | SOD-323 Schottky diode |
 | J1 | 1 | TFT connector | Right-angle 1×10 male header, 2.54 mm pitch |

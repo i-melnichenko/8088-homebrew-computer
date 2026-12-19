@@ -1,4 +1,4 @@
-# Smart IO Rev. 1.0
+# Smart IO
 
 ESP32-S3 firmware for the 8088 [BIOS](../8088-mainboard/README.md).
 It provides a BLE keyboard, a 40×30 ILI9341 text console and a writable
