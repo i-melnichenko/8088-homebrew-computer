@@ -1,0 +1,5 @@
+.pio/
+.vscode/*
+!.vscode/extensions.json
+.ota/
+.boot-backup/

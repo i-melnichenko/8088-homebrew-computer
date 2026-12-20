@@ -1,12 +1,9 @@
-"""Optional Zork I integration through real Microsoft DOS and UART disk I/O."""
+"""Run Zork I from the standard MS-DOS image over UART disk I/O."""
 import unittest
-import test_bios as fw
-from test_msdos import DOSSession
-
-IMAGE = fw.BIOS.with_name('msdos20-zork.img')
+from test_msdos import DOSSession, IMAGE
 
 
-@unittest.skipUnless(IMAGE.exists(), 'build the Zork image with make msdos-zork')
+@unittest.skipUnless(IMAGE.exists(), 'build DOS with make msdos')
 class ZorkTest(unittest.TestCase):
     def test_exe_loader_fcb_paging_gameplay_and_return_to_dos(self):
         session = DOSSession(IMAGE.read_bytes())

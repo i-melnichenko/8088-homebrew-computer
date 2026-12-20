@@ -1,14 +1,10 @@
 # Zork I on Microsoft MS-DOS
 
-Build a separate disk with Zork, keeping the basic DOS image available.
-From the repository root:
+Zork I is included in `msdos20.img`. Follow the [MS-DOS guide](../README.md#build)
+to build the image with `make msdos` and boot a writable working copy.
+The game requires at least **256 KiB RAM**, including RAM0, and working PIC/PIT.
 
-```sh
-make -C firmware/8088-mainboard bios msdos-zork BIOS_VERSION=dev-disk
-go -C tools/boardctl build -o boardctl ./cmd
-```
-
-This explicit target downloads SHA-256-verified, pinned inputs from
+The DOS target downloads SHA-256-verified, pinned inputs from
 `upstream.json`: the unmodified Zork I story (release 119, serial 880429)
 and MIT license from [Historical Source](https://github.com/historicalsource/zork1),
 Infocom's [generic MS-DOS 2.0 interpreter version G](https://github.com/erkyrath/infocom-zcode-terps/tree/master/msdos),
@@ -28,22 +24,7 @@ last so DOS allocates 56 KiB of working memory without loading zeros from disk.
 Its VM and DOS I/O routines are retained. SETUP.INF selects 25 rows, 80 columns
 and plain ASCII output, avoiding ANSI status-line redraws on the UART console.
 
-Use the board with **256 KiB RAM or more**, including RAM0, and working PIC/PIT.
-Install the BIOS with disk-write support (`dev-disk`) when updating firmware.
-From the repository root, prepare a working image for persistent saves:
-
-```sh
-mkdir -p firmware/8088-mainboard/disks
-cp -n firmware/8088-mainboard/build/msdos20-zork.img firmware/8088-mainboard/disks/msdos20-zork.img
-```
-
-`cp -n` preserves existing saves in an existing working image. After exiting the
-current terminal and pressing Reset, run from `tools/boardctl`:
-
-```sh
-./boardctl -port /dev/cu.usbserial-0001 terminal \
-  --disk ../../firmware/8088-mainboard/disks/msdos20-zork.img --boot
-```
+## Playing Zork I
 
 At `A>`, enter `ZORK1`. Loading DOS and then the game involves UART disk reads;
 allow time for the opening description and the game's `>` prompt. Try:

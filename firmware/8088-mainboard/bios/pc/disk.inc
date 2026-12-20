@@ -217,7 +217,7 @@ pc_read_sector:
     mov bl, 1
     jmp pc_transfer_sector
 
-; AX=LBA, PC_SECTOR holds source bytes. ACK only after the host commits them.
+; AX=LBA, PC_SECTOR holds source bytes. Wait for Smart IO or host commit.
 pc_write_sector:
     push bx
     mov bl, 2
@@ -233,9 +233,14 @@ pc_transfer_sector:
     cmp byte [es:PC_MOUNTED], 1
     jne .error
     cmp bl, 2
-    jne .start
+    jne .dispatch
     cmp byte [es:PC_WRITABLE], 1
     jne .protected
+.dispatch:
+    cmp byte [es:PC_SD], 0
+    je .start
+    call sd_sector
+    jmp .complete
 .start:
     mov [es:PC_LBA], ax
     inc word [es:PC_REQUEST]

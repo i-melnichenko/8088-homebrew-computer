@@ -43,8 +43,10 @@ DS1 pin 5 (`R/W`) is connected to GND on the PCB. The display is write-only;
 software cannot read the busy flag, DDRAM or a hardware presence signature.
 The single BIOS always attempts LCD writes at `80h/81h` with fixed bounded
 delays, and UART remains usable when the module is absent. LCD support reported
-by the BIOS API does not assert physical presence. There is no LCD on/off/status
-command or separate display BIOS image.
+by the BIOS API does not assert physical presence. The default BIOS uses the LCD for
+status when Smart IO video is available. Press F2 for the LCD menu.
+See [display selection](../firmware/8088-mainboard/README.md#bios-display-selection)
+for the optional fixed modes.
 
 ## Interrupts
 

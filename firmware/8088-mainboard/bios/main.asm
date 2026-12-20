@@ -61,9 +61,14 @@ ram_detected:
 
 %include "state.inc"
 %include "monitor.inc"
+; Reuse the ROM sector CRC table for framed UART. The stand-alone SRAM
+; flasher must continue to compute its CRC without reading ROM.
+%define MONITOR_CRC_TABLE sd_crc_table
 %include "uart/framing.inc"
 %include "uart/protocol.inc"
 %include "keyboard.inc"
+%include "smart_keyboard.inc"
+%include "smart_video.inc"
 %include "uart/keyboard.inc"
 %include "uart/memory_read.inc"
 %include "uart/memory_write.inc"
@@ -71,6 +76,9 @@ ram_detected:
 %include "irq_test.inc"
 %include "uart/irq_test.inc"
 %include "menu.inc"
+%include "boot_menu.inc"
+%include "ui/display.inc"
+%include "ui/tft.inc"
 %include "menu_irq.inc"
 %include "utils/memory_check.inc"
 %include "utils/pic_detect.inc"
@@ -80,6 +88,7 @@ ram_detected:
 %include "info.inc"
 %include "api.inc"
 %include "pc.inc"
+%include "debugger.inc"
 %include "uart/flasher_mode.inc"
 
 ; 8088 reset vector at physical FFFF0h = EEPROM offset 7FF0h.

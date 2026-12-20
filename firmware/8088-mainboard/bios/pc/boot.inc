@@ -38,6 +38,10 @@ pc_boot:
     mov byte [es:OS_RUNNING], 1
     RUNTIME_ENTER
     mov byte [es:PC_MODE], 1
+    cmp byte [es:PC_SD], 0
+    je .disk_ready
+    call sd_invalidate
+.disk_ready:
     RUNTIME_LEAVE
     xor ax, ax
     mov ds, ax
@@ -50,10 +54,23 @@ pc_boot:
     mov ax, cs
     mov ds, ax
     call runtime_enable
-    call pc_lcd_status
+    ; Publish the first disk request before pumping frames for video.
     xor ax, ax
     call pc_read_sector
     jc .failed
+    call smart_video_boot
+    cmp byte [es:SMART_VIDEO], 0
+    je .console
+    xor ax, ax
+    mov ds, ax
+    mov byte [0449h], 1
+    mov word [044Ah], TFT_COLS
+    mov word [044Ch], TFT_COLS * TFT_ROWS * 2
+    mov byte [0484h], TFT_ROWS - 1
+    push cs
+    pop ds
+.console:
+    call pc_lcd_status
     push ds
     LOAD_BANK ax
     mov ds, ax
@@ -70,6 +87,8 @@ pc_boot:
     xor ax, ax
     mov ds, ax
     mov es, ax
+    mov word [2*4], debug_nmi
+    mov [2*4+2], cs
     mov ss, ax
     mov sp, 7C00h
     xor dx, dx                  ; boot drive A:

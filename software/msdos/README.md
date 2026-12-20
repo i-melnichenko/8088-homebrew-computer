@@ -8,26 +8,31 @@ Their bytes remain unchanged. The board's OEM I/O layer connects DOS devices to
 our existing PC BIOS interrupts. The archive does not contain a ready-made
 IBM-PC `IO.SYS` for this kernel.
 
-Use the protocol-2.0 BIOS (`dev-disk`) and updated boardctl for writable disks.
+Use the protocol-2.0 BIOS (`dev`) and updated boardctl for writable disks.
 The Microsoft kernel and COMMAND.COM remain unmodified.
 
 ## Build
 
-Requirements: NASM, make, Python 3 and Go for boardctl.
+Building the image requires NASM, make, Python 3 and a host C compiler for
+JWasm. Building boardctl requires Go.
 From the repository root:
 
 ```sh
-make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev
 go -C tools/boardctl build -o boardctl ./cmd
 ```
 
 The explicit `msdos` target fetches four files from pinned Microsoft commit
 `2d04cacc5322951f187bb17e017c12920ac8ebe2`: MSDOS.SYS, COMMAND.COM, DEBUG.COM and LICENSE.
 `upstream.json` records and verifies their SHA-256 digests. Cached files live in
-ignored `build/msdos-upstream/`. A mismatching file fails the build.
-The default `make`/`make bios os` does not download Microsoft files.
+ignored `build/msdos-upstream/`. The same target fetches and verifies the
+[Zork I story, interpreter source, license and JWasm source](zork/README.md)
+in `build/zork-upstream/`. A mismatching file fails the build.
+The default `make` and `make bios os` stay offline.
 
-For an offline build, supply a checkout containing the same pinned files:
+Once both caches are populated, `make msdos` works offline. To supply the
+Microsoft files from a local checkout, use the following command. The Zork
+inputs must still be cached or downloaded.
 
 ```sh
 make -C firmware/8088-mainboard msdos MSDOS_SOURCE_DIR=/path/to/MS-DOS
@@ -35,12 +40,13 @@ make -C firmware/8088-mainboard msdos MSDOS_SOURCE_DIR=/path/to/MS-DOS
 
 Output: `firmware/8088-mainboard/build/msdos20.img`, a raw 1.44-MiB FAT12 floppy.
 The Microsoft MIT license is included as LICENSE.TXT on the disk. Third-party
-binaries are downloaded into build output and are not committed to this project.
+downloads stay in build output. Digger and Prince of Persia use local input files only.
 
 ## Run on the board
 
 Working RAM0, PIC and PIT are required, as for HOME8088 OS. One 128-KiB RAM0
-chip is sufficient; BIOS reserves the upper 32 KiB. The initial DOS date is
+chip is sufficient to boot DOS. Zork I requires at least 256 KiB. BIOS
+reserves the upper 32 KiB. The initial DOS date is
 1980-01-01; CLOCK$ uses PIT time and supports DOS DATE/TIME changes in RAM.
 There is no battery-backed clock.
 
@@ -52,7 +58,9 @@ mkdir -p firmware/8088-mainboard/disks
 cp -n firmware/8088-mainboard/build/msdos20.img firmware/8088-mainboard/disks/msdos20.img
 ```
 
-`cp -n` preserves an existing working image. Exit the current boardctl session
+`cp -n` preserves an existing working image, including its saves. If your
+working copy predates Zork I, rename it to keep a backup before copying
+the new image. Exit the current boardctl session
 with Ctrl-C and press Reset, then from `tools/boardctl` run:
 
 ```sh
@@ -113,9 +121,35 @@ writes use DOS disk services and follow the selected mount permissions;
 
 ## Zork I
 
-`make msdos-zork` builds a separate `build/msdos20-zork.img` with the game and
-Infocom's DOS console interpreter. See [Zork build and play instructions](zork/README.md).
-The package's build script and pinned inputs are in `zork/`.
+Type `ZORK1` at the `A>` prompt to play. The disk includes the game and
+Infocom's DOS console interpreter. See [Zork I](zork/README.md) for commands,
+saved games and build details.
+
+## Digger
+
+Copy `DIGGER.COM` and `DIGGER.TXT` into `digger/original/`.
+Then `make msdos` verifies this edition and
+adds the Smart IO build and `DIGGER.TXT` to the floppy. Type `DIGGER` at
+`A>` with 256 KiB or more and updated mainboard and Smart IO firmware.
+Use F10 to exit. See [Digger](digger/README.md) for controls, the graphics
+interface and score storage.
+
+## Prince of Persia 1.4
+
+Copy `PRINCE.EXE` and the DOS 1.4 `.DAT` files into `pop1_4/original/`.
+Then `make msdos`
+includes the [Smart IO edition](pop1_4/README.md) on the same floppy.
+Use 640 KiB RAM and the mode 13h BIOS and ESP32 firmware. Type `PRINCE`
+at `A>` and press Enter during the intro. Arrows move, Shift performs
+actions and F10 returns to DOS. This build runs without sound.
+
+## Adding DOS programs
+
+Add the program's files to the same disk in
+[`make-msdos-image.py`](../../firmware/8088-mainboard/scripts/make-msdos-image.py).
+For a package with several files, follow [Zork's build script](zork/build.py)
+and extend `programs` with pairs of DOS 8.3 filenames and file contents in bytes.
+Run `make msdos` and test the program from the DOS prompt.
 
 ## Writable disks
 
@@ -158,7 +192,7 @@ lock failure is an error, without falling back to read-only.
 
 ## Layout and interfaces
 
-`os/msdos/boot.asm` loads the OEM layer from the 16 reserved sectors after the boot
+[boot.asm](boot.asm) loads the OEM layer from the 16 reserved sectors after the boot
 sector into 0070:0000. The layer reads the pinned kernel from contiguous FAT12
 data sectors beginning at LBA 49 and enters it at 0300:0000. Root bootstrap PSP
 is at 0060:0000; driver and bootstrap stacks are separate and live in the OEM
@@ -187,7 +221,8 @@ DOS shell, HELLO.COM, and DEBUG register inspection, single-step and execution.
 Zork I also reached its first prompt on the board. The emulator tests gameplay
 and restoring a saved game after reboot.
 
-The board has no CGA video memory or physical PC keyboard/printer devices;
+Smart IO supports BIOS modes 04h and 13h and BLE keyboard input. The board has
+no memory-mapped video RAM or physical PC keyboard controller or printer.
 AUX/PRN are stubs. Programs requiring those devices or additional BIOS functions
 need further support. Compatibility with arbitrary DOS software depends on
 each program's hardware requirements.
@@ -201,8 +236,12 @@ DEBUG loading/disassembly/single-step/execution/exit. Writable tests exercise
 files, directories, batch execution and persistence after reboot. Boot failure
 tests cover read errors at the start, middle and end of COMMAND.COM, a missing
 COMMAND.COM, and an early kernel read failure. Clock arithmetic tests also run
-without downloading Microsoft files. The default
+without downloading Microsoft files. `tests/test_digger.py` exercises
+both graphics modes and the Digger build when present. `tests/test_prince.py`
+boots the same floppy from emulated microSD, enters level one, checks
+movement on the indexed screen and returns to DOS. The default
 Docker `make test` rebuilds only BIOS/HOME8088 and excludes host build output,
-so DOS/Zork boot tests skip there. See the [full local test command](../../README.md#verification)
-to include generated DOS/Zork images. Emulator results do not
+so DOS/Zork boot tests skip there. See the
+[full local test command](../../firmware/8088-mainboard/README.md#verification)
+to test DOS and Zork I from the same image. Emulator results do not
 certify physical wiring or timing; the image must also be tried on the board.

@@ -42,9 +42,15 @@ runtime_initialize:
     mov es, ax
     mov word [es:PIC_VECTOR_BASE * 4], runtime_timer_handler
     mov word [es:(PIC_VECTOR_BASE + 4) * 4], runtime_uart_handler
+    mov word [es:(PIC_VECTOR_BASE + 5) * 4], runtime_smart_handler
+    mov word [es:(PIC_VECTOR_BASE + 6) * 4], runtime_smart_handler
+    mov word [es:(PIC_VECTOR_BASE + 7) * 4], pc_null_interrupt ; spurious IRQ7
     mov ax, cs
     mov [es:PIC_VECTOR_BASE * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 4) * 4 + 2], ax
+    mov [es:(PIC_VECTOR_BASE + 5) * 4 + 2], ax
+    mov [es:(PIC_VECTOR_BASE + 6) * 4 + 2], ax
+    mov [es:(PIC_VECTOR_BASE + 7) * 4 + 2], ax
     pop es
     cmp byte [es:BIOS_STATE_BASE + PIT_PRESENT], 1
     jne .uart
@@ -217,7 +223,9 @@ runtime_resume:
     mov al, 1
     out dx, al
 .mask:
-    mov al, bl
+    mov al, [es:BIOS_STATE_BASE + SMART_LINE]
+    not al
+    and al, bl
     out PIC_MASK, al
 .done:
     pop dx
@@ -258,6 +266,9 @@ runtime_timer_handler:
 .clock_done:
     pop ax
     pop ds
+    cmp byte [es:BIOS_STATE_BASE + DBG_BUSY], 0
+    jne .eoi
+    inc byte [es:BIOS_STATE_BASE + DBG_TIMER]
     push bx
     push cx
     push dx
@@ -275,10 +286,32 @@ runtime_timer_handler:
     pop dx
     pop cx
     pop bx
+    dec byte [es:BIOS_STATE_BASE + DBG_TIMER]
+.eoi:
     mov al, 20h
     out PIC_COMMAND, al
+    cmp byte [es:BIOS_STATE_BASE + DBG_PENDING], 0
+    jne .deferred
     pop ax
     RUNTIME_LEAVE
+    iret
+.deferred:
+    pop ax
+    RUNTIME_LEAVE
+    jmp debug_nmi                   ; reuse the interrupted program's frame
+
+; The foreground owns C0h, including during INT 10h and INT 13h.
+; Coalesce notifications until it can issue the next keyboard request.
+runtime_smart_handler:
+    push ax
+    push es
+    LOAD_STATE ax
+    mov es, ax
+    mov byte [es:SMART_WAKE], 1
+    mov al, 20h
+    out PIC_COMMAND, al
+    pop es
+    pop ax
     iret
 
 runtime_uart_handler:

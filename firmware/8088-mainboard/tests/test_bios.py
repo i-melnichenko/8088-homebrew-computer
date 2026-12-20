@@ -26,7 +26,7 @@ EEPROM_MONITOR = BIOS.with_name("flasher.bin")
 BIOS_ADDRESS = 0xf8000
 FLASHER_BASE = 0x8800
 FLASHER_SIZE = 0xfc00 - FLASHER_BASE
-BIOS_VERSION = os.environ.get("BIOS_VERSION", "dev-os2")
+BIOS_VERSION = os.environ.get("BIOS_VERSION", "dev")
 
 # Protocol v1 command values, grouped exactly as the wire specification.
 PING = 0x01
@@ -227,11 +227,13 @@ class Board:
             pending &= ~1
         if self.irq_delivery in ("broken", "timer-only"):
             pending &= ~0x10
+        if self.irq_delivery in ("broken", "no-smart"):
+            pending &= ~0x60
         if (self.pic is True and pending and not self.pic_in_service and
                 cpu.reg_read(UC_X86_REG_EFLAGS) & 0x200):
             if cpu.mem_read(address - 1, 1) == b"\xfb":
                 return
-            irq = 0 if pending & 1 else 4
+            irq = (pending & -pending).bit_length() - 1
             self.pic_pending &= ~(1 << irq)
             self.pic_in_service = True
             self.hardware_irqs += 1
@@ -306,6 +308,8 @@ class Board:
         self.pit_tick()
         if port == 0x40:
             return self.pit_read()
+        if port == 0x20 and self.pic is True:
+            return self.pic_pending  # IRR includes masked requests
         if port == 0x21:
             if self.pic is True:
                 return self.pic_mask
@@ -439,7 +443,8 @@ class Board:
         # Normalize only the blinking marker for content assertions. Separate
         # blink tests below inspect the physical cell without normalization.
         if (self.cpu.reg_read(UC_X86_REG_CS) == 0xf800
-                and self.cpu.mem_read(bank + 0x867a, 1)[0] == 0):
+                and self.cpu.mem_read(bank + 0x867a, 1)[0] == 0
+                and rows[0].strip() == "8088 MAINBOARD"):
             selected = self.cpu.mem_read(bank + 0x8679, 1)[0]
             row = min(selected, 2) + 1
             assert rows[row][0] in "> "
@@ -523,7 +528,7 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(struct.unpack('<I',ram[4:8])[0],256*1024)
         self.assertEqual(struct.unpack('<H',ram[8:10])[0],256)
         self.assertEqual([line[:19].strip() for line in board.screen()],
-                         ["8088 MAINBOARD","> Default boot","Memory check","IRQ test"])
+                         ["8088 MAINBOARD","> Boot","Memory check","IRQ test"])
         self.assertEqual(board.transact(0x7f),b"\1")
         raw=struct.pack('<BBBH',1,PING,99,0)
         raw+=struct.pack('<H',binascii.crc_hqx(raw,0xffff))
@@ -593,7 +598,7 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(rows[1][-1], '^')
         self.assertEqual(rows[3][:19].strip(), '> Info')
         board.key(2)
-        self.assertEqual(board.screen()[1][:19].strip(), '> Default boot')
+        self.assertEqual(board.screen()[1][:19].strip(), '> Boot')
         vector = bytes(board.cpu.mem_read(8 * 4, 4))
         flags = bytes(board.cpu.mem_read(0x8000, 1))
         rows = board.menu_irq_result()

@@ -23,6 +23,7 @@ monitor_disk_mount:
     mov byte [es:PC_PENDING], 0
     mov byte [es:PC_ERROR], 0
     pop es
+    mov byte [es:MENU_DIRTY], 1
     xor al, al
     jmp monitor_reply
 .bad:

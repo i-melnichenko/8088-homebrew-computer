@@ -20,7 +20,7 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
 
 ; Stack after entry: saved AX -2, BX -4, CX -6, DX -8, SI -10,
 ; DI -12, DS -14, ES -16; original FLAGS at BP+6.
-%macro API_ENTER 0
+%macro API_SAVE 0
     push bp
     mov bp, sp
     push ax
@@ -36,6 +36,10 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
     mov ds, ax
     LOAD_STATE ax
     mov es, ax
+%endmacro
+
+%macro API_ENTER 0
+    API_SAVE
     call runtime_enable             ; IRQ handlers only touch private runtime state
     mov ax, [ss:bp - 2]
 %endmacro
@@ -61,6 +65,7 @@ api_initialize:
     mov ax, ss
     test ax, ax
     jnz .no_vectors
+    mov word [es:2 * 4], pc_null_interrupt
     mov word [es:BIOS_INT_VIDEO * 4], api_video
     mov word [es:BIOS_INT_SERIAL * 4], api_serial
     mov word [es:BIOS_INT_KEYBOARD * 4], api_keyboard
@@ -122,6 +127,11 @@ api_board_ok:
     and word [ss:bp + 6], 0FFFEh
 api_return:
     cli                              ; restore caller IF atomically via IRET
+    cmp byte [es:DBG_PENDING], 0
+    je api_restore
+    xor al, al
+    call debug_enter
+api_restore:
     pop es
     pop ds
     pop di
@@ -359,11 +369,13 @@ api_serial:
     mov [ss:bp - 2], ax
     jmp api_return
 
-; INT 16h: UART-backed ASCII keyboard. AH=00 blocks, AH=01 peeks (ZF),
+; INT 16h: UART and optional Smart IO. AH=00 blocks, AH=01 peeks (ZF),
 ; AH=02 returns zero modifier state. Raw ASCII or framed host scan codes;
 ; terminal sequences are decoded on the PC, not by this handler. No PS/2 yet.
 api_keyboard:
     API_ENTER
+    cmp ah, 80h
+    je pc_graphics_keys
     cmp ah, 02h
     je .modifiers
     cmp ah, 00h
@@ -378,6 +390,13 @@ api_keyboard:
     or word [ss:bp + 6], 40h         ; ZF=1; leave AX unchanged
     jmp api_return
 .get:
+    cmp byte [es:DBG_PENDING], 0
+    je .poll
+    cli
+    mov al, DBG_WAIT | DBG_NO_STEP
+    call debug_enter
+    call runtime_enable
+.poll:
     call api_key_poll
     jc .get
     call keyboard_take
@@ -394,19 +413,25 @@ api_key_poll:
     cmp byte [es:API_HOST_MODE], 0
     je .raw
     call host_poll
+.smart:
+    call smart_keyboard_step
     jmp keyboard_peek
 .raw:
     call keyboard_peek
     jnc .done
     call uart_try_getc
-    jc .done
+    jc .smart
+    ; Raw keyboard input is ASCII. NUL has no accompanying scan code.
+    ; Give Smart IO a turn even under continuous serial noise.
+    test al, al
+    jle .smart
     call api_key_scan
     call keyboard_enqueue
     jmp keyboard_peek
 .done:
     ret
 
-; Convert an ASCII UART byte to a PC-style AX key, scan code zero if unknown.
+; Convert ASCII to a PC-style AX key, scan code zero if unknown.
 api_key_scan:
     xor ah, ah
     mov bl, al
@@ -442,7 +467,7 @@ api_scan_pairs_end:
 
 ; INT 60h board extension: AH=00 capabilities, 01 clear, 02 padded line,
 ; 03 glyph, 04 raw cell, 05 console ASCIZ, 06 runtime, 07 ticks,
-; 08 cooperative delay, 09 UART block.
+; 08 cooperative delay, 09 UART block, 0A console info, 0B Smart IO ownership.
 api_board:
     API_ENTER
     cmp ah, 00h
@@ -467,6 +492,8 @@ api_board:
     je .uart_block
     cmp ah, 0Ah
     je .console_info
+    cmp ah, 0Bh
+    je smart_keyboard_owner
     jmp api_error
 .console_info:
     xor ax, ax

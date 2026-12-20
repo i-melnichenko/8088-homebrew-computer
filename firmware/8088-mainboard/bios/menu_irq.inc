@@ -2,6 +2,10 @@
 menu_irq_step:
     cmp byte [es:MENU_PAGE], PAGE_IRQ_TEST
     jne .done
+    cmp byte [es:UI_PENDING], 0
+    jne .done
+    cmp byte [es:MENU_DIRTY], 0
+    jne .done
     cmp byte [es:SCREEN_POSITION], 80
     jb .done
     mov byte [es:IRQ_TEST_VALID], 0

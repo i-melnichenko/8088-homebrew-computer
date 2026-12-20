@@ -9,6 +9,10 @@ monitor_keyboard_mode:
     cmp al, [es:API_HOST_MODE]
     je keyboard_reply
     mov [es:API_HOST_MODE], al
+    cmp byte [es:MENU_PAGE], PAGE_BOOT
+    jne .reset
+    mov byte [es:MENU_DIRTY], 1
+.reset:
     mov byte [es:TERMINAL_COUNT], 0
     mov byte [es:TERMINAL_VALID], 0
     mov byte [es:API_HOST_VALID], 0
@@ -72,10 +76,30 @@ keyboard_reply:
     mov cx, 2
     jmp monitor_reply_data
 
-; Called only from INT 16h. Preserve the interrupt handler's BP frame and
-; working registers: the protocol decoder/reply uses BP and both buffers.
+; ES=BIOS state. IRQ4 already buffers incoming bytes. An empty ring
+; cannot complete a frame, so skip the decoder on ordinary text output.
+; Polling UARTs and overrun recovery still use the full receive path.
 host_poll:
     push ax
+    push es
+    mov ax, es
+    sub ax, RAM_SEGMENT
+    mov es, ax
+    test byte [es:RT_FLAGS], RT_UART
+    jz .receive
+    cmp byte [es:RT_PAUSED], 0
+    jne .receive
+    cmp byte [es:RT_LOST], 0
+    jne .receive
+    mov al, [es:RT_TAIL]
+    cmp al, [es:RT_HEAD]
+    jne .receive
+    pop es
+    pop ax
+    ret
+.receive:
+    pop es
+    ; Preserve the caller's BP frame and all working registers.
     push bx
     push cx
     push dx

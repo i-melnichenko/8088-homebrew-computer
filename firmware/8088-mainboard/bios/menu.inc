@@ -3,6 +3,8 @@ MENU_BAR_CELLS equ LCD_COLUMNS - 2  ; '[' + 18 progress cells + ']'
 
 ; AL=key; return AL=1 only when a valid RAM program should start.
 menu_key:
+    cmp byte [es:MENU_PAGE], PAGE_BOOT
+    jae boot_key
     cmp byte [es:MENU_PAGE], PAGE_MENU
     je .root
     cmp al, KEY_BACK
@@ -57,22 +59,10 @@ menu_key:
     je .memory
     cmp byte [es:MENU_SELECTED], 2
     je .irq
-    cmp byte [es:MENU_SELECTED], 3
+    cmp byte [es:MENU_SELECTED], MENU_INFO_INDEX
     je .show_info
-    cmp byte [es:API_HOST_MODE], 2
-    jne .no_boot
-    RUNTIME_ENTER
-    cmp byte [es:PC_MOUNTED], 1
-    jne .unavailable
-    test byte [es:RT_FLAGS], RT_TIMER
-    jz .unavailable
-    RUNTIME_LEAVE
-    mov al, 1
-    ret
-.unavailable:
-    RUNTIME_LEAVE
-.no_boot:
-    mov byte [es:MENU_PAGE], PAGE_NO_BOOT
+    mov byte [es:BOOT_ITEM], 0
+    mov byte [es:MENU_PAGE], PAGE_BOOT
     jmp .changed
 .memory:
     mov byte [es:MENU_PAGE], PAGE_CONFIRM
@@ -81,6 +71,8 @@ menu_key:
     mov byte [es:MENU_PAGE], PAGE_IRQ_TEST
     jmp .changed
 .show_info:
+    cmp byte [es:UI_ACTIVE], 0       ; TFT shows Info as soon as it is selected
+    jne .nothing
     mov byte [es:MENU_PAGE], PAGE_INFO
     mov byte [es:INFO_TOP], 0
 .changed:
@@ -103,14 +95,31 @@ menu_render:
     push di
     push bp
     mov byte [es:MENU_DIRTY], 0
+    call ui_schedule
     mov di, SCREEN_BUFFER
+    cmp byte [es:UI_ACTIVE], 0
+    je .compact
+    call ui_lcd_status
+    jnc .done
+.compact:
     ; Row 1 is the section header, except for the two-line warning dialog.
     xor bx, bx
     mov bl, [es:MENU_PAGE]
     shl bx, 1
     mov si, [menu_headers + bx]
+    cmp byte [es:MENU_PAGE], PAGE_SD_ERROR
+    jne .title
+    cmp byte [es:SD_STATUS], 7       ; requirements apply to both boot sources
+    je .title
+    mov si, sd_title
+.title:
     call menu_line
     mov al, [es:MENU_PAGE]
+    cmp al, PAGE_BOOT
+    jb .original
+    call boot_render
+    jmp .done
+.original:
     cmp al, PAGE_MENU
     jne .info
     xor bp, bp
@@ -415,6 +424,8 @@ menu_bar_cells:
 ; toggles schedule two short LCD operations, never a full redraw or a sleep.
 ; The logical SCREEN_BUFFER retains '>'; blinking changes only the LCD cell.
 menu_blink_step:
+    cmp byte [es:UI_ACTIVE], 0
+    jne .done
     cmp byte [es:MENU_PAGE], PAGE_MENU
     jne .done
 .menu:
@@ -517,14 +528,15 @@ menu_headers:
     dw menu_root_title, info_title, memory_confirm_title, memory_title
     dw memory_title, boot_title, memory_title
     dw menu_irq_title, menu_irq_title
+    dw boot_title, sd_title, sd_title, boot_title
 menu_root_title: db "8088 MAINBOARD", 0
 menu_names: dw menu_boot, menu_memory, menu_irq_name, menu_info
-menu_boot: db '  Default boot', 0
+menu_boot: db '  Boot', 0
 menu_memory: db '  Memory check', 0
 menu_irq_name: db '  IRQ test', 0
 menu_info: db '  Info', 0
 back_hint: db 'ESC: BACK', 0
-boot_title: db 'DEFAULT BOOT', 0
+boot_title: db 'BOOT', 0
 boot_missing: db 'NO BOOT TARGET', 0
 boot_hint: db 'Mount UART disk', 0
 memory_title: db 'MEMORY CHECK', 0

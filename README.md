@@ -11,34 +11,36 @@ and software capabilities.
 | --- | --- |
 | [![Front render](docs/renders/rev2.0-front.png?1)](docs/renders/rev2.0-front.png?1) | [![Left-side assembly render](docs/renders/rev2.0-left.png?1)](docs/renders/rev2.0-left.png?1) |
 
-## Firmware and host tools
+## Firmware, software and host tools
 
 The repository includes a [32 KiB ROM BIOS](firmware/8088-mainboard/README.md),
-[boardctl](tools/boardctl/README.md), and two supported operating systems:
+[boardctl](tools/boardctl/README.md), and two supported [operating systems](software/README.md):
 
 | Operating system | Build from the repository root | Disk image |
 | --- | --- | --- |
-| [HOME8088 OS](firmware/8088-mainboard/os/home8088/README.md) | `make -C firmware/8088-mainboard os` | `home8088.img` |
-| [Microsoft MS-DOS 2.0](firmware/8088-mainboard/os/msdos/README.md) | `make -C firmware/8088-mainboard msdos` | `msdos20.img` |
+| [HOME8088 OS](software/home8088/README.md) | `make -C firmware/8088-mainboard os` | `home8088.img` |
+| [Microsoft MS-DOS 2.0](software/msdos/README.md) | `make -C firmware/8088-mainboard msdos` | `msdos20.img` |
 
-BIOS performs POST, offers a 20×4 LCD menu for boot/diagnostics/info, and exposes
-PC-style hardware services. Both operating systems boot from FAT12
-floppy images served by boardctl over UART. Images are writable by default.
+BIOS performs POST and provides a boot and diagnostics menu on the Smart IO
+40×30 TFT or the 20×4 LCD. The [default BIOS](firmware/8088-mainboard/README.md#bios-display-selection)
+selects the TFT when available. Press F2 to switch displays. Both operating
+systems boot from FAT12 floppy images on microSD or served by boardctl over UART. Images are writable by default.
 Generated base images live in `firmware/8088-mainboard/build/`; keep persistent
 DOS files and saves in working copies under `firmware/8088-mainboard/disks/`.
 
 For example, build and boot HOME8088 OS from the repository root:
 
 ```sh
-make -C firmware/8088-mainboard bios os BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios os BIOS_VERSION=dev
 go -C tools/boardctl build -o boardctl ./cmd
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX info
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk firmware/8088-mainboard/build/home8088.img --boot
 ```
 
-Install the built BIOS before booting the OS. HOME8088 applications run with
-RUN CITY, RUN TIMER or RUN TERMINAL; MS-DOS starts DOS programs by filename.
+Install the built BIOS before booting the OS. In HOME8088, type `DIR` to see
+all eight applications, including the [Smart IO utilities](software/home8088/README.md#commands).
+Use `RUN CITY` or `RUN VIDEO` to start one. MS-DOS starts DOS programs by filename.
 BIOS/boardctl do not manage application uploads or resident slots. Normal host operations require
 [UART protocol 2.0](docs/uart-protocol.md); EEPROM operations negotiate the
 installed upgrade transport separately so an older BIOS can still be updated.
@@ -52,8 +54,20 @@ The PC timer runs at about 18.2065 Hz. Both operating systems use BIOS disk,
 keyboard, console and time services.
 
 Microsoft MS-DOS uses the original, unmodified Microsoft 2.00 kernel and COMMAND
-2.02 with the board's OEM I/O layer. The image includes DEBUG and a DOS example;
-`make -C firmware/8088-mainboard msdos-zork` adds Zork I in `msdos20-zork.img`.
+2.02 with the board's OEM I/O layer. The image includes DEBUG, HELLO and
+[Zork I](software/msdos/zork/README.md). Type `ZORK1` at the `A>` prompt to
+play on a board with at least 256 KiB of RAM.
+
+To include either optional game, copy your original DOS files into the
+following local folders before running `make msdos`. Create the folders
+if needed. Git ignores their contents.
+
+- Digger needs `DIGGER.COM` and `DIGGER.TXT` in `software/msdos/digger/original/`.
+  Run `DIGGER` with 256 KiB RAM and Smart IO mode 4 support. F10 returns to DOS.
+- Prince of Persia 1.4 needs `PRINCE.EXE` and its `.DAT` files in
+  `software/msdos/pop1_4/original/`. Run `PRINCE` with 640 KiB RAM and
+  Smart IO mode 13h support in both the BIOS and ESP32 firmware.
+
 Prepare a working copy after building DOS, then boot it through the same BIOS
 and boardctl (from the repository root):
 
@@ -64,9 +78,9 @@ tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk firmware/8088-mainboard/disks/msdos20.img --boot
 ```
 
-The supported DOS configuration uses the UART console and writable disk images.
+DOS supports the UART console and Smart IO TFT with writable disk images.
 Add `--disk-readonly` to protect an image from guest writes.
-See the [DOS guide](firmware/8088-mainboard/os/msdos/README.md) for tested programs
+See the [DOS guide](software/msdos/README.md) for tested programs
 and current hardware and storage limits.
 
 ## Architecture

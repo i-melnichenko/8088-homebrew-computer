@@ -41,12 +41,27 @@ monitor_loop:
     jc .idle
     call monitor_dispatch
 .idle:
+    call boot_step
+    test al, al
+    jnz pc_boot
+    ; Finish any outstanding key response before sending the next TFT burst.
+    cmp byte [es:UI_PENDING], 0
+    je .poll
+    cmp byte [es:SMART_PHASE], SMART_READY
+    je .poll
+    call smart_keyboard_drain
+    jmp short .input
+.poll:
+    call smart_keyboard_step
+.input:
     call keyboard_menu_step
     test al, al
     jnz pc_boot
     call memory_step
+    call ui_select
     call menu_render
     call menu_blink_step
     call menu_lcd_step
+    call ui_step
     call menu_irq_step
     jmp monitor_loop

@@ -4,11 +4,20 @@ RX_BUFFER             equ 0000h
 DECODE_BUFFER         equ 0090h
 SCREEN_BUFFER         equ 0120h       ; four fixed-width, 20-byte LCD rows
 MONITOR_MAX_PACKET    equ 144
+UI_LINK               equ 0170h       ; video availability at last render
+SMART_IRQ             equ 0171h       ; IRQ negotiation, reset on each F0h
+SMART_WAKE            equ 0172h       ; Smart IO handler -> foreground
+SMART_PROBE_LEFT      equ 0173h       ; passes remaining after the D7h reply
+SMART_LINE            equ 0174h       ; claimed PIC mask bit, zero when polling
+DBG_PENDING           equ 0175h       ; deferred break at a safe BIOS boundary
 RX_COUNT              equ 0176h
 RX_DROP               equ 0178h
 MENU_SELECTED         equ 0179h
 MENU_PAGE             equ 017Ah
 MENU_FLAGS            equ 017Bh       ; bit 0: this reply starts OS boot
+DBG_BUSY              equ 017Ch
+DBG_STEPPING          equ 017Dh
+DBG_TIMER             equ 017Eh       ; inside the guest INT 1Ch callback
 MEM_ADDR              equ 0180h
 MEM_PHASE             equ 0182h
 MEM_ERROR             equ 0183h
@@ -16,13 +25,51 @@ MEM_EXPECTED          equ 0184h
 MEM_ACTUAL            equ 0185h
 MEM_FAIL_ADDR         equ 0186h
 MENU_DIRTY            equ 0188h
+UI_INK                equ 0189h       ; current TFT attribute across eight-cell bursts
+UI_INK_XOR            equ 018Ah       ; attribute change for two-color rows
+UI_HELP_ROW           equ 018Bh       ; next right-column row, zero when done
+UI_HELP_PTR           equ 018Ch       ; ROM pointer to next hint, zero for Info
+UI_HELP_END           equ 018Eh       ; exclusive bottom of pane to repaint
+UI_RAM_PERCENT        equ 018Fh       ; TFT memory check, based on installed banks
+UI_RAM_PHASE          equ 0190h       ; pass displayed alongside progress
+UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
 FLASHER_FAR           equ 0192h
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
 MEM_OK                equ 0198h       ; uint32 successful byte verifications
 MEM_BAD               equ 019Ch       ; uint32 failed byte verifications
 MEM_BLOCK             equ 01A0h       ; most recently processed 16-byte block
+; Cleared in monitor_ready, copied with the state page at PC boot.
+SMART_PHASE           equ 01A2h       ; 0=start, FFh=owned by app, else last OUT
+SMART_RETRIES         equ 01A3h
+SMART_SETTLE          equ 01A4h
+SMART_START_TICK      equ 01A5h       ; low word of RT_TICKS
+SMART_VIDEO           equ 01A7h       ; 40x30 session, renegotiated at PC boot
+SMART_OFFLINE         equ 01A8h       ; suspend writes until next F5 ack
+SMART_DRAIN           equ 01A9h       ; finish pending key before video
+BOOT_ITEM             equ 01AAh
+SD_ITEM               equ 01ABh
+SD_JOB                equ 01ACh
+SD_STATUS             equ 01ADh
+SD_COUNT              equ 01AEh
+; Monitor-only TFT work fits below IRQ test state, including during RAM test.
+; The mounted filename survives relocation for the OS status display.
+SD_FILENAME           equ 01AFh       ; 16 printable bytes + NUL
+UI_LINE               equ 01C0h       ; one 40-character TFT row
+UI_ROWS               equ 01E8h       ; 30 pending row bits, low row first
+UI_PAGE               equ 01ECh
+UI_SELECTION          equ 01EDh       ; highlighted TFT row
+UI_ROW                equ 01EEh
+UI_OFFSET             equ 01EFh
+UI_LENGTH             equ 01F0h
+UI_CLEAR              equ 01F1h
+UI_LCD                equ 01F2h       ; manual F2 override in auto mode
+UI_TEXT_ONLY          equ 01F3h       ; F5 timed out, retry as keyboard only
+UI_ACTIVE             equ 01F4h       ; TFT owns navigation
+UI_PENDING            equ 01F5h
 IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
+SMART_GRAPHICS        equ 01F8h       ; OS only, set after graphics acknowledgement
+SMART_VGA_BURST       equ 01F9h       ; negotiated on each mode 13h entry
 INFO_TOP              equ 01FEh       ; first visible row of the Info list
 
 IRQ_TEST_SEQUENCE     equ 01FFh
@@ -81,7 +128,12 @@ PAGE_NO_BOOT equ 5
 PAGE_CANCELLED equ 6
 PAGE_IRQ_TEST equ 7
 PAGE_IRQ_RESULT equ 8
-MENU_ITEMS equ 4                       ; default boot, memory, IRQ, info
+PAGE_BOOT equ 9
+PAGE_IMAGES equ 10
+PAGE_SD_BUSY equ 11
+PAGE_SD_ERROR equ 12
+MENU_ITEMS equ 4                       ; boot, memory, IRQ, info
+MENU_INFO_INDEX equ 3
 
 %include "uart/constants.inc"
 
