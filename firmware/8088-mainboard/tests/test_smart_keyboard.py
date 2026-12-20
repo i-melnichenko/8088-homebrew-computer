@@ -52,6 +52,26 @@ class SmartBoard(fw.Board):
 
 
 class SmartTest(fw.FirmwareTest):
+    def test_raw_keyboard_filters_noise_without_changing_serial_reads(self):
+        self.board = SmartBoard()
+        result = self.run_api('''
+            mov cx, 4
+        .peek:
+            mov ah, 1
+            int 16h
+            jnz .fail
+            loop .peek
+            xor ah, ah
+            int 16h
+            mov [results], ax
+            xor dx, dx
+            mov ah, 2
+            int 14h
+            mov [results+2], al
+        .fail:
+        ''', incoming=b'\x00\x80\xfc\xfeq\xfe')
+        self.assertEqual(result[:3], b'q\x10\xfe')
+
     def test_empty_slot_keeps_uart_and_never_queues_phantom_keys(self):
         class EmptySlot(SmartBoard):
             def input(self, cpu, port, size, user):

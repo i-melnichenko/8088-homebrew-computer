@@ -223,8 +223,10 @@ boardctl; applications should disable UART animation in that mode.
 | 80h | Graphics only. AX bits 0..4 indicate held BLE Right, Left, Down, Up and F1. In mode 13h either Shift key also sets bit 4. CF=0 on success. Leaves queued presses intact |
 
 Only AH=01h changes ZF. The standard BDA ring holds fifteen keys. boardctl
-translates ANSI arrows/function keys into scan codes. Raw bytes have translated
-ASCII scan codes where known; raw ANSI sequences are not decoded by BIOS.
+translates ANSI arrows/function keys into scan codes. INT 16h accepts raw
+UART bytes 01h..7Fh and supplies ASCII scan codes where known. It discards
+NUL and bytes with bit 7 set. Use INT 14h for eight-bit serial input.
+The BIOS does not decode raw ANSI sequences.
 Both blocking/peek calls process framed transport requests. IRQ4 collects bytes
 but does not parse commands. Long computation must call BIOS between slices.
 

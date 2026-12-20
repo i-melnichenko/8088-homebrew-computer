@@ -421,6 +421,10 @@ api_key_poll:
     jnc .done
     call uart_try_getc
     jc .smart
+    ; Raw keyboard input is ASCII. NUL has no accompanying scan code.
+    ; Give Smart IO a turn even under continuous serial noise.
+    test al, al
+    jle .smart
     call api_key_scan
     call keyboard_enqueue
     jmp keyboard_peek

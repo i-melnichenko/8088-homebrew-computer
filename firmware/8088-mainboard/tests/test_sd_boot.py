@@ -494,6 +494,34 @@ class SDTest(unittest.TestCase):
                 self.assertIn(b'FAT12 through Microsoft MS-DOS', b.tx)
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
+    def test_msdos_empty_lines_irq6(self):
+        class IRQCard(KeyboardIRQ, CardBoard):
+            pass
+
+        b = IRQCard(image=IMAGE.read_bytes(), irq_mask=0x40, initial_ram=b'X' * 655360)
+        b.type_keys(b'\r\x06\r')
+        b.advance(340000)
+        b.type_keys(b'\r')
+        prompt = b'MS-DOS Version  2.00\r\n\r\nA>'
+        b.run_until(prompt, 220)
+        # CP437 superscript n and black square seen after A> on the TFT.
+        b.rx.extend(b'\xfc\xfe')
+        b.advance(100000)
+        self.assertEqual(b.text().split(prompt, 1)[1], b'')
+        self.assertEqual(b.pic_mask, 0xae)
+        for _ in range(6):
+            start = len(b.text())
+            b.tx.clear()
+            b.rx.extend(b'\x00\x80\xfe\xff')
+            b.type_keys(b'\r')
+            b.run_until(b'A>')
+            b.advance(100000)
+            self.assertEqual(b.tx, b'\r\r\nA>')
+            self.assertEqual(b.text()[start:], b.tx)
+        b.rx.extend(b'ver\r')
+        b.run_until(b'MS-DOS Version  2.00')
+
+    @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_no_host(self):
         b = CardBoard(image=IMAGE.read_bytes())
         b.choose()
