@@ -49,7 +49,62 @@ static void gpio_set_level(int p, int v) {
 }
 #include "../src/tft.h"
 
+static void checkFps() {
+    GraphicsScreen g;
+    uint32_t now = 0xFFFFFF00u; // cross the millis() wrap during the first sample
+    auto control = [&](uint8_t v) { g.accept(0xE0 | (v >> 4), 0x90 | (v & 15), now); };
+    auto expect = [&](const char *text) {
+        for (unsigned y = 0; y < 20; ++y)
+            for (unsigned x = 0; x < 320; ++x) {
+                bool ink = text && x >= 248 && x < 312 && y >= 8 && y < 16 &&
+                    (font8x8[uint8_t(text[x/8-31])][y-8] & (128 >> (x%8)));
+                assert(g.pixel(x, y, tft::palette) == (ink ? 0x07E0 : 0));
+            }
+    };
+    int first, len;
+    control(0x4E);
+    control(0x4F);
+    while (g.nextSpan(now+5, first, len, 40)) {}
+    expect(nullptr);
+    g.toggleFps();
+    assert(g.nextSpan(now+5, first, len, 40) && first == 71 && len == 8);
+    expect(" 0.0 FPS");
+    control(0x4D);
+    for (int frame = 1; frame <= 4; ++frame) {
+        now += 250;
+        // Two separate bursts, several changed pixels, one held-key poll.
+        for (int low : {0xC0, 0xC4})
+            for (int cmd : {0xB0, 0, low, frame, 0xC2, 0xEF}) g.burstLatched(cmd,now);
+        control(0x4D);
+    }
+    expect(" 4.0 FPS");
+    g.invalidate(); // SPI retries and unchanged writes must not count
+    for (int cmd : {0xB0, 0, 0xC0, 4, 0xC2, 0xEF}) g.burstLatched(cmd,now);
+    now += 1000;
+    control(0x4D);
+    expect(" 0.0 FPS");
+    control(0x4C);
+    expect(nullptr);
+    g.toggleFps();
+    control(0x4D);
+    for (int frame = 0; frame < 3; ++frame) {
+        now += 400;
+        control(0x71); // CGA XOR
+        control(0x4D);
+    }
+    expect(" 2.5 FPS");
+    while (g.nextSpan(now+5, first, len, 40)) {}
+    now += 3000;
+    assert(g.nextSpan(now, first, len, 40) && first == 71 && len == 8);
+    expect(" 0.0 FPS");
+    g.toggleFps();
+    assert(g.nextSpan(now, first, len, 40) && first == 71 && len == 8);
+    expect(nullptr);
+    assert(g.color(0,20) == 3);
+}
+
 int main() {
+    checkFps();
     auto &screen = tft::screen;
     screen.accept(0xE4,0x96, millis());
     screen.accept(0xA1,0x9E, millis());

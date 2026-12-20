@@ -241,7 +241,10 @@ void pollMailbox() {
     if (debugCommand) {
         debugger.latched(cmd, tft::screen);
         if (tft::graphics.active && cmd == 0xFB) tft::screen.invalidate();
-        if (tft::graphics.active && cmd == 0xFD) tft::graphics.invalidate();
+        if (tft::graphics.active && cmd == 0xFD) {
+            tft::graphics.resetFps();
+            tft::graphics.invalidate();
+        }
         if (cmd == 0xFB || cmd == 0xFD) keyboard::debugInput(debugger.active);
     } else if (start) {
         pairingUI = cmd == 0xF3;
@@ -289,6 +292,8 @@ void setup() {
 
 void loop() {
     pollMailbox();
+    if (keyboard::takeFpsToggle() && armed && !debugger.active && tft::graphics.active)
+        tft::graphics.toggleFps();
     if (keyboard::takeBreak() && armed && debugger.enabled && !debugger.active)
         debugger.requested = true;
     if (armed && !disk.active() && !busStopped() && !selectedCycle() &&

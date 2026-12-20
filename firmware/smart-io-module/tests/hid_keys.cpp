@@ -45,6 +45,16 @@ int main() {
     uint8_t f12[] = {0,0,69,0,0,0,0,0};
     for (int i=0; i<10; ++i) assert(keys.report(f12, sizeof f12, emit, true));
     assert(text == "\x1F");
+    text.clear();
+    report(0,68,0); // F11 is silent during pairing too
+    report(0,0,0);
+    uint8_t f11[] = {2,0,68,79,0,0,0,0};
+    for (int i=0; i<10; ++i) assert(keys.report(f11, sizeof f11, emit, true));
+    assert(text.size() == 2 && uint8_t(text[0]) == HidKeys::fpsKey && text[1] == 0x0A);
+    assert(keys.controls() == 33); // Shift+Right survives the local shortcut
+    report(0,0,0);
+    assert(keys.report(f11, sizeof f11, emit, true));
+    assert(text.size() == 4 && uint8_t(text[2]) == HidKeys::fpsKey);
     report(0, 79, 58);
     assert(keys.controls() == 17);
     report(0, 1, 1);

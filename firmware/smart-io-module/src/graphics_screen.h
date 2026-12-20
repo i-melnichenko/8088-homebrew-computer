@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "font8x8.h"
+#include "fps_overlay.h"
 
 // Share one page between CGA mode 4 and indexed mode 13h. The TFT
 // centers the 200 visible lines between two 20-pixel black borders.
@@ -20,6 +21,12 @@ class GraphicsScreen {
     bool negotiated = false;
     uint8_t span[256], prefix = 0;
     unsigned used = 0;
+    FpsOverlay fps;
+
+    void redrawFps() {
+        dirty(FpsOverlay::row, FpsOverlay::col);
+        dirty(FpsOverlay::row, FpsOverlay::col + FpsOverlay::width - 1);
+    }
 
     static unsigned offset(unsigned row) {
         return (row & 1) * 8192 + (row / 2) * 80;
@@ -29,6 +36,7 @@ class GraphicsScreen {
         page[i] = v;
         unsigned p = i & 8191;
         if (p >= 8000) return;
+        fps.changed = true;
         unsigned row = (20 + 2 * (p / 80) + (i >> 13)) / 8;
         unsigned col = (p % 80) / 2;
         dirty(row, col);
@@ -41,6 +49,7 @@ class GraphicsScreen {
         if (i < vgaSize) {
             if (page[i] == v) return;
             page[i] = v;
+            fps.changed = true;
             dirty((20 + i / 320) / 8, (i % 320) / 8);
             return;
         }
@@ -48,6 +57,7 @@ class GraphicsScreen {
         v &= 63;
         if (i >= sizeof dac || dac[i] == v) return;
         dac[i] = v;
+        fps.changed = true;
         const unsigned k = i / 3;
         const uint8_t *p = dac + k * 3;
         rgb[k] = ((p[0] >> 1) << 11) | (p[1] << 5) | (p[2] >> 1);
@@ -83,6 +93,11 @@ class GraphicsScreen {
 
 public:
     bool active = false, vga = false;
+    void resetFps() { fps.reset(); }
+    void toggleFps() {
+        fps.toggle();
+        redrawFps();
+    }
     bool receiving() const { return phase != Idle; }
     void resetBurst() {
         phase = Idle;
@@ -159,6 +174,7 @@ public:
         const uint8_t v = (high << 4) | (low & 15);
         if (op == 0xE0 && (v == 0x4C || v == 0x4E)) {
             resetBurst();
+            fps = FpsOverlay{};
             vga = v == 0x4E;
             active = true;
             address = x = y = 0;
@@ -172,6 +188,10 @@ public:
         if (!active) return false;
         lastInput = now;
         if (op == 0xE0 && v == 0x46) { resetBurst(); active = false; return false; }
+        if (op == 0xE0 && v == 0x4D) {
+            if (fps.poll(now)) redrawFps();
+            return true;
+        }
         if (vga) {
             if (op == 0xE0 && v == 0x4F) negotiated = true;
             if (op == 0x80) address = unsigned(v) << 8;
@@ -195,6 +215,7 @@ public:
         } else if ((v & 0xC0) == 0x80) address = (v & 63) << 8;
         else if ((v & 0xC0) == 0xC0 && colors != (v & 63)) {
             colors = v & 63;
+            fps.changed = true;
             invalidate();
         }
         return true;
@@ -202,6 +223,7 @@ public:
 
     // One bounded SPI transfer per poll, same budget as a text span.
     bool nextSpan(uint32_t now, int &first, int &length, unsigned limit) {
+        if (fps.expire(now)) redrawFps();
         if (now - lastInput < 2 && now - lastPaint < 24) return false;
         for (unsigned n = 0; n < 30; ++n) {
             unsigned r = scan;
@@ -219,7 +241,7 @@ public:
     }
 
     uint16_t pixel(unsigned col, unsigned row, const uint16_t *palette) const {
-        if (row < 20 || row >= 220) return 0;
+        if (row < 20 || row >= 220) return fps.pixel(col, row);
         if (vga) return rgb[page[(row - 20) * 320 + col]];
         return palette[color(col, row)];
     }

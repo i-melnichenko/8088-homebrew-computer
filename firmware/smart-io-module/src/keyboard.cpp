@@ -25,6 +25,7 @@ struct Candidate {
 QueueHandle_t keys;
 QueueHandle_t debugKeys;
 std::atomic<bool> debugging{false}, breakPending{false};
+std::atomic<bool> fpsPending{false};
 // Deliver entire lines from GAP/HID tasks. Only the bus loop advances
 // the cursor, and only after U8 has actually accepted a byte.
 struct Notice { char line[80]; };
@@ -212,6 +213,10 @@ void hid(void *, esp_event_base_t, int32_t event, void *data) {
         ++reports;
         bool ok = decoder.report(in.data, in.length, [](uint8_t c) {
             ++presses; // USB diagnostics only report counts, never typed text
+            if (c == HidKeys::fpsKey) {
+                if (active && !debugging) fpsPending = true;
+                return;
+            }
             if (c == 0x1F) {
                 if (active && !debugging) breakPending = true;
                 return;
@@ -427,6 +432,7 @@ void console(int cmd) {
 }
 
 bool takeBreak() { return breakPending.exchange(false); }
+bool takeFpsToggle() { return fpsPending.load() && fpsPending.exchange(false); }
 
 uint8_t controls(bool shiftAction) {
     if (!connected || !encrypted || !active || debugging) return 0;
@@ -436,6 +442,7 @@ uint8_t controls(bool shiftAction) {
 
 void debugInput(bool on) {
     breakPending = false;
+    fpsPending = false;
     if (debugging == on) return;
     xQueueReset(debugKeys);
     debugging = on;

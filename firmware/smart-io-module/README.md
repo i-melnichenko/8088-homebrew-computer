@@ -45,6 +45,19 @@ IRQ jumper and polling. After startup, open **Info** and look for
 persists with a jumper, check that `TIMER: IRQ0 18.2Hz` is present and
 verify the route through D2 with power off.
 
+## Game FPS
+
+Press **F11** on the BLE keyboard in graphics mode to show or hide the
+counter in the upper black border. It starts hidden on each mode change.
+The ESP32 handles the shortcut locally and uses its own millisecond clock.
+No change to the BIOS, DOS image or games is needed.
+
+The display estimates visual updates per second in Digger and Prince of
+Persia. It counts at most one update per held-key poll (control 4Dh)
+when pixels or the palette changed since the preceding poll. A static
+scene or a program without these polls can show zero. The measurement
+excludes TFT repainting and does not measure panel refresh.
+
 ## Debug an OS program
 
 Update the BIOS and Smart IO firmware, boot HOME8088 or MS-DOS with

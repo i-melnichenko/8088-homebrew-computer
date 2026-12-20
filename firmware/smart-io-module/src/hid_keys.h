@@ -24,6 +24,7 @@ class HidKeys {
         }
         if (bios && key >= 58 && key <= 67) // F1..F10
             return key < 66 ? 0x12 + (key-58) : 0x1D + (key-66);
+        if (bios && key == 68) return fpsKey; // F11 stays on the ESP32
         if (bios && key == 69) return 0x1F; // F12, separate break request
         const bool shift = modifiers & 0x22;
         if (key >= 4 && key <= 29)
@@ -35,6 +36,7 @@ class HidKeys {
         return 0;
     }
 public:
+    static constexpr uint8_t fpsKey = 0xFF; // internal event, never sent to U8
     // Snapshot for games. Rollover retains the last valid report.
     uint8_t controls() const {
         uint8_t mask = shiftHeld ? 32 : 0;
