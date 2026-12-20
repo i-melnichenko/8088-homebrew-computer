@@ -16,7 +16,7 @@ Use the full 640 KiB board with a working PIC/PIT and Smart IO TFT at
 C0h. Build from the repository root.
 
 ```sh
-make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev
 (cd firmware/smart-io-module && pio run -e n16r8)
 ```
 

@@ -8,7 +8,7 @@ Their bytes remain unchanged. The board's OEM I/O layer connects DOS devices to
 our existing PC BIOS interrupts. The archive does not contain a ready-made
 IBM-PC `IO.SYS` for this kernel.
 
-Use the protocol-2.0 BIOS (`dev-disk`) and updated boardctl for writable disks.
+Use the protocol-2.0 BIOS (`dev`) and updated boardctl for writable disks.
 The Microsoft kernel and COMMAND.COM remain unmodified.
 
 ## Build
@@ -18,7 +18,7 @@ JWasm. Building boardctl requires Go.
 From the repository root:
 
 ```sh
-make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev
 go -C tools/boardctl build -o boardctl ./cmd
 ```
 

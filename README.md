@@ -31,7 +31,7 @@ DOS files and saves in working copies under `firmware/8088-mainboard/disks/`.
 For example, build and boot HOME8088 OS from the repository root:
 
 ```sh
-make -C firmware/8088-mainboard bios os BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios os BIOS_VERSION=dev
 go -C tools/boardctl build -o boardctl ./cmd
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX info
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \

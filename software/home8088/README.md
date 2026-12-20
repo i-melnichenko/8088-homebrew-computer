@@ -15,7 +15,7 @@ available independently; the MS-DOS port uses them for writable filesystems.
 From the repository root:
 
 ```sh
-make -C firmware/8088-mainboard bios os BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios os BIOS_VERSION=dev
 go -C tools/boardctl build -o boardctl ./cmd
 ```
 

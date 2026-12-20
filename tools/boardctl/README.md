@@ -43,7 +43,7 @@ Keyboard and terminal forward Ctrl-] as a normal key; Ctrl-C is the local exit.
 Build BIOS and image from the repository root:
 
 ```sh
-make -C firmware/8088-mainboard bios os BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios os BIOS_VERSION=dev
 ```
 
 After installing this BIOS, from `tools/boardctl`:
@@ -64,7 +64,7 @@ a verified PIC/PIT timer. One RAM0 chip is sufficient; 256 KiB installed gives
 
 For MS-DOS, use a working copy with `terminal --disk IMAGE --boot`; see the
 [DOS setup guide](../../software/msdos/README.md). The BIOS with
-write support (`dev-disk`) and rebuilt OEM layer are required. boardctl opens the existing image read/write,
+write support (`dev`) and rebuilt OEM layer are required. boardctl opens the existing image read/write,
 holds an exclusive advisory lock, and writes, syncs and verifies each sector
 before acknowledging success to the guest. Reconnect to the same image and mode
 without `--boot`; mount permissions change only after Reset. Use `--disk-readonly` again when reconnecting a protected image.

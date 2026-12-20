@@ -26,7 +26,7 @@ EEPROM_MONITOR = BIOS.with_name("flasher.bin")
 BIOS_ADDRESS = 0xf8000
 FLASHER_BASE = 0x8800
 FLASHER_SIZE = 0xfc00 - FLASHER_BASE
-BIOS_VERSION = os.environ.get("BIOS_VERSION", "dev-os2")
+BIOS_VERSION = os.environ.get("BIOS_VERSION", "dev")
 
 # Protocol v1 command values, grouped exactly as the wire specification.
 PING = 0x01

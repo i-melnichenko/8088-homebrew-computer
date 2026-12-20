@@ -16,7 +16,7 @@ Use at least 256 KiB contiguous RAM starting at RAM0, a working PIC/PIT
 and the Smart IO TFT at C0h. From the repository root run
 
 ```sh
-make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev-disk
+make -C firmware/8088-mainboard bios msdos BIOS_VERSION=dev
 (cd firmware/smart-io-module && pio run -e n16r8)
 ```
 

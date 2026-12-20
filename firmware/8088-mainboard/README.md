@@ -257,8 +257,8 @@ BIOS/HOME8088 images only. DOS game tests therefore skip in the default
 root run:
 
 ```sh
-make -C firmware/8088-mainboard bios os msdos BIOS_VERSION=dev-disk
-BIOS_VERSION=dev-disk python3 -m unittest discover -s firmware/8088-mainboard/tests -v
+make -C firmware/8088-mainboard bios os msdos BIOS_VERSION=dev
+BIOS_VERSION=dev python3 -m unittest discover -s firmware/8088-mainboard/tests -v
 ```
 
 Set the test `BIOS_VERSION` to the same label used for assembly.
@@ -277,5 +277,5 @@ and [Prince of Persia 1.4](../../software/msdos/pop1_4/README.md)
 for Smart IO modes 04h and 13h respectively.
 See [build and run instructions](../../software/msdos/README.md). The DOS target
 downloads verified Microsoft and Zork inputs into build output. The default build stays offline.
-Use the updated `dev-disk` BIOS and boardctl for write support. The Microsoft
+Use the updated `dev` BIOS and boardctl for write support. The Microsoft
 kernel and COMMAND.COM remain unmodified.
