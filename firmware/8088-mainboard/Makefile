@@ -58,11 +58,14 @@ endif
 	$(GO) -C ../../tools/boardctl run ./cmd -port $(SERIAL_PORT) keyboard
 
 # One ROM image serves boards with and without the optional LCD module.
-test-images:
+test-images: $(BUILD_DIR)/qnx-io.bin
 	$(MAKE) bios os
 
-test:
+.PHONY: test-emulator
+test-emulator:
 	docker build --build-context software=$(SOFTWARE_DIR) --build-arg BIOS_VERSION=$(BIOS_VERSION) -f tests/Dockerfile -t $(EMULATOR_IMAGE) .
+
+test: test-emulator
 	docker run --rm $(EMULATOR_IMAGE)
 
 clean:
@@ -107,3 +110,15 @@ $(BUILD_DIR)/msdos-io.bin: $(SOFTWARE_DIR)/msdos/io.asm | $(BUILD_DIR)
 
 $(BUILD_DIR)/doshello.com: $(SOFTWARE_DIR)/msdos/programs/hello/main.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
+
+# QNX is optional. Only the board adapter is built in the test container.
+QNX_IMAGE ?= disks/qnx221-original.img
+.PHONY: qnx test-qnx
+qnx: $(BUILD_DIR)/qnx-io.bin
+	python3 scripts/make-qnx-image.py "$(QNX_IMAGE)" $< $(BUILD_DIR)/qnx221.img
+
+$(BUILD_DIR)/qnx-io.bin: $(SOFTWARE_DIR)/qnx/io.asm | $(BUILD_DIR)
+	$(NASM) -f bin -o $@ $<
+
+test-qnx: qnx test-emulator
+	docker run --rm -v "$(abspath $(BUILD_DIR)/qnx221.img):/work/firmware/8088-mainboard/build/qnx221.img:ro" $(EMULATOR_IMAGE) python -m unittest discover -s tests -p test_qnx.py -v

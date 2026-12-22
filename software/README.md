@@ -1,35 +1,34 @@
 # Operating systems
 
-HOME8088 OS and Microsoft MS-DOS 2.0 are supported operating systems for this PC.
-Both boot through the same PC BIOS. **Boot → microSD images** uses a
-[Smart IO card](../firmware/smart-io-module/README.md#microsd) and saves disk
-writes directly to the selected image. Set the FAT read-only attribute on
-the image to protect it. **Boot → UART disk** works without Smart IO. To boot directly
-over UART use `boardctl terminal --disk IMAGE --boot`. UART images are
-writable by default. Add `--disk-readonly` to protect them.
+Install NASM, make and Python 3. From `firmware/8088-mainboard`, run
+`make bios` to build the shared ROM, then build an image for your OS.
 
-| Target | Sources | Build | Disk image |
-| --- | --- | --- | --- |
-| HOME8088 OS | [home8088/](home8088/README.md) | `make os` | `build/home8088.img` |
-| Microsoft MS-DOS 2.0 | [msdos/](msdos/README.md) | `make msdos` | `build/msdos20.img` |
+| Operating system | Build | Disk image |
+| --- | --- | --- |
+| [HOME8088 OS](home8088/README.md) | `make os` | `build/home8088.img` |
+| [Microsoft MS-DOS 2.0](msdos/README.md) | `make msdos` | `build/msdos20.img` |
+| [QNX 2.21](qnx/README.md) (experimental) | `make qnx` | `build/qnx221.img` |
 
-Run these commands from `firmware/8088-mainboard`. `make bios` builds the shared
-ROM. Only `make msdos` fetches pinned upstream files and requires a host C
-compiler to build the Zork interpreter's assembler. The default build stays offline.
+- **HOME8088** includes a native shell, CITY, TIMER, TERMINAL and the
+  [Smart IO utilities](home8088/README.md#commands). The default build stays offline.
+- **MS-DOS** includes the original Microsoft kernel and command interpreter,
+  the board's OEM I/O layer, HELLO, DEBUG and [Zork I](msdos/zork/README.md).
+  The build downloads pinned sources and needs a host C compiler for JWasm.
+  Supply local files to include [Digger](msdos/digger/README.md).
+- **QNX** needs at least 512 KiB of contiguous RAM. Place the
+  [original 1993 floppy image](qnx/README.md#build) at `disks/qnx221-original.img`
+  or set `QNX_IMAGE` to its absolute path.
 
-HOME8088 includes a native shell, CITY, TIMER, TERMINAL and the
-[Smart IO utilities](home8088/README.md#commands) on one disk.
-MS-DOS provides the original Microsoft DOS kernel and command
-interpreter with the board's OEM I/O layer. The same disk includes HELLO,
-DEBUG and [Zork I](msdos/zork/README.md). Local [Digger](msdos/digger/README.md)
-inputs enable the Smart IO graphics build on the same DOS image.
+HOME8088 and DOS use FAT12. Each has its own `programs/` directory and
+application API. QNX keeps its native filesystem.
 
-Each OS keeps its applications in its own `programs/` directory. HOME8088's
-native COM contract and the DOS API are different; applications are built for
-their respective OS. Zork's package-specific preparation lives in `msdos/zork/`.
-Both systems use the board's [image-building scripts](../firmware/8088-mainboard/scripts/).
+## Boot and storage
 
-Generated images and caches live in `build/` and are removed by `make clean`.
-Keep persistent DOS files and game saves in working copies under ignored
-`disks/`, which survives cleaning. HOME8088's kernel only reads its filesystem;
-MS-DOS supports file and directory writes through the shared BIOS.
+- **Boot → microSD images** writes directly to the image on the
+  [Smart IO card](../firmware/smart-io-module/README.md#microsd).
+  Set the file's FAT read-only attribute to protect it.
+- **Boot → UART disk** works without Smart IO. To boot directly, run
+  `boardctl terminal --disk IMAGE --boot`. Add `--disk-readonly` to prevent writes.
+
+HOME8088 only reads its filesystem. For DOS and QNX, keep writable copies
+in `disks/`. Git ignores this directory and `make clean` removes only `build/`.

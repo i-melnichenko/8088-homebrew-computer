@@ -3,7 +3,6 @@
 ROM BIOS performs POST, provides hardware services, runs diagnostics, loads an
 operating system and updates EEPROM. Applications are loaded and run by the OS.
 There is no BIOS program registry, application upload command or resident-app menu.
-The board supports HOME8088 OS and Microsoft MS-DOS 2.0 through the same BIOS.
 
 ## Build
 
@@ -22,8 +21,8 @@ read/write unless `--disk-readonly` is supplied. See
 
 To use Microsoft MS-DOS 2.0, build `make bios msdos` and boot
 `build/msdos20.img`. This build also requires a host C compiler for JWasm.
-Both operating systems work with either boot source.
-See the [operating systems index](../../software/README.md) to choose an image.
+For experimental [QNX 2.21](../../software/qnx/README.md), supply the original
+floppy image to `make qnx`. All three systems use the same ROM.
 
 ### BIOS display selection
 
@@ -47,6 +46,7 @@ again at boot. The independent RAM flasher keeps its LCD and UART interface.
 - `lib/`: shared hardware drivers, memory definitions and BIOS API constants.
 - `../../software/home8088/`: native OS and its `programs/` applications.
 - `../../software/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and the `zork/` package.
+- `../../software/qnx/` contains the QNX 2.21 BIOS adapter.
 - `scripts/`: general image-building tools and ROM size reporting.
 - `tests/`: board emulator and firmware/OS integration tests.
 - `docs/`: BIOS API documentation.
@@ -166,7 +166,7 @@ and continues servicing UART even when the module never replies.
 After pairing once, wake the keyboard on its saved BLE channel. Use Up/Down
 arrows, Enter and Esc in the BIOS menu. To try **Boot → UART disk**, mount the image
 with the terminal command above and omit `--boot`. Keep boardctl running for
-the virtual floppy and console. HOME8088 and MS-DOS read keys via INT 16h.
+the virtual floppy and console. All three systems read keys via INT 16h.
 Only pairing, diagnostics and OTA need the updated Smart IO utilities.
 
 The standard ROM detects [D2 with JP3 or JP4](../../docs/smart-io-module.md#interrupt-request)
@@ -245,19 +245,21 @@ ROM write SW1 must permit writing. `bios-read` can save or compare a complete
 
 ## Verification
 
-`make test` builds images and executes the real assembly in a Docker/Unicorn
-emulator. Tests cover protocol 2.0 rejection of other frame versions, optional
+`make test` runs BIOS, HOME8088 and standalone QNX adapter tests in Docker with Unicorn.
+Tests cover protocol 2.0 rejection of other frame versions, optional
 RAM/chips, diagnostics, EEPROM transfer/readback/reset, BIOS calls on independent
 stacks, PC clock services, boot sectors, FAT12, fragmented COM files and OS return.
 Go tests cover the host transport, PTYs, cancellation and legacy EEPROM upgrades.
-The Docker build excludes host `build/` and `disks/` directories and rebuilds
-BIOS/HOME8088 images only. DOS game tests therefore skip in the default
-`make test` run. To include both OSes and games, install the packages from
+The Docker build excludes host `build/` and `disks/` directories.
+To boot QNX in the emulator, run [`make test-qnx`](../../software/qnx/README.md#verification)
+with a local disk image.
+
+To include MS-DOS and games, install the packages from
 `tests/requirements.txt` in a local Python environment, then from the repository
 root run:
 
 ```sh
-make -C firmware/8088-mainboard bios os msdos BIOS_VERSION=dev
+make -C firmware/8088-mainboard test-images msdos BIOS_VERSION=dev
 BIOS_VERSION=dev python3 -m unittest discover -s firmware/8088-mainboard/tests -v
 ```
 

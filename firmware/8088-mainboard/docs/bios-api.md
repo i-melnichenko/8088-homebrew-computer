@@ -71,6 +71,11 @@ Hardware ISRs preserve registers and never parse frames or write LCD. INT 1Ch
 hooks must remain short and must not reenter cooperative UART processing.
 Programs must not reprogram BIOS-owned PIC/PIT/UART or IVT hardware-IRQ entries.
 
+The [QNX 2.21 kernel adapter](../../../software/qnx/README.md#adapter-and-limits)
+is an exception. It sets PIT channel 0 to 20 Hz and calls the saved ROM
+IRQ0 handler to advance BIOS ticks and acknowledge the PIC. BIOS timeouts
+then follow the 20 Hz clock. Applications should use QNX time services.
+
 ### INT 10h — OS text console
 
 Mode 3 has a logical 80×25 page zero. After reading the boot sector the

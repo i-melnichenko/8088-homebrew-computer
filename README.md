@@ -13,20 +13,23 @@ and software capabilities.
 
 ## Firmware, software and host tools
 
-The repository includes a [32 KiB ROM BIOS](firmware/8088-mainboard/README.md),
-[boardctl](tools/boardctl/README.md), and two supported [operating systems](software/README.md):
+The [32 KiB ROM BIOS](firmware/8088-mainboard/README.md) boots floppy images
+from microSD or over UART with [boardctl](tools/boardctl/README.md).
+See [operating systems](software/README.md) for build requirements.
 
 | Operating system | Build from the repository root | Disk image |
 | --- | --- | --- |
 | [HOME8088 OS](software/home8088/README.md) | `make -C firmware/8088-mainboard os` | `home8088.img` |
 | [Microsoft MS-DOS 2.0](software/msdos/README.md) | `make -C firmware/8088-mainboard msdos` | `msdos20.img` |
+| [QNX 2.21](software/qnx/README.md) (experimental, ≥512 KiB RAM) | `make -C firmware/8088-mainboard qnx QNX_IMAGE=/path/to/qnx.img` | `qnx221.img` |
 
 BIOS performs POST and provides a boot and diagnostics menu on the Smart IO
 40×30 TFT or the 20×4 LCD. The [default BIOS](firmware/8088-mainboard/README.md#bios-display-selection)
-selects the TFT when available. Press F2 to switch displays. Both operating
-systems boot from FAT12 floppy images on microSD or served by boardctl over UART. Images are writable by default.
-Generated base images live in `firmware/8088-mainboard/build/`; keep persistent
-DOS files and saves in working copies under `firmware/8088-mainboard/disks/`.
+selects the TFT when available. Press F2 to switch displays.
+
+Images in `firmware/8088-mainboard/build/` are writable by default.
+Keep DOS and QNX files in working copies under `firmware/8088-mainboard/disks/`
+so they survive rebuilds.
 
 For example, build and boot HOME8088 OS from the repository root:
 
@@ -50,8 +53,6 @@ Rev. 2 uses on-board UART at 3F8..3FF, 9600 8N1, optional PIC/PIT, and an option
 20×4 LCD with JP1 bridged (80/81 ports). POST detects installed SRAM chips across
 00000..9FFFF; the monitor/updater need one working chip anywhere. OS boot requires
 RAM0 and a verified timer, reserving the upper 32 KiB of contiguous RAM for BIOS.
-The PC timer runs at about 18.2065 Hz. Both operating systems use BIOS disk,
-keyboard, console and time services.
 
 Microsoft MS-DOS uses the original, unmodified Microsoft 2.00 kernel and COMMAND
 2.02 with the board's OEM I/O layer. The image includes DEBUG, HELLO and
