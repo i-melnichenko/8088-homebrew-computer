@@ -1,7 +1,8 @@
 # Smart I/O Module configuration
 
-This document records the expansion-bus resource selection for the Smart I/O
-Module PCB in `hardware/kicad/smart-io-module/`.
+This guide covers the Smart I/O Module PCB Rev 1.2 in
+`hardware/kicad/smart-io-module/`. The expansion slot follows Rev.2
+of the [expansion module standard](expansion-module-standard.md).
 
 ## Design files
 
@@ -34,6 +35,8 @@ and SMD components.
 | J2 | 1 | SD connector | Right-angle 1×6 male header, 2.54 mm pitch |
 | J3 | 1 | Expansion connector A | Right-angle 2×20 male header, 2.54 mm pitch |
 | J4 | 1 | Expansion connector B | Right-angle 2×10 male header, 2.54 mm pitch |
+| JP1–JP5 | 5 | Open solder jumpers | Front, I/O address and keyboard IRQ selection |
+| JP6, JP7 | 2 | Open solder jumpers | Back, TFT supply selection |
 
 ## TFT display and microSD module
 
@@ -47,8 +50,14 @@ devices share the SPI clock and data lines, and use independent chip-select
 signals, `TFT_CS` and `SD_CS`. The TFT additionally uses `TFT_RST` and
 `TFT_DC`.
 
-Both connectors provide **3.3 V** power. Do not connect a 5 V-only TFT or SD
-module directly to `J1` or `J2`.
+On Smart I/O Rev 1.2, J1 pin 2 (VCC) has no supply until you bridge a
+jumper on the back of the board. With power disconnected, bridge **JP6
+for 3.3 V** or **JP7 for 5 V**. Use JP7 only if the display accepts a 5 V
+supply. **Bridging both jumpers shorts the 3.3 V and 5 V rails.**
+
+J1 pin 8 (LED) and J2 pin 2 (microSD) stay at 3.3 V. The selector does
+not change the SPI logic levels. On Smart I/O Rev 1.0 and 1.1, J1 pin 2
+is fixed at 3.3 V.
 
 For the four-pin SD header on the red V1.2 display PCB, power already comes
 through the TFT wiring. Connect J2 pins 3, 4, 5 and 6 to SD_CS, SD_MOSI,
@@ -177,22 +186,24 @@ discovery with F0h. A disk failure never redirects a guest request to UART.
 
 ## Interrupt request
 
-Rev 1.0 and 1.1 use the same keyboard IRQ circuit. Keep JP2 for C0h.
+Keep JP2 for C0h. Rev 1.2 adds JP5 for hosts that accept keyboard IRQ1.
 With power disconnected, check that U2 (74HC595) and D2 (BAT54WS) are
 fitted. U2 pin 4 (QE) drives D2 pad 2 (anode). Pad 1 (cathode, marked end)
-goes to the common side of JP3 and JP4. Choose one unused IRQ line or
-leave both jumpers open for polling. **Never bridge both.**
+goes to the common side of JP3, JP4 and JP5. **Bridge at most one IRQ
+jumper.** Leave all IRQ jumpers open for polling.
 
-| IRQ jumper | Route on the rev 2 mainboard | BIOS Info → SMART KBD |
+| IRQ jumper | Route on the rev 2 mainboard | BIOS Info → Keyboard |
 | --- | --- | --- |
-| Neither | No IRQ connection | `POLLING` |
+| All open | No IRQ connection | `Polling` |
 | JP3 (preferred) | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `IRQ5` |
 | JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `IRQ6` |
+| JP5 (Rev 1.2) | J4 pin 13 → EXP_IRQ1 | Requires a BIOS with IRQ1 support |
 
 Here J4 is the module's expansion connector B. D3 connects U2 QG to CPU
 HOLD (J4 pin 3). The firmware keeps QG low even when D3 is fitted.
 
-The standard BIOS and ESP32 images cover all three configurations.
+The [standard BIOS](../firmware/8088-mainboard/bios/smart_keyboard.inc)
+probes IRQ5 and IRQ6 only. Leave JP5 open with this BIOS.
 After a successful IRQ0 test, the BIOS looks for a keyboard IRQ offer and
 verifies delivery through the edge-triggered 8259A. A missing jumper or
 failed test leaves the keyboard in polling mode. The menu's **IRQ test**
@@ -206,7 +217,7 @@ The [BIOS debugger](../firmware/8088-mainboard/README.md#f12-debugger)
 uses the BLE keyboard and TFT on C0h. For an asynchronous break, fit D4
 with power off. U2 pin 5 (QF) drives D4 pad 2 (anode). Pad 1 (marked
 cathode) goes to J3 pin 8, the mainboard NMI input. This path is independent
-of JP3 and JP4. With D4 omitted, BIOS can still see F12 on the next keyboard
+of JP3, JP4 and JP5. With D4 omitted, BIOS can still see F12 on the next keyboard
 poll. A program looping with no BIOS calls needs D4.
 
 The ESP32 pulses QF once per accepted break with both SPI devices deselected.
