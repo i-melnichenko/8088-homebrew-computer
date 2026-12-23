@@ -2,48 +2,70 @@
 #include <stdint.h>
 #include <string.h>
 #include "font8x8.h"
+#include "font4x8.h"
+#include "keyboard.h"
 
 // One page of CP437 cells. No heap allocation, accessed only by loop().
 class TextScreen {
 public:
-    static constexpr int cols = 40, rows = 30, count = cols * rows;
+    static constexpr int rows = 25, maxCells = 80 * rows;
+    static constexpr uint8_t text40 = 0x46, text80 = 0x54;
+    static constexpr uint8_t resume40 = 0x55, resume80 = 0x56;
+    static constexpr uint8_t hold = 0x57, present = 0x58;
+    int cols = 40;
     struct Cell { uint8_t ch, attr; };
-    Cell page[count];
+    Cell page[maxCells];
     int x = 0, y = 0;
     uint8_t attr = 7;
 
     struct SavedPage {
-        Cell cells[count];
-        int x, y;
+        Cell cells[maxCells];
+        int x, y, cols;
         uint8_t attr;
-        bool cursor, ui;
+        bool cursor;
     };
 
     void save(SavedPage &s) const {
         memcpy(s.cells, page, sizeof page);
         s.x = x; s.y = y; s.attr = attr; s.cursor = cursor;
-        s.ui = ui;
+        s.cols = cols;
     }
 
     void restore(const SavedPage &s) {
         memcpy(page, s.cells, sizeof page);
         x = s.x; y = s.y; attr = s.attr; cursor = s.cursor;
-        ui = s.ui;
-        scrolling = false;
-        changed = true;
+        holding = false;
+        setColumns(s.cols);
+        invalidate();
     }
 
     TextScreen() {
         clear();
         // This screen also works with a keyboard-only BIOS.
-        label(13, 12, 0x1F, "   SMART IO   ");
-        label(11, 14, 0x0B, "8088   40 x 30   PC");
-        label(9, 17, 0x07, "Waiting for OS console");
+        label(13, 9, 0x1F, "   SMART IO   ");
+        label(11, 11, 0x0B, "8088   40 x 25   PC");
+        label(9, 14, 0x07, "Waiting for OS console");
         cursor = false;
     }
 
-    void clear() {
-        ui = false;
+    int cellWidth() const { return cols == 80 ? 4 : 8; }
+
+    // Draw transient messages on the outgoing frame. BIOS and debugger
+    // writes to the covered rows remain visible when the message expires.
+    void banner(const keyboard::Banner &b) {
+        notice = b;
+        changed = true;
+    }
+
+    void label(int col, int row, uint8_t color, const char *s) {
+        if (row < 0 || row >= rows || col < 0 || col >= cols) return;
+        changed = true;
+        while (*s && col < cols) page[row*cols+col++] = {uint8_t(*s++), color};
+    }
+
+    void clear(bool wide = false) {
+        setColumns(wide ? 80 : 40);
+        holding = false;
         scrolling = false;
         changed = true;
         for (auto &c : page) c = {' ', 7};
@@ -66,21 +88,40 @@ public:
             else if (y + 1 < rows) { x = 0; ++y; }
             break;
         case 0xE0:
-            if (value < cols) x = value;
-            else if (value < cols + rows) y = value - cols;
-            else if (value == 0x46) clear();
-            else if (value == 0x47) cursor = false;
+            // The row range and control bytes are identical in both modes.
+            if (value < 40) x = value;
+            else if (value < 40 + rows) y = value - 40;
+            else if (value >= 0x80 && value < 0xA8 && cols == 80) x = 40 + value - 0x80;
+            else if (value == text40 || value == text80) {
+                const bool staged = holding && value == text40;
+                clear(value == text80);
+                holding = staged;
+            } else if (value == resume40 || value == resume80) {
+                holding = false;
+                if ((value == resume80) != (cols == 80)) clear(value == resume80);
+            } else if (value == 0x47) cursor = false;
             else if (value == 0x48) cursor = true;
-            else if (value == 0x4B) ui = true;
+            else if (value == 0x4B) {
+                // Fill in place without changing the cursor, grid or frame hold.
+                for (int i = 0; i < count; ++i) page[i] = {' ', attr};
+            }
+            else if (value == hold) holding = true;
+            else if (value == present) holding = false;
             break;
         }
     }
 
     // Finish one coherent page before sampling the next scroll. The
     // producer can keep writing to page while SPI sends the snapshot.
-    bool nextSpan(uint32_t now, int &first, int &length, int limit = cols) {
+    bool nextSpan(uint32_t now, int &first, int &length, int limit = 40) {
+        if (notice.expire(now)) changed = true;
         if (scan == count) {
-            const int nextCaret = cursor && ((now / 500) & 1) == 0 ? y*cols+x : -1;
+            // Finish any SPI snapshot already in flight, then keep it on
+            // the panel through the clear and all eight-cell BIOS bursts.
+            if (holding) return false;
+            int nextCaret = cursor && ((now / 500) & 1) == 0 ? y*cols+x : -1;
+            if (notice.duration && (!notice.badgeWidth || (y == 0 && x >= cols - notice.badgeWidth)))
+                nextCaret = -1;
             if (!changed && nextCaret == caret) return false;
             if (painted && now - lastPaint < 12) return false;
             // A wrap or LF at the bottom moves the whole page. Collect
@@ -94,18 +135,37 @@ public:
             changed = false;
             caret = nextCaret;
             memcpy(frame, page, sizeof frame);
-            layout();
+            if (notice.duration && notice.badgeWidth) {
+                // On cursorless screens keep existing text at the top visible.
+                int first = cols - notice.badgeWidth;
+                if (!cursor) {
+                    for (int i = first; i < cols; ++i) {
+                        if (frame[i].ch == ' ') continue;
+                        first += (rows - 2)*cols;
+                        break;
+                    }
+                }
+                for (int i = 0; i < notice.badgeWidth; ++i)
+                    frame[first+i] = {uint8_t(notice.message[i]), 0x2F};
+            } else if (notice.duration) {
+                Cell *dest = frame + 22*cols + (cols-40)/2;
+                for (int i = 0; i < 40; ++i) {
+                    dest[i] = {uint8_t(notice.title[i]), 0x1F};
+                    dest[cols+i] = {uint8_t(notice.message[i]), 0x1E};
+                }
+            }
             scan = 0;
         }
         while (scan < count && sent[scan] == signature(scan)) ++scan;
         if (scan == count) return false;
         first = scan;
         int end = scan + cols - scan % cols;
-        // Keep the original byte budget per mailbox poll, even on tall bands.
-        if (height(first / cols) == 12 && limit > 1) limit = limit * 8 / 12;
+        // limit is measured in 8x8 tiles. Keep the SPI budget for all layouts.
+        if (limit > 40) limit = 40;
+        limit = limit * 64 / (height(first / cols) * cellWidth());
+        if (limit < 1) limit = 1;
         if (end > first + limit) end = first + limit;
-        // Four unchanged cells cost 512 bytes on SPI. Split there,
-        // but include short gaps to avoid excessive U2 switching.
+        // Split at four unchanged cells. Include shorter gaps to limit U2 switching.
         int stop = first + 1;
         for (int i = first + 1; i < end; ++i) {
             if (sent[i] != signature(i)) stop = i + 1;
@@ -128,45 +188,39 @@ public:
     }
 
     uint8_t color(int i) const { return frame[i].attr; }
-    int top(int row) const { return offsets[row]; }
-    int height(int row) const { return top(row+1) - top(row); }
+    // Both text modes distribute the 240 scanlines over the same 25 rows.
+    static constexpr int top(int row) { return row * 240 / rows; }
+    static constexpr int height(int row) { return top(row+1) - top(row); }
+    static constexpr int inset(int row) { return (height(row) - 8) / 2; }
 
     uint8_t glyph(int i, int line) const {
-        // Continue the CP437 vertical rule through the band padding.
-        if (line < 0 || line >= 8)
-            return frame[i].ch == 0xB3 ? font8x8[0xB3][0] : 0;
-        return i == caret && line >= 6 ? 255 : font8x8[frame[i].ch][line];
+        const uint8_t ch = frame[i].ch;
+        if (line < 0 || line >= 8) {
+            // Extend CP437 rules and block fills across the extra scanlines.
+            if (ch < 0xB0 || ch > 0xDF) return 0;
+            line = line < 0 ? 0 : 7;
+        } else if (i == caret && line >= 6) return 255;
+        return cols == 80 ? narrowGlyph(ch, line) : font8x8[ch][line];
     }
 
 private:
-    bool ui = false;
-    uint8_t offsets[rows+1] = {};
+    int count = 40 * rows;
+    bool holding = false;
 
-    // Freeze geometry with the frame. The monitor reserves the space
-    // above its footer for empty cells and the continuous column rule.
-    void layout() {
-        int y = 0;
-        for (int r = 0; r < rows; ++r) {
-            int bottom = y + 8;
-            if (ui) {
-                const auto ink = frame[r*cols].attr;
-                if (r == 0 || ink == 0x30 || ink == 0x1F) bottom += 4;
-                if (bottom > 228) bottom = 228;
-                if (r == rows-1) bottom = 240;
-            }
-            if (top(r) != y || top(r+1) != bottom)
-                memset(sent + r*cols, 0, cols * sizeof *sent);
-            offsets[r] = y;
-            y = bottom;
-        }
-        offsets[rows] = y;
+    // A stride change discards any partly transmitted snapshot.
+    void setColumns(int width) {
+        if (cols == width) return;
+        cols = width;
+        count = cols * rows;
+        invalidate();
     }
 
     static constexpr uint32_t quietMs = 24, maxWaitMs = 110;
     uint32_t lastInput = 0, scrollStart = 0;
     bool scrolling = false;
-    uint32_t sent[count] = {};
-    Cell frame[count];
+    uint32_t sent[maxCells] = {};
+    Cell frame[maxCells];
+    keyboard::Banner notice{};
     int scan = count, caret = -1;
     uint32_t lastPaint = 0;
     bool painted = false, changed = true;
@@ -174,9 +228,6 @@ private:
 
     uint32_t signature(int i) const {
         return frame[i].ch | (frame[i].attr << 8) | (i == caret ? 0x20000u : 0x10000u);
-    }
-    void label(int col, int row, uint8_t color, const char *s) {
-        while (*s && col < cols) page[row*cols+col++] = {uint8_t(*s++), color};
     }
     void put(uint8_t ch) {
         if (ch == 13) { x = 0; return; }

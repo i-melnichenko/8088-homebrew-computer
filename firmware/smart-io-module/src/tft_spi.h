@@ -14,7 +14,7 @@ namespace tft {
 // There is no hardware CS and no connection to the shared MISO pin.
 class RowSPI {
 public:
-    static constexpr int rowBytes = TextScreen::cols * 8 * 8 * 2;
+    static constexpr int rowBytes = 320 * 8 * 2;
     bool available = false;
 
 #ifdef ARDUINO_ARCH_ESP32

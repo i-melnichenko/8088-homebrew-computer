@@ -49,6 +49,92 @@ static void gpio_set_level(int p, int v) {
 }
 #include "../src/tft.h"
 
+static void checkMenuFrames() {
+    TextScreen s;
+    int start, length;
+    auto control = [&](uint8_t v) { s.accept(0xE0 | (v >> 4), 0x90 | (v & 15), 0); };
+    auto begin = [&]() {
+        control(0x57);
+        control(0x46);
+        control(0x47);
+        s.accept(0xA7, 0x90, 0); // the page takes the color set before 4Bh
+        control(0x4B);
+        control(0x59); // legacy split command must have no effect
+        s.label(0, 0, 0x1F, " MAIN MENU");
+    };
+    begin();
+    s.label(0, 2, 0x1F, " \x10 Boot            ");
+    s.label(21, 2, 0x71, "Drive A");
+    assert(!s.nextSpan(50, start, length));
+    control(0x58);
+    while (s.nextSpan(100, start, length)) {}
+    assert(s.color(23*40+39) == 0x70 && s.color(1*40+20) == 0x70 && s.color(3*40+19) == 0x70);
+    // A selected row is ordinary text. No generated cells in either gap.
+    assert(s.color(2*40) == 0x1F && s.color(2*40+18) == 0x1F);
+    for (int row : {1, 3}) {
+        for (int x = 0; x < 19; ++x) {
+            assert(s.color(row*40+x) == 0x70);
+            for (int line = 0; line < 8; ++line) assert(!s.glyph(row*40+x, line));
+        }
+    }
+
+    control(0x57); // moving the highlight must not publish the gap between rows
+    s.label(0, 2, 0x70, "   Boot            ");
+    assert(!s.nextSpan(200, start, length));
+    s.label(0, 4, 0x1F, " \x10 Smart IO        ");
+    control(0x58);
+    assert(s.nextSpan(250, start, length) && start == 2*40);
+    assert(s.color(1*40) == 0x70 && s.color(3*40) == 0x70 && s.color(5*40) == 0x70);
+    begin(); // allow the old SPI transfer to finish while receiving another page
+    while (s.nextSpan(300, start, length)) assert(start/40 == 4);
+    assert(s.color(4*40) == 0x1F);
+    s.label(1, 3, 0xF0, " text in a field   ");
+    s.label(1, 4, 0x70, " next line         ");
+    assert(!s.nextSpan(400, start, length));
+    control(0x58);
+    while (s.nextSpan(450, start, length)) assert(start/40 <= 5);
+    assert(s.glyph(4*40+2, 0) == font8x8['n'][0] && s.color(4*40+2) == 0x70); // no padding
+
+    // A full-width selection also leaves the following line intact.
+    control(0x57); control(0x46); control(0x47);
+    s.accept(0xA7, 0x90, 0);
+    control(0x4B);
+    s.label(0, 2, 0x1F, " \x10 A.IMG                                ");
+    s.label(3, 3, 0x70, "B.IMG");
+    control(0x58);
+    while (s.nextSpan(480, start, length)) {}
+    assert(s.color(1*40) == 0x70 && s.color(3*40) == 0x70 && s.glyph(3*40+3, 0) == font8x8['B'][0]);
+
+    control(0x57); // an interrupted update cannot freeze the OS console
+    control(0x54);
+    assert(s.nextSpan(500, start, length) && s.cols == 80);
+}
+
+// A fill changes cells only. Neither screen geometry nor the cursor moves.
+static void checkFill(bool wide) {
+    TextScreen s;
+    s.clear(wide);
+    int start, length;
+    s.accept(0xE4, 0x97, 0);
+    s.x = 7;
+    s.y = 12;
+    s.label(0, 12, 7, "Text");
+    while (s.nextSpan(100, start, length)) {}
+    s.accept(0xE4, 0x9B, 0);
+    assert(s.x == 7 && s.y == 12 && s.cols == (wide ? 80 : 40));
+    assert(s.nextSpan(200, start, length) && start == 12*s.cols && length == 4);
+    assert(!s.nextSpan(200, start, length));
+    s.attr = 0x70;
+    s.accept(0xE4, 0x9B, 0);
+    while (s.nextSpan(300, start, length)) {}
+    for (int row = 0; row < s.rows; ++row) {
+        assert(s.top(row) == row*240/25);
+        assert(s.inset(row) == (s.height(row)-8)/2);
+        for (int x = 0; x < s.cols; ++x)
+            assert(s.color(row*s.cols+x) == 0x70 && s.page[row*s.cols+x].ch == ' ');
+    }
+}
+
 static void checkFps() {
     GraphicsScreen g;
     uint32_t now = 0xFFFFFF00u; // cross the millis() wrap during the first sample
@@ -63,7 +149,6 @@ static void checkFps() {
     };
     int first, len;
     control(0x4E);
-    control(0x4F);
     while (g.nextSpan(now+5, first, len, 40)) {}
     expect(nullptr);
     g.toggleFps();
@@ -103,7 +188,94 @@ static void checkFps() {
     assert(g.color(0,20) == 3);
 }
 
+static void checkBanner(bool wide) {
+    TextScreen screen;
+    screen.clear(wide);
+    const int col = (screen.cols - 40) / 2;
+    const int cell = 23 * screen.cols + col;
+    screen.label(col, 23, 0x07, "Original");
+    auto paint = [&](uint32_t now) {
+        int first, length;
+        while (screen.nextSpan(now, first, length)) {}
+    };
+    const uint32_t start = 0xFFFFFF00;
+    screen.banner({"BLE  Test", "Type 001234 and press Enter", start, 1000, 0});
+    paint(start);
+    assert(screen.page[cell].ch == 'O');
+    assert(screen.color(cell - screen.cols) == 0x1F && screen.color(cell) == 0x1E);
+    for (int line = 0; line < 8; ++line)
+        assert(screen.glyph(cell+5,line) == (wide ? narrowGlyph('0',line) : font8x8['0'][line]));
+    screen.label(col, 23, 0x0B, "New text");
+    paint(start + 950);
+    assert(screen.color(cell) == 0x1E && screen.page[cell].ch == 'N');
+    paint(start + 1000);
+    assert(screen.color(cell) == 0x0B && screen.color(cell - screen.cols) == 7);
+
+    const int left = screen.cols - 20;
+    const uint32_t connected = start + 1300;
+    screen.label(left, 0, 0x1F, "Original");
+    screen.banner(keyboard::Banner::success("Keyboard connected", connected, 1800));
+    paint(connected);
+    assert(screen.color(left-1) == 7 && screen.color(cell) == 0x0B);
+    assert(screen.glyph(0, 7) == 255); // DOS cursor outside the badge
+    for (int i = 0; i < 20; ++i) {
+        assert(screen.color(left+i) == 0x2F);
+        const uint8_t ch = " Keyboard connected "[i];
+        for (int line = 0; line < 8; ++line)
+            assert(screen.glyph(left+i,line) == (wide ? narrowGlyph(ch,line) : font8x8[ch][line]));
+    }
+    screen.label(left, 0, 0x0E, "Updated");
+    paint(connected + 1700);
+    assert(screen.color(left) == 0x2F && screen.page[left].ch == 'U');
+    paint(connected + 1800);
+    assert(screen.color(left) == 0x0E);
+    assert(screen.glyph(left, 2) == (wide ? narrowGlyph('U',2) : font8x8['U'][2]));
+
+    screen.clear();
+    screen.accept(0xE4,0x97,0);
+    screen.accept(0xE4,0x9B,0);
+    screen.label(0, 0, 0x1F, " MAIN MENU                              ");
+    screen.banner(keyboard::Banner::success("Keyboard connected", connected + 2000, 1800));
+    paint(connected + 2000);
+    assert(screen.color(20) == 0x2F && screen.color(19) == 0x1F);
+    screen.label(34, 0, 0x4F, " FAIL ");
+    paint(connected + 2100);
+    assert(screen.color(35) == 0x4F && screen.color(23*40+20) == 0x2F);
+}
+
+static void checkGraphicsBanner() {
+    GraphicsScreen g;
+    const uint32_t start = 0xFFFFFF00;
+    int first, len;
+    for (int mode : {0x9C, 0x9E}) {
+        g.accept(0xE4, mode, start);
+        g.toggleFps();
+        while (g.nextSpan(start+5, first, len, 40)) {}
+        g.banner(keyboard::Banner::success("Keyboard connected", start, 1800));
+        assert(g.nextSpan(start+10, first, len, 40) && first == 20 && len == 20);
+        assert(g.pixel(159, 0, tft::palette) == 0 && g.pixel(160, 0, tft::palette) == tft::palette[2]);
+        assert(g.pixel(168, 0, tft::palette) == tft::palette[15]); // K
+        assert(!g.nextSpan(start+1799, first, len, 40));
+        assert(g.nextSpan(start+1800, first, len, 40) && first == 20 && len == 20);
+        assert(g.pixel(160, 0, tft::palette) == 0);
+        g.banner({"BLE  Test", "Type 001234 and press Enter", start+2000, 1000, 0});
+        assert(g.nextSpan(start+2000, first, len, 40) && first == 28*40 && len == 40);
+        assert(g.nextSpan(start+2000, first, len, 40) && first == 29*40 && len == 40);
+        assert(g.pixel(319, 239, tft::palette) == tft::palette[1]);
+        g.banner(keyboard::Banner::success("Keyboard saved", start+2100, 3000));
+        assert(g.nextSpan(start+2100, first, len, 40) && first == 24 && len == 16);
+        assert(g.pixel(319, 239, tft::palette) == 0);
+        while (g.nextSpan(start+5100, first, len, 40)) {}
+    }
+}
+
 int main() {
+    checkMenuFrames();
+    checkFill(false);
+    checkFill(true);
+    checkBanner(false);
+    checkBanner(true);
+    checkGraphicsBanner();
     checkFps();
     auto &screen = tft::screen;
     screen.accept(0xE4,0x96, millis());
@@ -124,30 +296,36 @@ int main() {
     auto expect = [&](unsigned value) { assert(stream.at(pos++) == value); };
     auto data = [&](unsigned value) { expect(256 + (value >> 8)); expect(256 + (value & 255)); };
     expect(0x11); expect(0x3A); expect(0x155); expect(0x36); expect(0x128); expect(0x29);
-    for (unsigned row = 0; row < 30; ++row) {
-        for (unsigned col = 0; col < 40; col += 4) {
-            expect(0x2A); data(col*8); data(col*8+31);
-            expect(0x2B); data(row*8); data(row*8+7);
+    for (int row = 0; row < 25; ++row) {
+        const int top = row*240/25, height = (row+1)*240/25 - top;
+        const int span = 4*8/height;
+        for (int col = 0; col < 40; col += span) {
+            const int width = 8 * (col + span <= 40 ? span : 40 - col);
+            expect(0x2A); data(col*8); data(col*8+width-1);
+            expect(0x2B); data(top); data(top+height-1);
             expect(0x2C);
-            for (int line = 0; line < 8; ++line)
-                for (int x = 0; x < 32; ++x) {
+            for (int y = 0; y < height; ++y) {
+                int line = y - (height-8)/2;
+                for (int x = 0; x < width; ++x) {
                     bool letter = !row && !col && x < 8;
-                    data(letter ? (font8x8['A'][line] & (128 >> x) ? 0xFFEA : 0x0015) : 0);
+                    bool ink = letter && line >= 0 && line < 8 && (font8x8['A'][line] & (128 >> x));
+                    data(ink ? 0xFFEA : letter ? 0x0015 : 0);
                 }
+            }
         }
     }
     assert(pos == stream.size() && clocks == 8 * pos);
     screen.clear();
     auto put = [&](uint8_t v){ screen.accept(0x80 | (v >> 4), 0x90 | (v & 15), millis()); };
-    for (int line = 0; line < 30; ++line) {
+    for (int line = 0; line < 25; ++line) {
         put('A'+line); put(13); put(10);
     }
-    assert(screen.page[0].ch == 'B' && screen.y == 29 && screen.x == 0);
+    assert(screen.page[0].ch == 'B' && screen.y == 24 && screen.x == 0);
     put('X'); put(8); put('Y');
-    assert(screen.page[1160].ch == 'Y');
+    assert(screen.page[960].ch == 'Y');
     screen.accept(0xE2, 0x97, millis()); // x=39
     put('Z');
-    assert(screen.page[1159].ch == 'Z' && screen.x == 0 && screen.y == 29);
+    assert(screen.page[959].ch == 'Z' && screen.x == 0 && screen.y == 24);
     int first, length;
     assert(screen.nextSpan(millis()+24, first, length));
     assert(screen.glyph(0,0) == font8x8['C'][0]);
@@ -155,21 +333,21 @@ int main() {
     TextScreen busy;
     busy.clear();
     busy.accept(0xe4, 0x97, 0);
-    for (int row = 0; row < 30; ++row)
+    for (int row = 0; row < 25; ++row)
         for (int col = 0; col < 40; ++col)
             busy.accept(0xc4, 0x91 + row%2, 0);
-    for (int row = 0; row < 30; ++row) {
-        assert(busy.nextSpan(row, first, length));
-        assert(first == row*40 && length == 40);
-        if (!row) busy.accept(0x80, 0x9a, 0); // LF while sending the first row
-        for (int line = 0; line < 8; ++line)
-            assert(busy.glyph(first,line) == font8x8['A'+row%2][line]);
-    }
-    for (int row = 0; row < 30; ++row) {
-        assert(busy.nextSpan(50+row, first, length));
-        assert(first == row*40 && length == 40);
-        for (int line = 0; line < 8; ++line)
-            assert(busy.glyph(first,line) == font8x8[row == 29 ? ' ' : 'B'-row%2][line]);
+    for (int pass = 0; pass <= 1; ++pass) {
+        int seen = 0;
+        while (busy.nextSpan(pass * 50, first, length)) {
+            const int row = first/40;
+            assert(first == seen && length > 0 && first%40 + length <= 40);
+            if (!pass && !first) busy.accept(0x80, 0x9a, 0); // LF during first row
+            const int ch = pass ? (row == 24 ? ' ' : 'B'-row%2) : 'A'+row%2;
+            for (int line = 0; line < 8; ++line)
+                assert(busy.glyph(first,line) == font8x8[ch][line]);
+            seen += length;
+        }
+        assert(seen == 25 * 40);
     }
     assert(!busy.nextSpan(100,first,length));
 
@@ -179,7 +357,7 @@ int main() {
     batched.clear();
     const uint32_t base = UINT32_MAX - 10;
     batched.accept(0xe4, 0x97, base-100); // hide cursor
-    batched.accept(0xe4, 0x95, base-100); // bottom row
+    batched.accept(0xe4, 0x90, base-100); // bottom row
     while (batched.nextSpan(base-100, first, length)) {}
     batched.accept(0x84, 0x91, base);      // A
     batched.accept(0x80, 0x9a, base);      // LF
@@ -187,11 +365,11 @@ int main() {
     batched.accept(0x84, 0x92, base+18);   // B
     batched.accept(0x80, 0x9a, base+20);
     assert(!batched.nextSpan(base+43, first, length));
-    assert(batched.nextSpan(base+44, first, length) && first == 27*40 && length == 1);
-    assert(batched.nextSpan(base+45, first, length) && first == 28*40+1 && length == 1);
+    assert(batched.nextSpan(base+44, first, length) && first == 22*40 && length == 1);
+    assert(batched.nextSpan(base+45, first, length) && first == 23*40+1 && length == 1);
     assert(!batched.nextSpan(base+46, first, length));
     batched.accept(0x84, 0x93, base+60);
-    assert(batched.nextSpan(base+60, first, length) && first == 29*40+2);
+    assert(batched.nextSpan(base+60, first, length) && first == 24*40+2);
     assert(!batched.nextSpan(base+60, first, length));
 
     // Constant LF traffic cannot indefinitely postpone the next frame.
@@ -199,7 +377,7 @@ int main() {
         batched.accept(0x80, 0x9a, base+100+ms);
         assert(!batched.nextSpan(base+100+ms, first, length));
     }
-    assert(batched.nextSpan(base+210, first, length) && first == 16*40);
+    assert(batched.nextSpan(base+210, first, length) && first == 11*40);
 
     // Distant changes on the same line should not send the intervening cells.
     TextScreen sparse;
@@ -214,29 +392,73 @@ int main() {
     assert(sparse.nextSpan(20, first, length) && first == 0 && length == 5);
     assert(sparse.nextSpan(21, first, length) && first == 39 && length == 1);
     assert(!sparse.nextSpan(22, first, length));
-    // Padded bands share a boundary and leave the last shortcut at pixel 239.
+    // The full 25-row text grid fits the SPI buffer and ends at pixel 239.
     TextScreen monitor;
     monitor.clear();
     monitor.accept(0xe4, 0x97, 0);
-    monitor.page[40] = {'A', 0x30};
-    monitor.page[41] = {0xb3, 0x30};
     TextScreen::SavedPage guest;
+    monitor.page[40] = {'A', 0x30};
     monitor.save(guest);
     monitor.accept(0xe4, 0x9b, 0);
+    monitor.page[40] = {'A', 0x70};
+    monitor.page[41] = {0xb3, 0x78};
     while (monitor.nextSpan(0, first, length)) {
         assert(length * monitor.height(first/40) * 16 <= tft::RowSPI::rowBytes);
     }
-    assert(monitor.top(0) == 0 && monitor.top(1) == 12 && monitor.top(2) == 24);
-    assert(monitor.top(29) == 228 && monitor.top(30) == 240);
+    assert(monitor.top(0) == 0 && monitor.top(1) == 9 && monitor.top(2) == 19);
+    assert(monitor.top(24) == 230 && monitor.top(25) == 240);
+    for (int r = 1; r < 24; ++r) assert(monitor.height(r) == 9 || monitor.height(r) == 10);
     assert(!monitor.glyph(40, -2) && !monitor.glyph(40, 9));
     assert(monitor.glyph(41, 8) == font8x8[0xb3][0]);
     monitor.restore(guest);
     assert(monitor.nextSpan(20, first, length) && first == 0);
-    for (int r = 0; r <= 30; ++r) assert(monitor.top(r) == r*8);
+    for (int r = 0; r <= 25; ++r) assert(monitor.top(r) == r*240/25);
+
     // Graphics mode, including both CGA banks and the last visible pixel.
     auto video = [&](uint8_t op, uint8_t v) {
         tft::accept(op | (v >> 4), 0x90 | (v & 15), millis());
     };
+    // Change stride while the old frame is incomplete. Check the last
+    // column at pixel 319, the caret, the scroll and both resume commands.
+    video(0xE0, 0x54);
+    assert(screen.cols == 80 && screen.cellWidth() == 4 && !screen.painting());
+    assert(narrowGlyph('0', 3) != narrowGlyph('O', 3));
+    assert(narrowGlyph(0xb3, 0) == 0x20 && narrowGlyph(0xba, 0) == 0x50);
+    assert(narrowGlyph(0xb1, 0) == 0x50 && narrowGlyph(0xdb, 0) == 0xf0);
+    video(0xE0, 0x80);
+    assert(screen.x == 40);
+    video(0xE0, 0xA7);
+    video(0xE0, 0x40);
+    video(0xA0, 0x1E);
+    video(0xC0, 'A');
+    video(0xE0, 0x56);
+    assert(screen.x == 79 && screen.y == 24 && screen.page[1999].ch == 'A');
+    int cells = 0;
+    while (screen.nextSpan(2000, first, length)) {
+        const int h = screen.height(first/80);
+        assert(first == cells && first%80 + length <= 80);
+        assert(length * h * 8 <= tft::RowSPI::rowBytes);
+        tft::raster(first, length, h);
+        cells += length;
+    }
+    assert(cells == 2000 && screen.color(1999) == 0x1E);
+    assert(screen.glyph(1999, 1) == 0x40 && screen.glyph(1999, 6) == 0xFF);
+    pos = stream.size();
+    tft::draw(1999, 1);
+    expect(0x2A); data(316); data(319);
+    expect(0x2B); data(230); data(239);
+    expect(0x2C);
+    assert(stream.size() == pos + 4*10*2);
+    assert(tft::pixels[16] == 0 && tft::pixels[17] == 0x15);
+    assert(tft::pixels[18] == 0xFF && tft::pixels[19] == 0xEA);
+    put('Z');
+    assert(screen.x == 0 && screen.y == 24 && screen.page[1919].ch == 'Z');
+    video(0xE0, 0x55);
+    assert(screen.cols == 40 && screen.x == 0 && screen.y == 0);
+    video(0xE0, 0xA7);
+    assert(screen.x == 0);
+    video(0xE0, 0x56);
+    assert(screen.cols == 80 && screen.page[1919].ch == ' ');
     auto &g = tft::graphics;
     video(0xE0, 0x4C);
     assert(g.active);
@@ -282,8 +504,7 @@ int main() {
     assert(!g.pixel(0,19,tft::palette) && !g.pixel(319,220,tft::palette));
     assert(g.nextSpan(millis()+5, first, length, 40));
     uint8_t ack;
-    assert(!g.burstReply(0xB0, ack)); // mode 13h without a 4Fh probe
-    video(0xE0, 0x4F);
+    assert(g.burstReply(0xB0, ack) && ack == 0x7F);
     auto packet = [&](const std::vector<uint8_t> &commands) {
         unsigned i = 0;
         for (auto cmd : commands) {
@@ -314,11 +535,15 @@ int main() {
     assert(g.pixel(319,219,tft::palette) == 0x07E0);
     packet(run);
     g.burstLatched(0xC0, millis()); // 257th index
-    assert(!g.receiving() && !g.burstReply(0xB0, ack));
+    assert(!g.receiving() && g.burstReply(0xB0, ack));
     video(0xE0, 0x4C);
+    assert(!g.burstReply(0xB0, ack));
     assert(!g.vga && !g.color(319,219));
+    video(0xE0, 0x54);
+    assert(!g.active && screen.cols == 80);
+    video(0xE0, 0x4C);
     video(0xE0, 0x46);
-    assert(!g.active && screen.page[0].ch == ' ');
+    assert(!g.active && screen.cols == 40 && screen.page[0].ch == ' ');
     // An IRQ survives every latch update in a complete TFT transfer.
     assert(!irqEdges && !nmiEdges);
     tft::pulseNmi();

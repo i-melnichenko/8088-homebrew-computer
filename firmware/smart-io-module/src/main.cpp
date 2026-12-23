@@ -1,6 +1,7 @@
-// Smart I/O Rev 1.0. BLE keyboard, OTA and write-only TFT. SD MISO only on J2.
+// Smart I/O Rev 1.x. BLE keyboard, OTA and write-only TFT. SD MISO only on J2.
 #include <Arduino.h>
 #include "driver/gpio.h"
+#include "esp_log.h"
 #include "soc/gpio_reg.h"
 #include "ota.h"
 #include "keyboard.h"
@@ -137,7 +138,6 @@ void pollMailbox() {
     // duplicate reads and repeated OUTs cannot dequeue an extra character.
     static uint8_t previous = 0;
     static uint32_t lastPoll = 0;
-    static bool pairingUI = false;
     static bool video = false;
     uint8_t cmd = readU4();
     // Short, stable samples during a sector burst. Yield regularly even if
@@ -190,12 +190,12 @@ void pollMailbox() {
     if (cmd == previous) {
         if (cmd == irqWait) {
             const uint8_t key = keyboard::peek();
-            if (debugger.requested || key == 2 || key > 4) tft::setIrq(true);
+            if (debugger.requested || key == keyboard::Overflow || key > irqOffer) tft::setIrq(true);
         }
         return;
     }
-    bool start = (cmd == 0xF1 || cmd == 0xF3 || cmd == 0xF5) && previous == 0xF0;
-    const bool irqCommand = armed && !pairingUI && !debugger.active &&
+    bool start = (cmd == 0xF1 || cmd == 0xF5) && previous == 0xF0;
+    const bool irqCommand = armed && !debugger.active &&
                             (previous == 0x60 || previous == 0x61)
                             && (cmd == irqProbe || cmd == irqWait);
     const uint8_t group = cmd >> 4;
@@ -214,21 +214,18 @@ void pollMailbox() {
     } else if (armed && video && debugger.respond(cmd, reply)) {
         debugCommand = true;
     } else if (start) {
-        reply = cmd == 0xF5 ? 0xD5 : cmd == 0xF3 ? 0xC5 : 0xC2;
+        reply = cmd == 0xF5 ? 0xD5 : 0xC2;
     } else if (irqCommand) {
         reply = cmd == irqProbe ? 0xD7 : 0xD9;
     } else if (high || low) {
         reply = high ? 0x7F : 0xD5;
-        if (low && previous == 0xE4 && (cmd == 0x9C || cmd == 0x9E)) reply = 0xD6;
-        if (low && previous == 0xE4 && cmd == 0x9F &&
-            tft::graphics.active && tft::graphics.vga) reply = 0xDE;
         if (low && previous == 0xE4 && cmd == 0x9D && tft::graphics.active)
             reply = 0xA0 | keyboard::controls(tft::graphics.vga);
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
-               cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
+               cmd <= 0x61 && (cmd & 1) == bit) {
         key = debugger.requested ? 0x1F : keyboard::peek();
-        // Legacy ROMs ignore reserved status 04h. F3 uses it for notices.
-        if (!pairingUI && !debugger.active && key <= 1) key = irqOffer;
+        // Offer IRQ support even before a keyboard connects.
+        if (!debugger.active && key <= keyboard::Disconnected) key = irqOffer;
         // Esc in a subview is local. Echo an idle poll so BIOS keeps waiting.
         reply = ((cmd & 1) << 7) | (debugger.backToCpu(key) ? 0 : key);
     } else {
@@ -247,9 +244,8 @@ void pollMailbox() {
         }
         if (cmd == 0xFB || cmd == 0xFD) keyboard::debugInput(debugger.active);
     } else if (start) {
-        pairingUI = cmd == 0xF3;
         video = cmd == 0xF5;
-        keyboard::capture(true, pairingUI);
+        keyboard::capture(true);
         armed = true;
     } else if (irqCommand) {
         if (cmd == irqProbe) tft::setIrq(true);
@@ -259,10 +255,7 @@ void pollMailbox() {
     } else if (armed) {
         // Never pop a key that arrived between an idle peek and the latch.
         if (debugger.active) debugger.keyLatched(key, tft::screen);
-        if (!debugger.requested && (pairingUI || key != irqOffer)) keyboard::consume(key);
-        // Dispatch only once, after the reply was actually latched.
-        const char commands[] = " sd123456789";
-        if (cmd >= 0x62) keyboard::console(commands[(cmd - 0x60) / 2]);
+        if (!debugger.requested && key != irqOffer) keyboard::consume(key);
     }
     previous = cmd;
     lastPoll = millis();
@@ -284,8 +277,8 @@ void setup() {
         if (pin == sharedMiso) configure(bitOf(pin), GPIO_MODE_INPUT);
         else holdLow(pin);
     }
-    Serial.begin(115200);
-    Serial.setTxTimeoutMs(20);
+    // Neither the native USB port nor the U2 shift clock is a console.
+    esp_log_level_set("*", ESP_LOG_NONE);
     ota::bootIfRequested(otaStatus);
     keyboard::begin();
 }
@@ -302,11 +295,16 @@ void loop() {
             tft::pulseNmi();
             debugger.pulsed = true;
         }
-        if (!tft::graphics.receiving()) tft::step(debugger.active);
-    }
-    if (Serial && Serial.available()) {
-        int c = Serial.read();
-        if (c == 'o') ota::request();
-        else keyboard::console(c);
+        if (tft::graphics.receiving()) return;
+        static uint32_t lastCheck;
+        if (millis() - lastCheck >= 50) {
+            lastCheck = millis();
+            keyboard::Banner banner;
+            if (keyboard::readBanner(banner)) {
+                tft::screen.banner(banner);
+                tft::graphics.banner(banner);
+            }
+        }
+        tft::step(debugger.active);
     }
 }

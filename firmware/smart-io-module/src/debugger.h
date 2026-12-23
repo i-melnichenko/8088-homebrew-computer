@@ -10,26 +10,34 @@ class Debugger {
     unsigned nibbles = 0;
     bool visible = false, inspecting = false;
     static constexpr uint8_t confirm = 4, noStep = 8, waiting = 16, stepped = 32;
+    static constexpr uint8_t restart = 64; // confirmation choice, Cancel when clear
 
-    // Match bios/ui/tft.inc. Full-width bars with one cell of text padding,
-    // cyan labels, white values, yellow actions and red warnings.
-    static constexpr uint8_t blue = 0x1F, hotkey = 0x1E, section = 0x30;
-    static constexpr uint8_t label = 0x0B, text = 0x0F, accent = 0x0E;
-    static constexpr uint8_t highlight = 0x70, warning = 0x4F;
+    // Match the theme in bios/ui/menu.inc.
+    static constexpr uint8_t text = 0x70, value = 0x71, rule = 0x78, absent = 0x78;
+    static constexpr uint8_t bar = 0x1F, hotkey = 0x1E, selected = 0x1F, warning = 0x4F;
 
     static unsigned word(const uint8_t *p) { return p[0] | (p[1] << 8); }
     static void print(TextScreen &s, int row, int x, uint8_t attr, const char *str) {
         while (*str && x < s.cols) s.page[row*s.cols+x++] = {uint8_t(*str++), attr};
     }
-    static void band(TextScreen &s, int row, uint8_t color, const char *title,
-                     const char *right="") {
+    static void fill(TextScreen &s, int row, uint8_t color) {
         for (int i=0; i<s.cols; ++i) s.page[row*s.cols+i] = {' ',color};
-        print(s,row,1,color,title);
-        print(s,row,s.cols-1-strlen(right),color,right);
     }
-    static void action(TextScreen &s, int row, int x, const char *key, const char *name, bool enabled=true) {
-        print(s,row,x,enabled ? hotkey : 0x18,key);
-        print(s,row,x+strlen(key)+1,enabled ? blue : 0x18,name);
+    static void caption(TextScreen &s, int row, const char *title, const char *right="") {
+        const int rightX = s.cols-1-strlen(right);
+        print(s,row,1,text,title);
+        for (int i=2+strlen(title); i<rightX-(*right ? 1 : 0); ++i)
+            s.page[row*s.cols+i] = {0xC4, rule};
+        print(s,row,rightX,value,right);
+    }
+    static void action(TextScreen &s, int row, int x, const char *key, const char *name) {
+        const bool footer = row==TextScreen::rows-1;
+        print(s,row,x,footer ? hotkey : value,key);
+        print(s,row,x+strlen(key)+1,footer ? bar : text,name);
+    }
+    // Esc is always the last shortcut, aligned with the state in the title.
+    static void escape(TextScreen &s, const char *result) {
+        action(s,TextScreen::rows-1,s.cols-5-strlen(result),"Esc",result);
     }
     static void dump(TextScreen &s, int row, int x, const uint8_t *line, bool ascii) {
         const char hex[] = "0123456789ABCDEF";
@@ -37,11 +45,11 @@ class Debugger {
             bool valid = line[0] & (1 << i);
             uint8_t b = line[i+1];
             int pos = row*s.cols + x + 3*i;
-            uint8_t color = valid ? text : 0x08;
+            uint8_t color = valid ? value : absent;
             s.page[pos] = {uint8_t(valid ? hex[b>>4] : '?'),color};
             s.page[pos+1] = {uint8_t(valid ? hex[b&15] : '?'),color};
             if (ascii) s.page[row*s.cols+31+i] =
-                {uint8_t(valid && b>=32 && b<127 ? b : '.'),0x07};
+                {uint8_t(valid && b>=32 && b<127 ? b : '.'),text};
         }
     }
 
@@ -89,113 +97,134 @@ class Debugger {
             snprintf(line,sizeof line,"DB %02Xh",op);
         }
     }
+    // Same rows in both views, so stepping and switching never moves them.
     void registers(TextScreen &s) const {
-        const uint8_t mode = data[28];
-        band(s,1,section,"CPU REGISTERS",
-             mode&waiting ? "INT 16h" : mode&stepped ? "STEP" : "PAUSED");
         static const char *const names[] =
             {"AX","BX","CX","DX","SI","DI","BP","SP","CS","DS","ES","SS"};
         static const uint8_t offset[] = {14,12,10,8,6,4,16,24,20,2,0,26};
+        static const uint8_t column[] = {1,11,22,32};
         for (int i=0; i<12; ++i) {
-            char value[5];
-            snprintf(value,sizeof value,"%04X",word(data+offset[i]));
-            int y = 3+i/4, x = 1+10*(i%4);
-            print(s,y,x,label,names[i]);
-            print(s,y,x+4,text,value);
+            char line[5];
+            snprintf(line,sizeof line,"%04X",word(data+offset[i]));
+            print(s,2+i/4,column[i%4],text,names[i]);
+            print(s,2+i/4,column[i%4]+3,value,line);
         }
     }
 
     void current(TextScreen &s, int y) const {
         char line[41];
+        fill(s,y,selected);
         snprintf(line,sizeof line,"%04X:%04X",word(data+20),word(data+18));
-        print(s,y,1,label,line);
+        print(s,y,1,selected,line);
         instruction(line);
-        print(s,y,16,accent,line);
+        print(s,y,16,selected,line);
+    }
+
+    void views(TextScreen &s) const {
+        action(s,22,1,"F6","Code");
+        action(s,22,10,"F8","Data");
+        action(s,22,19,"F9","Stack");
+        action(s,22,30,"F10","Extra");
     }
 
     void overview(TextScreen &s) const {
         const uint8_t mode = data[28];
-        band(s,7,section,mode&waiting ? "RETURN ADDRESS" : "CURRENT INSTRUCTION");
+        caption(s,7,mode&waiting ? "RETURN ADDRESS" : "CURRENT INSTRUCTION");
         current(s,9);
-        print(s,10,1,label,"Bytes");
-        dump(s,10,16,data+34,false);
+        print(s,11,1,text,"Bytes");
+        dump(s,11,16,data+34,false);
         const unsigned flags = word(data+22);
-        char value[5];
-        snprintf(value,sizeof value,"%04X",flags);
-        band(s,12,section,"FLAGS",value);
+        char line[5];
+        snprintf(line,sizeof line,"%04X",flags);
+        caption(s,14,"FLAGS",line);
         static const char *const names[] = {"CF","PF","AF","ZF","SF","OF","TF","IF","DF"};
         static const uint8_t bits[] = {0,2,4,6,7,11,8,9,10};
         for (int i=0; i<9; ++i) {
             const bool set = flags & (1u<<bits[i]);
-            int y=14+i/3, x=1+17*(i%3);
-            print(s,y,x,label,names[i]);
-            print(s,y,x+3,set ? accent : text,set ? "1" : "0");
+            const int y=16+i/3, x=1+17*(i%3);
+            print(s,y,x,text,names[i]);
+            print(s,y,x+3,set ? selected : value,set ? "1" : "0");
         }
-        if (mode & waiting) {
-            print(s,20,1,accent,"Waiting for a key. F5 resumes input.");
-        } else if (mode & noStep) {
-            print(s,20,1,accent,"Single step unavailable here");
-        }
+        if (mode & waiting) print(s,20,1,text,"Waiting for a key. F5 resumes input.");
+        else if (mode & noStep) print(s,20,1,text,"Single step unavailable here");
+        views(s);
     }
 
     void memory(TextScreen &s) const {
-        current(s,7);
-        static const char *const views[] = {"MEMORY","STACK","CODE","EXTRA"};
-        unsigned offset = word(data+32);
+        current(s,6);
+        static const char *const names[] = {"DATA","STACK","CODE","EXTRA"};
+        const unsigned offset = word(data+32);
+        const char *title = data[29] ? "GO TO" : names[data[28]&3];
+        const int addressX = 2+strlen(title);
         char line[41];
-        constexpr int heading = 10, firstRow = heading + 2, hints = firstRow + 12;
-        band(s,heading,section,data[29] ? "GO TO" : views[data[28]&3]);
-        constexpr int addressX = 10;
-        snprintf(line,sizeof line,"%04X:%04X",word(data+30),offset);
-        print(s,heading,addressX,section,line);
-        print(s,heading,31,section,"ASCII");
+        snprintf(line,sizeof line,"%s %04X:%04X",title,word(data+30),offset);
+        caption(s,8,line,"ASCII");
+        print(s,8,addressX,value,line+addressX-1);
         for (int i=0; i<10; ++i) {
             snprintf(line,sizeof line,"%04X",(offset+8*i)&65535);
-            print(s,firstRow+i,1,label,line);
-            dump(s,firstRow+i,6,data+43+9*i,true);
+            print(s,10+i,1,text,line);
+            dump(s,10+i,6,data+43+9*i,true);
         }
         if (data[29]) {
             const int digit = data[29]-1;
-            if (digit<8) s.page[heading*s.cols+addressX+digit+(digit>=4)].attr = highlight;
+            if (digit<8) s.page[8*s.cols+addressX+digit+(digit>=4)].attr = selected;
+            action(s,22,1,"Bksp","Previous digit");
         } else {
-            band(s,hints,blue,"");
-            band(s,hints+1,blue,"");
-            action(s,hints,1,"\x1D","Byte");
-            action(s,hints,14,"\x12","Row");
-            action(s,hints,27,"PgUp/Dn","Page");
-            action(s,hints+1,1,"F6","Code");
-            action(s,hints+1,14,"F10","ES:DI");
-            action(s,hints+1,27,"G","Address");
+            action(s,21,1,"\x1D","Byte");
+            action(s,21,10,"\x12","Row");
+            action(s,21,19,"G","Goto");
+            action(s,21,27,"PgUp/Dn","Page");
+            views(s);
         }
     }
 
+    // The BIOS owns the choice, see debugger.inc. Cancel comes first.
+    void question(TextScreen &s) const {
+        static const char *const choices[] = {"Cancel","Restart"};
+        const int choice = data[28]&restart ? 1 : 0;
+        fill(s,0,warning);
+        print(s,0,1,warning,"RETURN TO BIOS?");
+        for (int y=1; y<TextScreen::rows-1; ++y) s.page[y*s.cols+19] = {0xB3,rule};
+        for (int i=0; i<2; ++i) {
+            const int y = 2+2*i;
+            const uint8_t color = i==choice ? selected : text;
+            for (int x=0; x<19; ++x) s.page[y*s.cols+x].attr = color;
+            if (i==choice) s.page[y*s.cols+1].ch = 0x10;
+            print(s,y,3,color,choices[i]);
+        }
+        print(s,2,21,text,"The computer");
+        print(s,3,21,text,"restarts. Unsaved");
+        print(s,4,21,text,"work will be lost.");
+        action(s,TextScreen::rows-1,1,"Enter",choices[choice]);
+        escape(s,"Cancel");
+    }
+
     void render(TextScreen &s) const {
+        constexpr int footer = TextScreen::rows - 1;
         s.clear();
+        s.attr = text;
         s.accept(0xE4,0x97,0); // cursor off
-        s.accept(0xE4,0x9B,0); // padded monitor bands
+        s.accept(0xE4,0x9B,0); // fill with the text attribute
         const uint8_t mode = data[28];
-        band(s,0,blue,"HOME 8088","DEBUGGER");
-        band(s,29,blue,"");
+        fill(s,footer,bar);
         if (mode & confirm) {
-            band(s,1,section,"RETURN TO BIOS");
-            band(s,8,warning,"Unsaved work will be lost!");
-            action(s,29,2,"Enter","Restart BIOS");
-            action(s,29,26,"Esc","Cancel");
+            question(s);
             return;
         }
+        fill(s,0,bar);
+        print(s,0,1,bar,"DEBUGGER");
+        const char *state = mode&waiting ? "INT 16h" : mode&stepped ? "STEP" : "PAUSED";
+        print(s,0,s.cols-1-strlen(state),hotkey,state);
         registers(s);
         if (inspecting) memory(s);
         else overview(s);
         if (data[29]) {
-            action(s,29,2,"Enter","Go");
-            action(s,29,13,"Bksp","Left");
-            action(s,29,26,"Esc","Cancel");
+            action(s,footer,1,"Enter","Go");
+            escape(s,"Cancel");
         } else {
-            action(s,29,1,"F5","Run");
-            action(s,29,8,"F7","Step",!(mode & noStep));
-            action(s,29,16,"F8","Mem");
-            action(s,29,23,"F9","Stack");
-            action(s,29,32,"Esc",inspecting ? "Back" : "BIOS");
+            action(s,footer,1,"F5","Run");
+            if (!(mode & noStep)) action(s,footer,13,"F7","Step");
+            escape(s,inspecting ? "Back" : "BIOS");
         }
     }
 public:
