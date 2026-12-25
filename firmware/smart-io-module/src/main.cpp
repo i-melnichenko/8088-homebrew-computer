@@ -6,6 +6,7 @@
 #include "ota.h"
 #include "keyboard.h"
 #include "tft.h"
+#include "ota_panel.h"
 #include "debugger.h"
 #include "sd_link.h"
 
@@ -110,27 +111,29 @@ bool loadU8(uint8_t reply) {
     return ready;
 }
 
-// Only available during the update window. Reply tags prevent a stale U8
-// value from being mistaken for the next IP address nibble.
-void otaStatus(const uint8_t ip[4], bool fallback) {
+// The updater keeps F6 status alive without a keyboard or a video session.
+void otaStatus(const network::Status &status) {
     static uint8_t previous = 0;
+    if (!busReady()) return;
     uint8_t cmd = readU4();
-    if (cmd == previous || cmd < 0xB0 || cmd > 0xB9 || !busReady()) return;
-    delay(1);
-    if (cmd != readU4()) return;
-    uint8_t reply = 0x5D;
-    if (cmd == 0xB1) reply = 0x10 | fallback;
-    if (cmd >= 0xB2) {
-        uint8_t part = ip[(cmd - 0xB2) / 2];
-        reply = (cmd << 4) | ((cmd & 1) ? part & 15 : part >> 4);
+    if (disk.active() || cmd == 0xF6) {
+        uint8_t reply;
+        if (cmd != readU4()) return;
+        if (disk.respond(cmd, millis(), reply, &status)) {
+            if (cmd != previous && loadU8(reply)) {
+                disk.latched();
+                previous = cmd;
+            }
+            return;
+        }
     }
-    if (loadU8(reply)) previous = cmd;
-}
-
-bool handleOta(uint8_t sample) {
-    if (!ota::command(sample)) return false;
-    if (loadU8(0xAC)) ota::request();
-    return true;
+    // Optional rev 1 mirror. The BIOS reads status independently above.
+    static uint8_t shown = 0;
+    if (shown != status.state) {
+        shown = status.state;
+        drawOtaPanel(tft::screen, status, millis());
+    }
+    tft::step();
 }
 
 void pollMailbox() {
@@ -169,13 +172,14 @@ void pollMailbox() {
         if (disk.respond(cmd, millis(), reply)) {
             if (cmd != previous && loadU8(reply)) {
                 disk.latched();
+                ota::restartIfPrepared();
                 previous = cmd;
                 lastPoll = millis();
             }
             return;
         }
     }
-    // Burst payloads can look like keyboard, OTA or video strobes.
+    // Burst payloads can look like keyboard or video strobes.
     // A held U4 byte must never be decoded twice, including after EFh.
     if (armed && video && !debugger.active && cmd != previous &&
         tft::graphics.burstReply(cmd, reply)) {
@@ -186,7 +190,6 @@ void pollMailbox() {
         }
         return;
     }
-    if (!tft::graphics.receiving() && handleOta(cmd)) return;
     if (cmd == previous) {
         if (cmd == irqWait) {
             const uint8_t key = keyboard::peek();
@@ -285,6 +288,7 @@ void setup() {
 
 void loop() {
     pollMailbox();
+    if (!disk.active()) network::poll();
     if (keyboard::takeFpsToggle() && armed && !debugger.active && tft::graphics.active)
         tft::graphics.toggleFps();
     if (keyboard::takeBreak() && armed && debugger.enabled && !debugger.active)

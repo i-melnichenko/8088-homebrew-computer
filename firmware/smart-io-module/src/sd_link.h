@@ -1,14 +1,19 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "network.h"
 
 namespace floppy {
 constexpr unsigned blockSize = 512, sectors = 2880, maxImages = 16, nameSize = 17;
 constexpr unsigned listSize = 1 + maxImages * nameSize;
 enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid,
-                        Protected, WriteError, BadCRC };
+                        Protected, WriteError, BadCRC, InUse, SaveError, NoDisk };
 enum Operation : uint8_t { List = 1, Mount = 2, Read = 3, Write = 4,
-                           MountRW = 10, PackedRead = 11 };
+                           Configure = 5, ReadB = 6, WriteB = 7, PackedReadB = 8,
+                           MountRW = 10, PackedRead = 11,
+                           NetStatus = 12, NetCommand = 13, NetCatalog = 14 };
+constexpr unsigned configSize = 2 * (1 + nameSize);
+constexpr uint16_t driveBTag = 0x1000; // part of the write CRC, outside the 12-bit LBA
 void begin();
 Result request(uint8_t op, uint16_t arg, uint8_t *buffer);
 
@@ -29,6 +34,35 @@ class Link {
     uint16_t arg = 0;
     uint8_t op = 0, stage = 0, last = 0, ack = 0;
     uint32_t touched = 0;
+
+    bool writing() const { return op == Write || op == WriteB || op == NetCommand; }
+    unsigned writeSize() const { return op == NetCommand ? sizeof(network::Command) : blockSize; }
+    bool packing() const { return op == PackedRead || op == PackedReadB; }
+
+    Result start(const network::Status *updater) {
+        if (op >= NetStatus && op <= NetCatalog) {
+            if (arg != network::marker) return Invalid;
+            if (op == NetStatus) {
+                if (!updater) return network::readStatus(bytes) ? Ok : SaveError;
+                memcpy(bytes, updater, sizeof *updater);
+                return Ok;
+            }
+            if (updater) return Invalid;
+            if (op == NetCatalog) return network::readCatalog(bytes) ? Ok : Invalid;
+            return Ok; // command payload and CRC follow
+        }
+        if (updater) return Invalid;
+        if (writing()) return arg < sectors ? Ok : Invalid;
+        return request(packing() ? (op == PackedReadB ? ReadB : Read) : op, arg, bytes);
+    }
+
+    Result commit() {
+        if (op != NetCommand) return request(op, arg, bytes);
+        network::Command command;
+        memcpy(&command, bytes, sizeof command);
+        if (!command.valid()) return Invalid;
+        return network::submit(command) ? Ok : SaveError;
+    }
 
     // Each group starts with up to seven MSBs, least significant
     // position first. The following words carry the low seven bits.
@@ -51,10 +85,15 @@ public:
     void latched() {
         if (stage == 5 && index == replies) reset();
     }
-    void reset() { stage = last = 0; }
-    bool respond(uint8_t cmd, uint32_t now, uint8_t &out) {
+    void reset() {
+        if (op == NetCommand) memset(bytes, 0, sizeof(network::Command));
+        stage = last = op = 0;
+    }
+    bool respond(uint8_t cmd, uint32_t now, uint8_t &out,
+                 const network::Status *updater = nullptr) {
         if (active() && now - touched > 5000) reset();
         if (cmd == 0xf6) {
+            reset();
             index = replies = arg = 0;
             stage = 1;
             ack = 0x7f;
@@ -65,29 +104,31 @@ public:
             else arg = (arg << 4) | (cmd & 15);
             ack = 0xa0 | stage;
             if (++stage == 5) {
-                Result status;
-                if (op == Write) status = arg < sectors ? Ok : Invalid;
-                else status = request(op == PackedRead ? uint8_t(Read) : op, arg, bytes);
+                const Result status = start(updater);
                 ack = 0x50 | status;
-                if (status == Ok && op == Write) {
-                    replies = 2 * sizeof bytes + 1; // data, CRC, explicit commit
+                if (status == Ok && writing()) {
+                    replies = 2 * (writeSize()+2) + 1; // data, CRC, explicit commit
                 } else if (status == Ok) {
-                    unsigned length = op == List ? listSize : blockSize;
+                    unsigned length = op == List ? listSize : op == Configure ? configSize : blockSize;
+                    if (op == NetStatus) length = sizeof(network::Status);
+                    if (op == NetCatalog) length = sizeof(network::Catalog);
                     uint16_t sum = crc(bytes, length, 0xffff);
                     bytes[length++] = uint8_t(sum);
                     bytes[length++] = uint8_t(sum >> 8);
-                    replies = op == PackedRead ? length + (length + 6) / 7 : length * 2;
+                    replies = packing() ? length + (length + 6) / 7 : length * 2;
                 }
             }
-        } else if (stage == 5 && op == Write && index < replies) {
-            if (index == 2 * sizeof bytes && cmd == 0x51) {
+        } else if (stage == 5 && writing() && index < replies) {
+            const unsigned size = writeSize();
+            if (index == 2 * (size+2) && cmd == 0x51) {
                 // Include the little-endian LBA so a damaged header cannot
                 // direct a valid payload to the wrong sector.
-                const uint8_t lba[] = {uint8_t(arg), uint8_t(arg >> 8)};
-                uint16_t sum = crc(bytes, blockSize, crc(lba, sizeof lba, 0xffff));
-                uint16_t sent = bytes[blockSize] | (bytes[blockSize+1] << 8);
-                ack = 0xd0 | (sum == sent ? request(Write, arg, bytes) : BadCRC);
-            } else if (index < 2 * sizeof bytes && (cmd >> 4) == 2 + (index & 1)) {
+                const uint16_t address = arg | (op == WriteB ? driveBTag : 0);
+                const uint8_t lba[] = {uint8_t(address), uint8_t(address >> 8)};
+                uint16_t sum = crc(bytes, size, crc(lba, sizeof lba, 0xffff));
+                uint16_t sent = bytes[size] | (bytes[size+1] << 8);
+                ack = 0xd0 | (sum == sent ? commit() : BadCRC);
+            } else if (index < 2 * (size+2) && (cmd >> 4) == 2 + (index & 1)) {
                 uint8_t &b = bytes[index/2];
                 if (index & 1) b |= cmd & 15;
                 else b = cmd << 4;
@@ -98,7 +139,7 @@ public:
             }
             ++index;
         } else if (stage == 5 && index < replies && cmd == (0x50 | (index & 1))) {
-            if (op == PackedRead) {
+            if (packing()) {
                 ack = packed(index);
             } else {
                 uint8_t b = bytes[index/2];

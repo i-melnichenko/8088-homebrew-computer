@@ -3,20 +3,44 @@
 #include <cstring>
 
 static unsigned requests;
+static uint8_t operation;
 static uint16_t argument;
 static uint8_t saved[floppy::blockSize];
 static floppy::Result writeResult;
+namespace network {
+unsigned submitted;
+Command lastCommand;
+Status current = {};
+Catalog results = {};
+bool submit(const Command &cmd) {
+    ++submitted;
+    lastCommand = cmd;
+    return true;
+}
+bool readStatus(uint8_t *dst) {
+    memcpy(dst, &current, sizeof current);
+    return true;
+}
+bool readCatalog(uint8_t *dst) {
+    memcpy(dst, &results, sizeof results);
+    return true;
+}
+}
+
 namespace floppy {
 Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
     ++requests;
+    operation = op;
     argument = arg;
-    if (op == List) {
+    if (op == Configure) {
+        memset(dst, 0, configSize);
+    } else if (op == List) {
         memset(dst, 0, listSize);
         dst[0] = 1;
         memcpy(dst + 1, "DISK.IMG", 8);
-    } else if (op == Read && arg < sectors) {
+    } else if ((op == Read || op == ReadB) && arg < sectors) {
         for (unsigned i = 0; i < blockSize; ++i) dst[i] = uint8_t(i);
-    } else if (op == Write && arg < sectors) {
+    } else if ((op == Write || op == WriteB) && arg < sectors) {
         if (writeResult != Ok) return writeResult;
         memcpy(saved, dst, blockSize);
     } else return Invalid;
@@ -30,12 +54,13 @@ int main() {
     assert(crc(check, 9, 0xffff) == 0x29b1);
     assert(crc(check, 9, 0) == 0x31c3);
     Link link;
+    const network::Status *updater = nullptr;
     uint8_t reply;
     uint32_t now = 0;
     auto send = [&](uint8_t cmd) {
-        assert(link.respond(cmd, ++now, reply));
+        assert(link.respond(cmd, ++now, reply, updater));
         uint8_t retry;
-        assert(link.respond(cmd, ++now, retry) && retry == reply);
+        assert(link.respond(cmd, ++now, retry, updater) && retry == reply);
         link.latched();
         return reply;
     };
@@ -111,9 +136,11 @@ int main() {
         assert(send(0x20 | (b >> 4)) == (0xb0 | (b >> 4)));
         assert(send(0x30 | (b & 15)) == (0xc0 | (b & 15)));
     };
+    uint8_t writeOp = Write;
+    uint8_t tag = 0;
     auto upload = [&](unsigned lba, uint16_t corrupt) {
-        assert(start(Write, lba) == 0x50);
-        const uint8_t address[] = {0x3f, 0x0b}; // 2879
+        assert(start(writeOp, lba) == 0x50);
+        const uint8_t address[] = {0x3f, uint8_t(0x0b | tag)}; // 2879
         uint16_t sum = crc(bytes, blockSize, crc(address, 2, 0xffff)) ^ corrupt;
         for (unsigned i=0; i<blockSize; ++i) sendByte(bytes[i]);
         sendByte(sum);
@@ -142,4 +169,87 @@ int main() {
     upload(2879, 0);
     assert(send(0x51) == (0xd0 | WriteError) && !link.active());
     assert(requests == before+2);
+
+    // A changed command byte must never redirect a valid write to B.
+    writeResult = Ok;
+    writeOp = WriteB;
+    before = requests;
+    upload(2879, 0);
+    assert(send(0x51) == (0xd0 | BadCRC) && requests == before);
+    tag = 0x10;
+    upload(2879, 0);
+    assert(send(0x51) == 0xd0 && requests == before+1);
+    assert(operation == WriteB && argument == 2879 && !link.active());
+    assert(start(ReadB, 0) == 0x50 && operation == ReadB);
+    receive(blockSize);
+    assert(start(PackedReadB, 17) == 0x50 && operation == ReadB && argument == 17);
+    count = 0;
+    while (link.active()) word();
+    assert(count == 588);
+    before = requests;
+    assert(start(Configure, 0x11f) == 0x50);
+    receive(configSize);
+    assert(!link.active() && requests == before+1 && argument == 0x11f);
+
+    before = requests;
+    using namespace network;
+    current.state = Connected;
+    strcpy(current.address, "192.168.10.2");
+    assert(start(NetStatus, marker) == 0x50);
+    receive(sizeof current);
+    assert(!memcmp(bytes, &current, sizeof current));
+    results.add("Lab", true);
+    results.add("Lab", false);
+    results.add("", true);
+    results.add("Guest", false);
+    assert(results.count == 2 && results.entries[0].locked && !results.entries[1].locked);
+    assert(start(NetCatalog, marker) == 0x50);
+    receive(sizeof results);
+    assert(!memcmp(bytes, &results, sizeof results));
+    assert(start(NetCommand, 2879) == (0x50 | Invalid));
+    assert(start(Write, marker) == (0x50 | Invalid));
+    assert(start(NetCommand, marker) == 0x50);
+    sendByte(Update);
+    assert(!link.respond(0x51, ++now, reply) && !link.active());
+
+    Command command = {};
+    auto action = [&](uint16_t corrupt) {
+        assert(start(NetCommand, marker) == 0x50);
+        const uint8_t address[] = {0x57, 0x0f};
+        const auto *data = reinterpret_cast<const uint8_t *>(&command);
+        uint16_t sum = crc(data, sizeof command, crc(address, 2, 0xffff)) ^ corrupt;
+        for (unsigned i=0; i<sizeof command; ++i) sendByte(data[i]);
+        sendByte(sum);
+        sendByte(sum >> 8);
+        return send(0x51);
+    };
+    command.action = Update;
+    assert(action(1) == (0xd0 | BadCRC) && !submitted);
+    assert(action(0) == 0xd0 && submitted == 1 && lastCommand.action == Update);
+    strcpy(command.profile.ssid, "Lab");
+    assert(action(0) == (0xd0 | Invalid)); // unexpected payload
+    command.action = Join;
+    strcpy(command.profile.password, "short");
+    assert(action(0) == (0xd0 | Invalid) && submitted == 1);
+    strcpy(command.profile.password, "testpass");
+    assert(action(0) == 0xd0 && submitted == 2);
+    assert(!memcmp(&lastCommand, &command, sizeof command));
+
+    // The updater accepts only a status read. Freeze its snapshot for
+    // the whole response even if the HTTP upload starts mid-transfer.
+    Status window = {};
+    window.state = OtaLan;
+    strcpy(window.address, "10.0.0.42");
+    updater = &window;
+    assert(start(Read, 0) == (0x50 | Invalid));
+    assert(start(NetCommand, marker) == (0x50 | Invalid));
+    assert(start(NetStatus, 0) == (0x50 | Invalid));
+    assert(start(NetStatus, marker) == 0x50);
+    window.state = OtaWriting;
+    receive(sizeof window);
+    assert(bytes[0] == OtaLan && !memcmp(bytes + 34, "10.0.0.42", 10));
+    assert(start(NetStatus, marker) == 0x50);
+    receive(sizeof window);
+    assert(!memcmp(bytes, &window, sizeof window));
+    assert(requests == before && submitted == 2 && !link.active());
 }

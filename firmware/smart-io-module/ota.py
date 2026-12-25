@@ -99,12 +99,12 @@ def main():
             raise SystemExit("Expected 1..32 SSID bytes and 8..63 password bytes.")
         save(LOCAL / "wifi.json", json.dumps(dict(ssid=ssid, wifi_password=password)))
         prepare()
-        print("Saved locally. Rebuild and upload for the change to take effect.")
+        print("Saved the build default. A profile saved or cleared on the module takes precedence.")
     elif args.command == "ap":
         print("Fallback Wi-Fi:", data["ap"], "Password:", data["password"])
     elif args.command == "prepare":
         if not data["ssid"]:
-            print("No home Wi-Fi configured. Run python3 ota.py wifi or use the fallback AP.")
+            print("No build-time Wi-Fi default. Set one with ota.py wifi or use the fallback AP.")
     else:
         if args.command == "upload" and not args.image:
             parser.error("upload requires firmware.bin")

@@ -2,7 +2,6 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
-#include <atomic>
 #include "esp_https_server.h"
 #include "esp_ota_ops.h"
 #include "mbedtls/sha256.h"
@@ -14,8 +13,7 @@ namespace local {
 #include "../.ota/config.h"
 }
 
-constexpr uint32_t window = 300000;
-std::atomic<bool> writing{false}, done{false};
+bool prepared = false;
 
 bool authorized(httpd_req_t *req) {
     char token[sizeof local::token];
@@ -32,18 +30,19 @@ esp_err_t reject(httpd_req_t *req) {
 }
 
 esp_err_t status(httpd_req_t *req) {
-    if (!authorized(req)) return reject(req);
+    auto &window = *static_cast<UploadWindow *>(req->user_ctx);
+    if (!authorized(req) || window.poll(millis()) != UploadWindow::Waiting) return reject(req);
     return httpd_resp_sendstr(req, "Smart IO ready");
 }
 
 esp_err_t upload(httpd_req_t *req) {
+    auto &window = *static_cast<UploadWindow *>(req->user_ctx);
     const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
     char expected[65];
-    if (done || !authorized(req) || !next || !req->content_len || req->content_len > next->size ||
+    if (!authorized(req) || !next || !req->content_len || req->content_len > next->size ||
         httpd_req_get_hdr_value_str(req, "X-SHA256", expected, sizeof expected) != ESP_OK ||
-        strlen(expected) != 64) return reject(req);
+        strlen(expected) != 64 || !window.begin(millis())) return reject(req);
 
-    writing = true;
     esp_ota_handle_t handle;
     esp_err_t err = esp_ota_begin(next, OTA_WITH_SEQUENTIAL_WRITES, &handle);
     if (err == ESP_OK) {
@@ -77,29 +76,33 @@ esp_err_t upload(httpd_req_t *req) {
         if (err == ESP_OK) err = esp_ota_set_boot_partition(next);
     }
     if (err != ESP_OK) {
-        writing = false;
-        Serial.printf("OTA rejected %d\n", err);
+        window.finish(false);
         return reject(req);
     }
     esp_err_t result = httpd_resp_sendstr(req, "OK");
-    done = true;
-    writing = false;
+    window.finish(true);
     return result;
 }
 
-bool serve(StatusPoll poll) {
+network::State serve(StatusPoll poll) {
+    network::Status snapshot = {};
+    snapshot.state = network::OtaStarting;
     WiFi.persistent(false);
-    if (local::ssid[0]) {
+    network::Profile profile;
+    if (network::load(profile) && profile.ssid[0]) {
         WiFi.mode(WIFI_STA);
         WiFi.setHostname("smart-io");
-        WiFi.begin(local::ssid, local::wifi_password);
+        WiFi.begin(profile.ssid, profile.password);
         uint32_t start = millis();
-        while (WiFi.status() != WL_CONNECTED && millis()-start < 20000) delay(100);
+        while (WiFi.status() != WL_CONNECTED && millis()-start < 20000) {
+            poll(snapshot);
+            delay(3);
+        }
     }
     bool fallback = WiFi.status() != WL_CONNECTED;
     if (fallback) {
         WiFi.mode(WIFI_AP);
-        if (!WiFi.softAP(local::ap, local::password, 1, false, 1)) return false;
+        if (!WiFi.softAP(local::ap, local::password, 1, false, 1)) return network::OtaFailed;
     }
     if (MDNS.begin("smart-io")) MDNS.addService("https", "tcp", 443);
     httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
@@ -110,36 +113,36 @@ bool serve(StatusPoll poll) {
     config.prvtkey_pem = reinterpret_cast<const uint8_t *>(local::key);
     config.prvtkey_len = sizeof local::key;
     httpd_handle_t server;
-    if (httpd_ssl_start(&server, &config) != ESP_OK) return false;
+    if (httpd_ssl_start(&server, &config) != ESP_OK) return network::OtaFailed;
+    // The server lives through the final status screen until ESP.restart().
+    static UploadWindow window(millis());
     httpd_uri_t info = {};
+    info.user_ctx = &window;
     info.uri = "/status";
     info.method = HTTP_GET;
     info.handler = status;
     httpd_uri_t update = {};
+    update.user_ctx = &window;
     update.uri = "/update";
     update.method = HTTP_POST;
     update.handler = upload;
     if (httpd_register_uri_handler(server, &info) != ESP_OK ||
-        httpd_register_uri_handler(server, &update) != ESP_OK) return false;
-    uint32_t start = millis(), last = start - 1000;
+        httpd_register_uri_handler(server, &update) != ESP_OK) return network::OtaFailed;
     IPAddress address = fallback ? WiFi.softAPIP() : WiFi.localIP();
-    uint8_t ip[] = {address[0], address[1], address[2], address[3]};
-    while (!done && (writing || millis()-start < window)) {
-        if (!writing) {
-            poll(ip, fallback);
-            if (Serial && millis()-last >= 1000) {
-                last = millis();
-                Serial.printf("OTA %s %s smart-io.local\n", fallback ? local::ap : "LAN",
-                              address.toString().c_str());
-            }
-        }
+    address.toString().toCharArray(snapshot.address, sizeof snapshot.address);
+    for (;;) {
+        auto phase = window.poll(millis());
+        if (phase == UploadWindow::Expired) return network::OtaExpired;
+        if (phase == UploadWindow::Done) return network::OtaDone;
+        bool writing = phase == UploadWindow::Writing;
+        snapshot.state = writing ? network::OtaWriting : fallback ? network::OtaAP : network::OtaLan;
+        poll(snapshot);
         delay(2);
     }
-    return true;
 }
 } // namespace
 
-// Start with a clean heap and without BLE. Clear the one-shot request before
+// Start with a clean heap before keyboard setup. Clear the one-shot request before
 // starting Wi-Fi so a power cycle always leaves the updater after it starts.
 void bootIfRequested(StatusPoll poll) {
     Preferences prefs;
@@ -148,38 +151,31 @@ void bootIfRequested(StatusPoll poll) {
     if (requested && !prefs.remove("once")) requested = false;
     prefs.end();
     if (!requested) return;
-    if (!serve(poll)) Serial.println("OTA startup failed");
-    delay(750);
+    network::Status snapshot = {};
+    snapshot.state = serve(poll);
+    const bool failed = snapshot.state == network::OtaFailed;
+    uint32_t start = millis();
+    while (millis() - start < (failed ? 4000u : 1500u)) {
+        poll(snapshot);
+        delay(3);
+    }
     ESP.restart();
 }
 
-void request() {
+bool prepare() {
     Preferences prefs;
     if (!prefs.begin("smart-ota", false) || !prefs.putBool("once", true)) {
-        Serial.println("OTA request failed");
-        return;
+        return false;
     }
     prefs.end();
-    Serial.println("OTA starting. Reopen USB monitor after restart.");
+    prepared = true;
+    return true;
+}
+
+void restartIfPrepared() {
+    if (!prepared) return;
     delay(200);
     ESP.restart();
 }
 
-bool command(uint8_t sample) {
-    // Ignore repeats. The three-byte request is distinct from KBD polling.
-    static uint8_t stage = 0;
-    static uint32_t first = 0;
-    if (millis() - first > 750) stage = 0;
-    if (sample == 0xD9) {
-        if (stage != 1) first = millis();
-        stage = 1;
-    } else if (stage && sample == 0x46) {
-        stage = 2;
-    } else {
-        bool trigger = stage == 2 && sample == 0xBE;
-        stage = 0;
-        return trigger;
-    }
-    return false;
-}
 } // namespace ota

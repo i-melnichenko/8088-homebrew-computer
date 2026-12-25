@@ -48,6 +48,7 @@ static void gpio_set_level(int p, int v) {
     pin[p] = v;
 }
 #include "../src/tft.h"
+#include "../src/ota_panel.h"
 
 static void checkMenuFrames() {
     TextScreen s;
@@ -413,6 +414,38 @@ int main() {
     monitor.restore(guest);
     assert(monitor.nextSpan(20, first, length) && first == 0);
     for (int r = 0; r <= 25; ++r) assert(monitor.top(r) == r*240/25);
+
+    // Rev 1 mirrors the updater snapshot without an F5 session.
+    network::Status update = {};
+    auto panel = [&](network::State state, int row, const char *left, const char *right = "") {
+        update.state = state;
+        drawOtaPanel(monitor, update, millis());
+        const auto *cell = monitor.page + row * monitor.cols;
+        const int n = strlen(right);
+        for (int i = 0; left[i]; ++i) assert(cell[1+i].ch == uint8_t(left[i]));
+        for (int i = 0; i < n; ++i) assert(cell[39-n+i].ch == uint8_t(right[i]));
+        for (int i = 40; i < 24*40; ++i) assert(monitor.page[i].attr >> 4 == 7);
+        assert(monitor.page[24*40].attr == 0x1F && monitor.page[24*40+39].attr == 0x1F);
+    };
+    strcpy(update.address, "10.0.0.12");
+    panel(network::OtaLan, 0, "OTA UPDATE", "READY");
+    panel(network::OtaLan, 2, "Status", "Ready for upload");
+    panel(network::OtaLan, 4, "IP address", "10.0.0.12");
+    panel(network::OtaLan, 6, "Host", "smart-io.local");
+    panel(network::OtaLan, 11, "pio run -t ota");
+    strcpy(update.address, "192.168.4.1");
+    panel(network::OtaAP, 4, "IP address", "192.168.4.1");
+    panel(network::OtaAP, 6, "Network", "Fallback AP");
+    panel(network::OtaAP, 14, "pio run -t ota");
+    panel(network::OtaWriting, 2, "Status", "Writing firmware...");
+    panel(network::OtaWriting, 22, "Keep power on.");
+    assert(monitor.page[4*40+1].ch == ' ' && monitor.page[22*40+1].attr == 0x74);
+    panel(network::OtaDone, 0, "OTA UPDATE", "DONE");
+    assert(monitor.page[38].attr == 0x2F);
+    panel(network::OtaDone, 2, "Status", "Update complete");
+    panel(network::OtaExpired, 0, "OTA UPDATE", "ERROR");
+    assert(monitor.page[38].attr == 0x4F);
+    panel(network::OtaExpired, 2, "Status", "Update timed out");
 
     // Graphics mode, including both CGA banks and the last visible pixel.
     auto video = [&](uint8_t op, uint8_t v) {
