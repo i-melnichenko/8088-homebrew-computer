@@ -13,6 +13,39 @@ image_builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(image_builder)
 
 
+# Standard 1.44 MB FAT12 layout. Keep test expectations independent of the builder.
+ROOT = slice(19*512, 33*512)
+
+
+def root_entry(image, name):
+    return next(i for i in range(ROOT.start, ROOT.stop, 32) if image[i:i+11] == name)
+
+
+def first_sector(image, entry):
+    return 33 + struct.unpack_from('<H', image, entry+26)[0] - 2
+
+
+def move_first_cluster(image, name, target):
+    """Relocate a multi-sector file's first cluster to a free, even cluster."""
+    entry = root_entry(image, name)
+    old = first_sector(image, entry)
+    new = 33 + target - 2
+    image[new*512:(new+1)*512] = image[old*512:(old+1)*512]
+    image[old*512:(old+1)*512] = bytes(512)
+    struct.pack_into('<H', image, entry+26, target)
+    for base in (512, 10*512):
+        source = old - 33 + 2
+        pos = base + source + source//2
+        pair = struct.unpack_from('<H', image, pos)[0]
+        shift = 4 if source & 1 else 0
+        following = (pair >> shift) & 0xfff
+        struct.pack_into('<H', image, pos, pair & ~(0xfff << shift))
+        pos = base + target + target//2
+        word = struct.unpack_from('<H', image, pos)[0]
+        assert target % 2 == 0 and not word & 0xfff
+        struct.pack_into('<H', image, pos, word | following)
+
+
 def com(source):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
@@ -124,12 +157,13 @@ class PCBootTest(unittest.TestCase):
         session = Session()
         session.boot()
         self.assertIn(b'HOME8088 OS 0.1',session.until())
-        self.assertEqual(session.sectors[:17],list(range(17)))
+        self.assertEqual(session.sectors[:12], [*range(10), 19, 33])
         self.assertEqual(struct.unpack('<H',session.board.cpu.mem_read(0x413,2))[0],224)
         self.assertEqual(struct.unpack('<H',session.board.cpu.mem_read(0x4f0,2))[0],0x3000)
         self.assertIn(b'224 KiB conventional RAM',session.command('mem'))
         self.assertIn(b'RUN name',session.command('help'))
         directory = session.command('dir')
+        self.assertNotIn(b'KERNEL.SYS', directory)
         for name in (b'CITY.COM', b'TIMER.COM', b'TERMINAL.COM', b'KBD.COM',
                      b'KBD5.COM', b'OTA.COM', b'OTA5.COM', b'VIDEO.COM'):
             self.assertIn(name,directory)
@@ -279,19 +313,25 @@ class PCBootTest(unittest.TestCase):
         """)
         image = bytearray(image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
             fw.BIOS.with_name('os-kernel.bin').read_bytes(), [('LARGE.COM',program)]))
-        # Move the first cluster to 2800, with the rest of the chain unchanged.
-        image[(49+2800-2)*512:(49+2800-1)*512] = image[49*512:50*512]
-        struct.pack_into('<H',image,35*512+26,2800)
-        for fat_start in (17*512,26*512):
-            pos=fat_start+2800+2800//2
-            word=struct.unpack_from('<H',image,pos)[0]
-            struct.pack_into('<H',image,pos,(word&0xf000)|3)
+        move_first_cluster(image, b'KERNEL  SYS', 2802)
+        move_first_cluster(image, b'LARGE   COM', 2800)
         session=Session(bytes(image),mask=1)
         session.boot()
         session.until()
         self.assertIn(b'LARGE COM PASS',session.command('run large'))
         self.assertEqual(bytes(session.board.cpu.mem_read(0x8000,16)),b'\xa5'*16)
         self.assertIn(b'96 KiB',session.command('mem'))
+
+    def test_boot_rejects_bad_system_chain(self):
+        for value in (0xfff, 2, 2849):  # truncated, loop, beyond last cluster
+            image = bytearray(fw.BIOS.with_name('home8088.img').read_bytes())
+            for base in (512, 10*512):
+                word = struct.unpack_from('<H', image, base+3)[0]
+                struct.pack_into('<H', image, base+3, (word & 0xf000) | value)
+            session = Session(image)
+            session.boot()
+            session.until(b'Kernel read failed')
+            self.assertNotIn(b'HOME8088 OS', session.output)
 
     def test_boot_requires_timer_and_terminal(self):
         for mask,pic,pit in ((1,None,'running'),(1,True,None)):

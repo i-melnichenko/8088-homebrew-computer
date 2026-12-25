@@ -111,7 +111,7 @@ def build(boot, io, hello, upstream, programs):
         *programs,
     ]
     # DOS supports larger data files and MZ executables than our native COM OS.
-    image = bytearray(fat12.build(boot, io, files, max_file_size=1440*1024))
+    image = bytearray(fat12.build_reserved(boot, io, files, max_file_size=1440*1024))
     # Mark DOS kernel as a hidden read-only system file; leave COMMAND visible.
     image[35*512+11] = 7
     for index in range(len(files)):
