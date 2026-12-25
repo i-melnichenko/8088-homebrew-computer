@@ -135,7 +135,6 @@ class Board:
         self.io_writes = []
         self.lcd_reads = []
         self.absent_accesses = []
-        self.bios_bank_probes = 0
         aliases = aliases or {}
         for bank in range(5):
             physical = aliases.get(bank, bank) * 0x20000
@@ -182,12 +181,7 @@ class Board:
         if address < 0xa0000 and not self.ram_mask & (1 << (address // 0x20000)):
             # Empty socket/open bus: stable FF, independent of preceding writes.
             cpu.mem_write(address, b"\xff" * size)
-            if address == 0x4f2 and size == 2:
-                # Safe BDA-extension probe selects the monitor-only fallback
-                # when RAM0 is absent. No writes are made to the empty bank.
-                self.bios_bank_probes += 1
-            else:
-                self.absent_accesses.append(("read", address, size))
+            self.absent_accesses.append(("read", address, size))
 
     def memory_write(self, cpu, access, address, size, value, user):
         if address < 0xa0000 and not self.ram_mask & (1 << (address // 0x20000)):
@@ -537,7 +531,7 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(board.transact(PING),b'\0')
 
     def test_lcd_info_shows_tested_installed_ram_while_scrolling(self):
-        for mask in (1, 3, 5, 16, 31):
+        for mask in (1, 3, 7, 15, 31):
             with self.subTest(mask=mask):
                 board = Board(ram_mask=mask)
                 board.key(2)
@@ -557,7 +551,7 @@ class MonitorV2Test(unittest.TestCase):
         cases = (
             dict(ram_mask=3, pic=True, pit='running', irq_delivery='working'),
             dict(ram_mask=5),
-            dict(ram_mask=16, pic=True, pit='running', irq_delivery='working'),
+            dict(ram_mask=15, pic=True, pit='running', irq_delivery='working'),
             dict(ram_mask=31, pic=True, pit='running', irq_delivery='timer-only'),
             dict(ram_mask=1, pic=True, pit='running', irq_delivery='uart-only'),
             dict(ram_mask=1, pic=True, pit='stopped', irq_delivery='working'),
@@ -615,7 +609,6 @@ class MonitorV2Test(unittest.TestCase):
 
     def test_menu_irq_missing_prerequisites_and_timeout(self):
         cases = (
-            (dict(ram_mask=2), 'RAM0 REQUIRED'),
             (dict(ram_mask=1), 'PIC NOT DETECTED'),
             (dict(ram_mask=1, pic=True), 'PIT NOT DETECTED'),
             (dict(ram_mask=1, pic=True, pit='stopped'), 'PIT NOT COUNTING'),
@@ -632,15 +625,37 @@ class MonitorV2Test(unittest.TestCase):
                 board.key(4)
                 self.assertEqual(board.screen()[0].strip(), '8088 MAINBOARD')
 
-    def test_optional_ram_banks_and_chips(self):
-        for mask in (1,2,4,8,16,3,5,31):
+    def test_contiguous_ram_from_zero(self):
+        for mask in range(32):
             with self.subTest(mask=mask):
-                board=Board(ram_mask=mask,lcd_present=False)
-                self.assertEqual(board.transact(PING),b'\0')
-                ram=board.transact(RAM_INFO)
-                self.assertEqual(ram[1],mask)
-                self.assertEqual(ram[2],(mask&-mask).bit_length()-1)
-                self.assertEqual(board.transact(IRQ_TEST),b'\x15' if mask&1 else b'\x17')
+                board = Board(ram_mask=mask, lcd_present=False)
+                count = next((i for i in range(5) if not mask & (1 << i)), 5)
+                self.assertEqual(board.boot_output.count(b' OK\r\n'), count)
+                if count < 4:
+                    self.assertNotIn(f'RAM{count+1} '.encode(), board.boot_output)
+                if not count:
+                    self.assertTrue(board.boot_output.endswith(b'RAM0 REQUIRED - HALTED\r\n'))
+                    self.assertEqual(board.cpu.reg_read(UC_X86_REG_SP), 0)
+                    continue
+                ram = board.transact(RAM_INFO)
+                self.assertEqual(ram[1:3], bytes([(1 << count) - 1, 0]))
+                size = count * 0x20000
+                self.assertEqual(struct.unpack_from('<IH', ram, 4), (size, size // 1024))
+                self.assertEqual(board.transact(MEMORY_READ, struct.pack('<IH', size-1, 1))[0], 0)
+                self.assertEqual(board.transact(MEMORY_READ, struct.pack('<IH', size-1, 2)), b'\x0e')
+                if count < 4:
+                    # Even a populated bank above the first gap is off limits.
+                    later = size + 0x20000
+                    self.assertEqual(board.transact(MEMORY_READ, struct.pack('<IH', later, 1)), b'\x0e')
+                self.assertEqual(board.transact(IRQ_TEST), b'\x15')
+
+    def test_post_rejects_mirrored_ram(self):
+        for options in (dict(stuck_a16=True), dict(aliases={1: 0})):
+            with self.subTest(options=options):
+                board = Board(**options)
+                self.assertIn(b'RAM0 REQUIRED - HALTED', board.boot_output)
+        board = Board(aliases={3: 1})
+        self.assertEqual(board.transact(RAM_INFO)[1], 1)
 
     def test_ram_diagnostic_start_retry_cancel_and_preservation(self):
         board=Board(ram_mask=1)

@@ -5,10 +5,6 @@ IRQ_TEST_WAIT_BLOCKS equ 8          ; software timeout, independent of PIT
 
 irq_test_run:
     mov word [es:IRQ_TEST_COUNT], 0
-    mov byte [es:IRQ_TEST_RESULT], STATUS_RAM0_REQUIRED
-    mov ax, ss
-    test ax, ax
-    jnz .complete
     mov byte [es:IRQ_TEST_RESULT], STATUS_PIC_MISSING
     cmp byte [es:PIC_PRESENT], 1
     jne .complete

@@ -510,7 +510,7 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertIn('> Memory check', b.tft()[5])
         self.assertIn('F2 SWITCH DISPLAY', b.screen()[3])
 
-    def test_delayed_esp32_without_ram0(self):
+    def test_delayed_esp32_with_only_ram0(self):
         class LateVideo(VideoBoard):
             started = False
 
@@ -519,7 +519,7 @@ class MonitorVideoTest(unittest.TestCase):
                     return 0xff
                 return super().input(cpu, port, size, user)
 
-        b = LateVideo(ram_mask=2)
+        b = LateVideo(ram_mask=1)
         self.assertEqual(b.commands, [0xf0])
         b.key(2)
         self.assertIn('> Memory check', b.screen()[2])
@@ -530,7 +530,7 @@ class MonitorVideoTest(unittest.TestCase):
         b.keys.extend([6,6])
         b.advance(500000)
         self.assertEqual(b.tft()[5][21:].split(), ['RAM', '128', 'KiB'])
-        self.assertEqual(b.tft()[16][21:].split(), ['SOFT', 'INT', 'NO', 'RAM0'])
+        self.assertEqual(b.tft()[16][21:].split(), ['SOFT', 'INT', 'AVAILABLE'])
         self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_drop_and_late_hello_restore_current_page(self):
@@ -612,7 +612,7 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertEqual(b.transact(fw.RAM_TEST, b'\0')[1], 3)
 
     def test_memory_sparse_banks_and_cancelled_snapshot(self):
-        b = VideoBoard(ram_mask=5)
+        b = VideoBoard(ram_mask=11)
         b.transact(fw.RAM_TEST, b'\1\xa5')
         # Four passes over two 128 KiB banks. Unpopulated banks carry no weight.
         b.cpu.mem_write(0x8680, struct.pack('<HB', 0, 4))
@@ -621,7 +621,7 @@ class MonitorVideoTest(unittest.TestCase):
         b.advance(380000)
         page = b.tft()
         self.assertEqual(page[3].split(), ['Installed', 'RAM', '256', 'KiB'])
-        self.assertEqual(page[5].split(), ['Memory', 'banks', '0,2'])
+        self.assertEqual(page[5].split(), ['Memory', 'banks', '0,1'])
         self.assertEqual(page[8], ' ' + '█'*13 + '░'*20 + '  40%')
         self.assertEqual(page[11].split(), ['Pass','5','/','10','Write','55'])
         self.assertEqual(page[17].split(), ['Checks','passed','524,288'])
@@ -688,7 +688,6 @@ class MonitorVideoTest(unittest.TestCase):
 
     def test_irq_prerequisites(self):
         for config, row, label, detail in [
-                (dict(ram_mask=2), 12, 'RAM0 (vectors)', 'NOT DETECTED'),
                 ({}, 16, 'Controller (PIC)', 'NOT DETECTED'),
                 (dict(pic=True), 14, 'Timer (PIT)', 'NOT DETECTED'),
                 (dict(pic=True, pit='stopped'), 14, 'Timer (PIT)', 'STOPPED')]:

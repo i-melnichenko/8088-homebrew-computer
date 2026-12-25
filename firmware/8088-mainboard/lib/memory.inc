@@ -1,8 +1,7 @@
-; Rev2 has five optional, distinct 128-KiB banks at 00000h..9FFFFh.
+; Rev2 has up to five consecutive 128-KiB banks at 00000h..9FFFFh.
 ; Offsets below are relative to the BIOS bank selected by POST or relocated
 ; at OS boot. Application stacks do not determine this bank.
 RAM_END         equ 0A0000h
-RAM_KIB         equ 640
 
 RAM_SEGMENT      equ 0850h
 BIOS_STATE_BASE  equ RAM_SEGMENT * 16
@@ -21,25 +20,16 @@ FLASHER_MAX_SIZE equ SRAM_STACK_BOTTOM - FLASHER_BASE
 
 ROM_SEGMENT equ 0F800h
 
-; BDA extension holds the BIOS bank segment. Before DOS boot this is the
-; selected POST bank; boot relocates its upper 32 KiB above conventional RAM.
-; Missing RAM0 retains the monitor-only SS-relative fallback (no INT services).
+; The BDA bank pointer is zero in the monitor. Boot relocates the upper
+; 32 KiB of the first segment to the top of usable RAM.
 BIOS_BANK_POINTER equ 04F0h
 BIOS_BANK_SIGNATURE equ 04F2h
 %macro LOAD_BANK 1
-    pushf
     push es
-    xor %1, %1
+    mov %1, 0                      ; preserve flags
     mov es, %1
-    cmp word [es:BIOS_BANK_SIGNATURE], 0B105h
-    jne %%legacy
     mov %1, [es:BIOS_BANK_POINTER]
-    jmp %%done
-%%legacy:
-    mov %1, ss
-%%done:
     pop es
-    popf
 %endmacro
 %macro LOAD_STATE 1
     LOAD_BANK %1
@@ -58,14 +48,5 @@ BIOS_BANK_SIGNATURE equ 04F2h
 %endmacro
 
 %macro LOAD_BDA 1
-    pushf
-    push es
-    xor %1, %1
-    mov es, %1
-    cmp word [es:BIOS_BANK_SIGNATURE], 0B105h
-    je %%done
-    mov %1, ss
-%%done:
-    pop es
-    popf
+    mov %1, 0
 %endmacro

@@ -293,14 +293,14 @@ class PCBootTest(unittest.TestCase):
         self.assertEqual(bytes(session.board.cpu.mem_read(0x8000,16)),b'\xa5'*16)
         self.assertIn(b'96 KiB',session.command('mem'))
 
-    def test_boot_requires_ram0_timer_and_terminal(self):
-        for mask,pic,pit in ((2,True,'running'),(1,None,'running'),(1,True,None)):
+    def test_boot_requires_timer_and_terminal(self):
+        for mask,pic,pit in ((1,None,'running'),(1,True,None)):
             with self.subTest(mask=mask,pic=pic,pit=pit):
                 board = fw.Board(ram_mask=mask,pic=pic,pit=pit,irq_delivery='working')
                 self.assertNotEqual(board.transact(fw.DISK_BOOT),b'\0')
                 self.assertEqual(board.transact(fw.KEYBOARD_MODE,b'\2'),b'\0\0')
                 mount = board.transact(fw.DISK_MOUNT)
-                self.assertEqual(mount,b'\0' if mask & 1 else b'\x12')
+                self.assertEqual(mount,b'\0')
                 self.assertEqual(board.transact(fw.DISK_BOOT),b'\x12')
 
     def test_disk_bounds_readonly_status_and_native_com_return(self):

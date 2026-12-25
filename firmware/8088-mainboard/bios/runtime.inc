@@ -21,20 +21,11 @@ runtime_initialize:
     push ax
     push cx
     push di
-    push es
-    LOAD_BANK ax
-    mov es, ax
     mov di, RT_FLAGS
     xor ax, ax
     mov cx, (RT_END - RT_FLAGS) / 2
     rep stosw
-    pop es
     mov byte [es:RT_PAUSED], 1
-    cmp word [es:BIOS_BANK_SIGNATURE], 0B105h
-    jne .done
-    mov ax, [es:BIOS_BANK_POINTER]
-    test ax, ax
-    jnz .done
     cmp byte [es:BIOS_STATE_BASE + PIC_PRESENT], 1
     jne .done
     push es

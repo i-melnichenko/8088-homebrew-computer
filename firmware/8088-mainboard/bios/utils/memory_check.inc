@@ -59,15 +59,6 @@ memory_step:
     call memory_cancel
     ret
 .heartbeat_ok:
-    mov cl, [es:MEM_ADDR_HI]
-    shr cl, 1
-    mov ax, 1
-    shl ax, cl
-    test [es:RAM_BANK_MASK], al
-    jnz .available
-    mov word [es:MEM_ADDR], 0
-    jmp .bank
-.available:
     push es
     push si
     push bp
@@ -84,12 +75,7 @@ memory_step:
     mov cl, 12
     shl ax, cl
     mov es, ax
-    mov bp, ss
-    cmp ax, bp
-    mov bp, 0
-    jne .not_working
-    inc bp
-.not_working:
+    mov bp, ax                      ; segment zero contains live BIOS data
     mov cx, 16
 .byte:
     cmp dl, 8
@@ -102,7 +88,7 @@ memory_step:
     xor al, [ss:BIOS_STATE_BASE + MEM_ADDR_HI]
 .value:
     test bp, bp
-    jz .direct
+    jnz .direct
     cmp bx, FLASHER_BASE
     jb .reserved
     cmp bx, SRAM_STACK_BOTTOM
@@ -150,7 +136,8 @@ memory_step:
     ret
 .bank:
     inc byte [es:MEM_ADDR_HI]
-    cmp byte [es:MEM_ADDR_HI], 10
+    mov al, [es:RAM_BLOCKS]
+    cmp [es:MEM_ADDR_HI], al
     jne .redraw
 .phase:
     mov byte [es:MEM_ADDR_HI], 0

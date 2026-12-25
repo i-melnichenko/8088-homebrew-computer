@@ -368,15 +368,10 @@ debug_row:
     add ax, cx
     cmp ax, ROM_SEGMENT
     jae .read
-    cmp ax, RAM_END / 16
-    jae .absent
-    mov cl, 13
+    mov cl, 12
     shr ax, cl
-    mov cl, al
-    mov al, 1
-    shl al, cl
-    test [es:RAM_BANK_MASK], al
-    jz .absent
+    cmp al, [es:RAM_BLOCKS]
+    jae .absent
 .read:
     or [es:bx], dl
     mov al, [si]

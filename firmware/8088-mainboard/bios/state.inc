@@ -33,7 +33,6 @@ UI_HELP_END           equ 018Eh       ; exclusive bottom of pane to repaint
 UI_RAM_PERCENT        equ 018Fh       ; TFT memory check, based on installed banks
 UI_RAM_PHASE          equ 0190h       ; pass displayed alongside progress
 UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
-FLASHER_FAR           equ 0192h
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
 MEM_OK                equ 0198h       ; uint32 successful byte verifications
@@ -80,7 +79,8 @@ EEPROM_STATE_END      equ 0261h
 MEM_ADDR_HI           equ 0262h       ; physical address bits 16..19
 MEM_BLOCK_HI          equ 0263h
 MEM_FAIL_HI           equ 0264h
-RAM_BANK_MASK         equ 0265h       ; uint16 bitmap, bits 0..4 = tested banks
+RAM_BANK_MASK         equ 0265h       ; bits 0..4 = consecutive tested banks
+RAM_BLOCKS            equ 0266h       ; exclusive upper limit in 64-KiB blocks
 RAM_TEST_STATE        equ 0267h       ; 0=idle, 1=running, 2=done, 3=cancelled
 RAM_TEST_UNITS        equ 0268h       ; uint32 processed 16-byte slices, all phases
 RAM_TEST_SEQUENCE     equ 026Ch

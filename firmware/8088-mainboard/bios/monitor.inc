@@ -10,7 +10,8 @@ monitor_ready:
     mov byte [es:IRQ_TEST_VALID], 0
     call pic_detect
     call pit_detect
-    mov [es:RAM_BANK_MASK], bp
+    mov ax, bp
+    mov [es:RAM_BANK_MASK], al
     mov byte [es:RAM_TEST_STATE], 0
     mov byte [es:RAM_TEST_START_VALID], 0
     mov byte [es:RAM_TEST_REMOTE], 0
@@ -30,6 +31,9 @@ monitor_ready:
     jmp .contiguous
 .size:
     mov [ss:0413h], ax
+    mov cl, 6
+    shr ax, cl
+    mov [es:RAM_BLOCKS], al
     mov byte [es:MENU_DIRTY], 1
     call runtime_initialize
     mov si, greeting

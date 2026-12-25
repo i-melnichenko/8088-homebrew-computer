@@ -1,17 +1,12 @@
-; RAM_INFO returns a 11-byte atomic bank/memory snapshot (status included).
-; RAM_TEST returns a 31-byte diagnostic snapshot. See uart-protocol-v1.md.
-RAM_MAP_SIZE equ 11
+; RAM_INFO returns an 11-byte atomic bank/memory snapshot (status included).
+; RAM_TEST returns a 31-byte diagnostic snapshot. See uart-protocol.md.
 RAM_STATUS_SIZE equ 31
 
-; AX=number of POST-approved chips. Clobbers BX/CX; preserves DX/SI/DI/BP.
+; AX=number of POST-approved chips. Preserves all other registers.
 ram_bank_count:
     xor ax, ax
-    mov bl, [es:RAM_BANK_MASK]
-    mov cx, 5
-.next:
-    shr bl, 1
-    adc ax, 0
-    loop .next
+    mov al, [es:RAM_BLOCKS]
+    shr ax, 1
     ret
 
 monitor_ram_info:
@@ -20,25 +15,18 @@ monitor_ram_info:
     mov byte [es:RX_BUFFER + 5], 0
     mov al, [es:RAM_BANK_MASK]
     mov [es:RX_BUFFER + 6], al
-    mov ax, ss
-    mov cl, 13
-    shr ax, cl
-    mov [es:RX_BUFFER + 7], al
+    mov byte [es:RX_BUFFER + 7], 0 ; working bank
     mov al, 2                      ; heartbeat support
     cmp byte [es:RAM_TEST_STATE], 1
     jne .flags
     or al, 1
 .flags:
     mov [es:RX_BUFFER + 8], al
-    call ram_bank_count
-    shl ax, 1
-    mov word [es:RX_BUFFER + 9], 0
+    xor ax, ax
+    mov [es:RX_BUFFER + 9], ax
+    mov al, [es:RAM_BLOCKS]
     mov [es:RX_BUFFER + 11], ax
-    LOAD_BDA ax
-    push es
-    mov es, ax
-    mov ax, [es:0413h]
-    pop es
+    mov ax, [ss:0413h]
     mov [es:RX_BUFFER + 13], ax
     mov al, [es:RAM_TEST_STATE]
     mov [es:RX_BUFFER + 15], al
@@ -107,10 +95,7 @@ monitor_ram_status:
     mov [es:RX_BUFFER + 6], al
     mov al, [es:RAM_BANK_MASK]
     mov [es:RX_BUFFER + 7], al
-    mov ax, ss
-    mov cl, 13
-    shr ax, cl
-    mov [es:RX_BUFFER + 8], al
+    ; The zero-filled working-bank field is always RAM0.
     mov al, [es:MEM_PHASE]
     mov [es:RX_BUFFER + 9], al
     mov ax, [es:MEM_BLOCK]

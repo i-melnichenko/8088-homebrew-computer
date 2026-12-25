@@ -48,15 +48,6 @@ ram_detected:
     call lcd_initialize
     call api_initialize
     pop bp
-    push es
-    test bp, 1
-    jz .no_bda_pointer
-    xor ax, ax
-    mov es, ax
-    mov [es:BIOS_BANK_POINTER], ax
-    mov word [es:BIOS_BANK_SIGNATURE], 0B105h
-.no_bda_pointer:
-    pop es
     jmp monitor_ready
 
 %include "state.inc"

@@ -207,9 +207,7 @@ info_smart_irq5: db 'SMART KBD: IRQ5', 0
 info_smart_irq6: db 'SMART KBD: IRQ6', 0
 info_protocol: db 'BIOS ', BIOS_VERSION, ';rev2;ROM F8000;SRAM '
 info_protocol_ram: db '640K;UART 3F8 9600 8N1;protocol ', PROTO_VERSION_TEXT, ';API 1;RAM mask '
-info_protocol_mask: db '1F;work '
-info_protocol_bank: db '0;INT '
-info_protocol_int: db '1;PIC '
+info_protocol_mask: db '1F;work 0;INT 1;PIC '
 info_protocol_pic: db '0;PIT '
 info_protocol_pit: db '0;CLK '
 info_protocol_clock: db '0;IRQ '

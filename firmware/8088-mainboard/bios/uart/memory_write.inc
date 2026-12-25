@@ -1,5 +1,5 @@
 ; MEMORY_WRITE payload: physical address:u32, 1..124 data bytes.
-; Restrict the complete range to selected-bank payload SRAM.
+; Restrict the complete range to RAM0 payload SRAM.
 ; IVT/BDA, monitor/API state and both stacks are never writable by this command.
 monitor_memory_write:
     cmp byte [es:MENU_PAGE], PAGE_TEST
@@ -9,12 +9,8 @@ monitor_memory_write:
     jb .error
     cmp cx, PROTO_MAX_PAYLOAD
     ja .error
-    mov ax, ss
-    mov cl, 12
-    shr ax, cl
-    mov cx, [es:DECODE_BUFFER + 3]
     sub cx, 4
-    cmp [es:DECODE_BUFFER + 7], ax
+    cmp word [es:DECODE_BUFFER + 7], 0
     jne .error
     mov ax, [es:DECODE_BUFFER + 5]
     cmp ax, FLASHER_BASE
@@ -24,7 +20,7 @@ monitor_memory_write:
     jc .error
     cmp ax, SRAM_STACK_BOTTOM
     ja .error                       ; whole block must precede stack RAM
-    ; Validation is complete before the first write. Use the selected bank.
+    ; Validation is complete before the first write. Use RAM0.
     push ds
     push es
     mov ax, es

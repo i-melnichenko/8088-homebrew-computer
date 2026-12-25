@@ -39,8 +39,6 @@ boot_key:
     xor byte [es:BOOT_ITEM], 1
     jmp .dirty
 .choose:
-    test byte [es:RAM_BANK_MASK], 1
-    jz .requirements
     RUNTIME_ENTER
     test byte [es:RT_FLAGS], RT_TIMER
     RUNTIME_LEAVE

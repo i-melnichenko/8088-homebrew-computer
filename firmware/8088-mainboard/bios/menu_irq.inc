@@ -44,9 +44,6 @@ menu_irq_render:
     mov si, menu_irq_pit_missing
     cmp al, STATUS_PIT_MISSING
     je .status
-    mov si, menu_irq_ram0_required
-    cmp al, STATUS_RAM0_REQUIRED
-    je .status
     mov si, menu_irq_pit_stopped
     cmp al, STATUS_PIT_NOT_COUNTING
     je .status
@@ -79,7 +76,6 @@ menu_irq_pass: db 'RESULT: PASS', 0
 menu_irq_timeout: db 'RESULT: TIMEOUT', 0
 menu_irq_pic_missing: db 'PIC NOT DETECTED', 0
 menu_irq_pit_missing: db 'PIT NOT DETECTED', 0
-menu_irq_ram0_required: db 'RAM0 REQUIRED', 0
 menu_irq_pit_stopped: db 'PIT NOT COUNTING', 0
 menu_irq_ram_busy: db 'RAM TEST RUNNING', 0
 menu_irq_count: db 'IRQS:000/008', 0

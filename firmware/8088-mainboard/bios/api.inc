@@ -48,8 +48,6 @@ api_initialize:
     mov ax, ss
     mov es, ax
     xor di, di
-    test ax, ax
-    jnz .bda
     mov cx, 256
 .vectors:
     mov ax, api_unsupported
@@ -57,14 +55,10 @@ api_initialize:
     mov ax, cs
     stosw
     loop .vectors
-.bda:
     mov di, 0400h
     xor ax, ax
     mov cx, 128                      ; clear 0400h..04FFh BDA only
     rep stosw
-    mov ax, ss
-    test ax, ax
-    jnz .no_vectors
     mov word [es:2 * 4], pc_null_interrupt
     mov word [es:BIOS_INT_VIDEO * 4], api_video
     mov word [es:BIOS_INT_SERIAL * 4], api_serial
@@ -76,9 +70,9 @@ api_initialize:
     mov word [es:19h * 4], pc_boot_interrupt
     mov word [es:1Ah * 4], pc_time
     mov word [es:1Ch * 4], pc_null_interrupt
-.no_vectors:
     mov word [es:0400h], UART_BASE
-    mov word [es:0413h], RAM_KIB
+    ; Clearing the BDA initialized BIOS_BANK_POINTER to RAM0.
+    mov word [es:BIOS_BANK_SIGNATURE], 0B105h
     mov byte [es:0449h], 7Fh         ; board-specific LCD mode, not PC mode 3
     mov word [es:044Ah], LCD_COLUMNS
     mov word [es:044Ch], 80
