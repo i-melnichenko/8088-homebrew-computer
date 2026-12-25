@@ -66,8 +66,7 @@ class QNXBootTest(unittest.TestCase):
         image = IMAGE.read_bytes()
         for command in (b'cp /config/sys.init saved', b'cp saved'):
             board = IRQCard(image=image, irq_mask=0x40, initial_ram=b'X' * 655360)
-            board.type_keys(b'\r\x06\r')
-            board.advance(340000)
+            board.choose()
             board.type_keys(b'\r')
             board.run_until(b'Login: ', 120)
             self.assertIn(b'QNX Version 2.21', board.text())

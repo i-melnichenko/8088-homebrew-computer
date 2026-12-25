@@ -6,8 +6,6 @@ menu_irq_step:
     jne .done
     cmp byte [es:MENU_DIRTY], 0
     jne .done
-    cmp byte [es:SCREEN_POSITION], 80
-    jb .done
     mov byte [es:IRQ_TEST_VALID], 0
     mov word [es:IRQ_TEST_COUNT], 0
     mov byte [es:IRQ_TEST_RESULT], 10
@@ -65,7 +63,7 @@ menu_irq_render:
     mov [es:bx], dl
     dec bx
     loop .digits
-    mov si, back_hint
+    mov si, menu_irq_path
     jmp menu_line
 
 menu_irq_title: db 'IRQ TEST', 0

@@ -18,19 +18,40 @@ DBG_CONFIRM   equ 4
 DBG_NO_STEP   equ 8
 DBG_WAIT      equ 16
 DBG_TRAP      equ 32
+DBG_RESTART   equ 64                 ; confirmation choice, Cancel when clear
+DBG_RESUME    equ 16h                ; F5
 %if SD_DATA + SD_SLOTS * 512 > DBG_DATA + BIOS_STATE_BASE || DBG_ORIGINAL + 4 + 768 > DBG_TOP
     %error debugger overlaps SD cache or leaves insufficient stack
 %endif
 
-; A break inside a BIOS transaction must not issue another OUT. Finish
-; the transaction first. INT 16h/AH=00h has its own safe point while idle.
+; main.asm binds one debug_driver_* implementation. DS=ROM, ES=state.
+; available: ZF=ready, preserve registers, no I/O on the guest stack.
+; begin/draw/key/step/resume: CF=error. draw receives DBG_DATA..DBG_END-1
+; and may leave a poll token in BL for key. key returns AL=0 (idle) or
+; a command. step prepares one guest instruction, then INT 1 redraws
+; without another begin. abort must also handle a partially opened session.
+; These private-stack calls may change general registers, preserving
+; DS, ES, SS:SP and DF=0. reset shuts down the driver and returns with IF=0.
+
+; ES=BIOS state. Queue a break from a key or interrupt without doing I/O.
+; Preserves all registers. ZF=1 if accepted. Repeated requests coalesce.
+debug_request:
+    cmp byte [es:OS_RUNNING], 1
+    jne .done
+    cmp byte [es:DBG_BUSY], 0
+    jne .done
+    cmp byte [es:DBG_STEPPING], 0
+    jne .done
+    mov byte [es:DBG_PENDING], 1
+.done:
+    ret
+
+; A break inside a BIOS transaction waits for the interrupted API to
+; return. INT 16h/AH=00h has its own safe point while idle.
 debug_nmi:
     API_SAVE
-    cmp byte [es:DBG_BUSY], 0
+    call debug_request
     jne api_restore
-    cmp byte [es:DBG_STEPPING], 0
-    jne api_restore
-    mov byte [es:DBG_PENDING], 1
     xor al, al
     call debug_enter
     jmp api_restore
@@ -65,12 +86,8 @@ debug_enter:
     mov byte [es:DBG_PENDING], 0
     cmp byte [es:OS_RUNNING], 1
     jne .later
-    cmp byte [es:SMART_VIDEO], 1
+    call debug_driver_available
     jne .later
-    cmp byte [es:SMART_OFFLINE], 0
-    jne .later
-    cmp byte [es:SMART_PHASE], SMART_PAUSED
-    je .later
     cmp byte [es:DBG_BUSY], 0
     jne .later
     cmp byte [es:DBG_STEPPING], 0
@@ -109,12 +126,8 @@ debug_enter:
     test byte [es:DBG_MODE], DBG_TRAP
     jnz .instruction
 
-    ; Drain a possible keyboard reply and park U8 on D5h. In particular
-    ; a stale tagged '[' key (DBh) must not acknowledge the first FBh.
-    mov ax, (TFT_CONTROL << 8) | 49h
-    call smart_video_send
-    cmp byte [es:SMART_PHASE], SMART_READY
-    jne .failed
+    call debug_driver_begin
+    jc .failed
 .instruction:
     mov di, DBG_CODE
     mov si, [es:DBG_DATA+18]
@@ -167,21 +180,15 @@ debug_enter:
     jnz .row
     push cs
     pop ds
-    call debug_display
+    call debug_driver_draw
     jc .failed
-    mov bl, SMART_POLL
 .key:
     call runtime_pump
-    call debug_key
+    call debug_driver_key
     jc .failed
-    xor bl, 1
-    cmp al, 1                        ; keyboard disconnected or unsupported
-    je .continue
-    cmp al, 3
-    je .continue
-    cmp al, 4
-    jbe .key
-    cmp al, 16h                      ; F5 also leaves address/confirmation prompts
+    test al, al
+    jz .key
+    cmp al, DBG_RESUME               ; F5 also leaves address/confirmation prompts
     je .continue
     cmp byte [es:DBG_EDIT], 0
     jne .edit
@@ -289,42 +296,40 @@ debug_enter:
     or byte [es:DBG_MODE], DBG_CONFIRM
     jmp .refresh
 .confirm:
-    cmp al, 0Dh
-    je .reset
     cmp al, 1Bh
+    je .stay
+    cmp al, 0Dh
+    je .chosen
+    cmp al, 5                        ; Up selects Cancel, Down selects Restart
+    je .safe
+    cmp al, 6
     jne .key
+    or byte [es:DBG_MODE], DBG_RESTART
+    jmp .refresh
+.chosen:
+    test byte [es:DBG_MODE], DBG_RESTART
+    jnz .reset
+.stay:
     and byte [es:DBG_MODE], ~DBG_CONFIRM
+.safe:
+    and byte [es:DBG_MODE], ~DBG_RESTART
     jmp .refresh
 .reset:
-    mov ax, 0DDFDh
-    call smart_video_exchange
-    mov ax, 4BF0h                    ; disarm NMI before restarting POST
-    call smart_exchange
-    cli
-    mov al, SMART_END
-    out SMART_IO_PORT, al
+    call debug_driver_reset
     jmp ROM_SEGMENT:0000h
 .step:
     test byte [es:DBG_MODE], DBG_NO_STEP
     jnz .key
-    ; Keep the overlay and its key queue until F5. The next INT 1
-    ; sends a fresh frame without flashing the guest screen in between.
+    call debug_driver_step
+    jc .failed
     mov byte [es:DBG_STEPPING], 1
     jmp short .restore
 .continue:
-    mov ax, 0DDFDh
-    call smart_video_exchange
-    jc .failed
-    mov byte [es:SMART_PHASE], SMART_READY
-    mov byte [es:SMART_SETTLE], 0
-    jmp short .restore
+    call debug_driver_resume
+    jnc .restore
 .failed:
     mov byte [es:DBG_STEPPING], 0
-    mov byte [es:SMART_OFFLINE], 1
-    mov byte [es:SMART_PHASE], SMART_IDLE
-    mov byte [es:SMART_SETTLE], 0
-    mov al, SMART_HELLO               ; best-effort cancel and restore page
-    out SMART_IO_PORT, al
+    call debug_driver_abort
 .restore:
     cli
     mov bp, [es:DBG_BP]
@@ -441,74 +446,4 @@ debug_can_step:
 .no:
     or byte [es:DBG_MODE], DBG_NO_STEP
 .yes:
-    ret
-
-; Each high/low nibble is individually acknowledged. FB starts a new
-; frame, FA commits the complete buffer, FD restores the guest page.
-debug_display:
-    mov ax, 0DBFBh
-    call smart_video_exchange
-    jc .done
-    mov si, DBG_DATA
-.next:
-    mov bl, [es:si]
-    mov al, bl
-    mov cl, 4
-    shr al, cl
-    or al, 20h
-    call .send
-    jc .done
-    mov al, bl
-    and al, 0Fh
-    or al, 30h
-    call .send
-    jc .done
-    inc si
-    test si, 0Fh
-    jnz .skip
-    call runtime_pump
-.skip:
-    cmp si, DBG_END
-    jb .next
-    mov ax, 0DAFAh
-    jmp smart_video_exchange
-.send:
-    mov ah, al
-    add ah, 90h
-    jmp smart_video_exchange
-.done:
-    ret
-
-; BL=60h/61h. Status and command keys are private to the overlay.
-debug_key:
-    mov al, bl
-    out SMART_IO_PORT, al
-    mov dx, 95
-.retry:
-    mov cx, 128
-.delay:
-    loop .delay
-    in al, SMART_IO_PORT
-    mov ah, al
-    in al, SMART_IO_PORT
-    cmp al, ah
-    jne .again
-    rol ah, 1
-    xor ah, bl
-    test ah, 1
-    jnz .again
-    and al, 7Fh
-    cmp al, 7Fh
-    jne .ok
-.again:
-    test dl, 3
-    jnz .loop
-    call runtime_pump
-.loop:
-    dec dx
-    jnz .retry
-    stc
-    ret
-.ok:
-    clc
     ret

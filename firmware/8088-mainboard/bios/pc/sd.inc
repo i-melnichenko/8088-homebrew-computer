@@ -1,16 +1,28 @@
 ; Smart IO rev 1.0, C0h. SD reply in the existing PC_SECTOR buffer.
 ; DS=ROM, ES=runtime bank. Never use application SS for BIOS data.
 SD_LIST       equ 1
-SD_MOUNT      equ 2
-SD_READ       equ 3
 SD_WRITE      equ 4
-SD_MOUNT_RW   equ 10
+SD_CONFIG     equ 5
+SD_WRITE_B    equ 7
+SD_PACKED_B   equ 8
+SD_B_TAG      equ 1000h         ; bit 12 distinguishes B in cache and write CRC
+SD_RO         equ 1
+SD_RW         equ 2
+SD_MISSING    equ 3
 SD_PACKED     equ 11
-SD_INVALID    equ 6
 SD_PROTECTED  equ 7
+; Wi-Fi and OTA records for INT 60h. Their argument lies outside both images.
+NET_STATUS    equ 12
+NET_COMMAND   equ 13
+NET_CATALOG   equ 14
+NET_MARKER    equ 0F57h
+NET_STATUS_SIZE  equ 64
+NET_COMMAND_SIZE equ 98
+NET_CATALOG_SIZE equ 1 + 12 * 34
 SD_WRITE_ERR  equ 8
 SD_MAX        equ 16
 SD_NAME       equ 17
+SD_RECORD     equ 1 + SD_NAME
 SD_CATALOG    equ 1 + SD_MAX * SD_NAME
 
 ; U4 holds the command, U8 holds the response. Acknowledge only two
@@ -129,9 +141,19 @@ sd_crc_table:
     SD_CRC
 %endmacro
 
-; AL=op, BX=12-bit argument. CF=error, AL=status (0=transport).
-; Validated payload is 273 bytes of directory or a 512-byte sector.
+; AL=operation, BX=argument. For sector I/O, bit 12 selects B and
+; participates in the write CRC. Only the 12-bit LBA goes on the wire.
+; CF=error, AL=status (0=transport).
 sd_request:
+    test bx, SD_B_TAG
+    jz .operation
+    cmp al, SD_PACKED
+    je .packed_b
+    mov al, SD_WRITE_B
+    jmp short .operation
+.packed_b:
+    mov al, SD_PACKED_B
+.operation:
     mov [es:SD_OPERATION], al
     call runtime_enable
     mov ax, [es:RT_TICKS]
@@ -145,6 +167,7 @@ sd_request:
     call smart_exchange
     jc .error
     mov al, bh
+    and al, 0Fh
     or al, 20h
     mov ah, 0A2h
     call smart_exchange
@@ -164,15 +187,18 @@ sd_request:
     jc .error
     or al, al
     jnz .status
-    cmp byte [es:SD_OPERATION], SD_WRITE
+    mov al, [es:SD_OPERATION]
+    cmp al, SD_WRITE
     je .write
-    cmp byte [es:SD_OPERATION], SD_PACKED
+    cmp al, SD_WRITE_B
+    je .write
+    cmp al, NET_COMMAND
+    je .write
+    cmp al, SD_PACKED
     je sd_packed
-    mov cx, 512
-    cmp byte [es:SD_OPERATION], SD_LIST
-    jne .size
-    mov cx, SD_CATALOG
-.size:
+    cmp al, SD_PACKED_B
+    je sd_packed
+    call sd_record_size
     mov di, PC_SECTOR
     mov si, 0FFFFh
 .next:
@@ -217,7 +243,13 @@ sd_request:
     jnz .more
     call runtime_pump
 .more:
+    cmp byte [es:SD_OPERATION], NET_COMMAND
+    jne .sector
+    cmp di, PC_SECTOR + NET_COMMAND_SIZE
+    jmp short .limit
+.sector:
     cmp di, PC_SECTOR + 512
+.limit:
     jb .send
     mov bx, si
     call sd_send_byte
@@ -237,6 +269,123 @@ sd_request:
     stc
     ret
 
+; AL=operation -> CX=bytes in its record. CF=1 for anything but a record.
+sd_record_size:
+    mov cx, SD_RECORD * 2
+    cmp al, SD_CONFIG
+    je .found
+    mov cx, SD_CATALOG
+    cmp al, SD_LIST
+    je .found
+    mov cx, NET_STATUS_SIZE
+    cmp al, NET_STATUS
+    je .found
+    mov cx, NET_COMMAND_SIZE
+    cmp al, NET_COMMAND
+    je .found
+    mov cx, NET_CATALOG_SIZE
+    cmp al, NET_CATALOG
+    je .found
+    stc
+.found:                              ; equal operands clear CF
+    ret
+
+; One foreground request. ES=bank, AL and BX as in sd_request. Finish a key
+; or a discovery exchange already in flight, F6h would overwrite its reply.
+; Success leaves an open video session ready for the next keyboard poll.
+; Otherwise the next poll restarts the session.
+; CF=error, AL=status. Clobbers AX/BX/CX/DX/SI/DI.
+sd_exchange:
+    cmp byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
+    je .request
+    push ax
+    push bx
+    push es
+    LOAD_STATE ax
+    mov es, ax
+    mov di, 128
+.drain:
+    cmp byte [es:SMART_PHASE], SMART_READY
+    je .drained
+    call smart_keyboard_drain
+    call runtime_pump
+    dec di
+    jnz .drain
+.drained:
+    pop es
+    pop bx
+    pop ax
+.request:
+    call sd_request
+    mov byte [es:BIOS_STATE_BASE + SMART_SETTLE], 0
+    mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
+    jc .done
+    cmp byte [es:BIOS_STATE_BASE + SMART_SESSION], SMART_DISPLAY
+    jne .ok
+    mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_READY
+.ok:
+    clc
+.done:
+    ret
+
+; ES=bank. Check both records of an SD_CONFIG reply before publishing either.
+; CF=1 if malformed. Clobbers AX/BX/CX/SI/DI.
+sd_publish:
+    mov si, PC_SECTOR
+    call .validate
+    jc .done
+    mov si, PC_SECTOR + SD_RECORD
+    call .validate
+    jc .done
+    push ds
+    push es
+    pop ds
+    mov si, PC_SECTOR
+    mov di, SD_DRIVES
+    mov cx, SD_RECORD                ; words, so both records
+    rep movsw
+    pop ds
+.done:
+    ret
+.validate:
+    cmp byte [es:si], SD_MISSING
+    ja .invalid
+    cmp byte [es:si+SD_NAME], 0
+    jne .invalid
+    cmp byte [es:si], 0
+    je .valid
+    mov bx, 1
+.char:
+    mov al, [es:si+bx]
+    test al, al
+    jz .end
+    cmp al, 32
+    jb .invalid
+    cmp al, 126
+    ja .invalid
+    inc bx
+    jmp short .char
+.end:
+    cmp bx, 2                        ; at least one character
+    ret
+.invalid:
+    stc
+    ret
+.valid:
+    clc
+    ret
+
+; ES=bank. An outgoing network command can hold a password. Erase it from the
+; shared buffer after every transfer and after Reset. Preserves AX.
+net_wipe:
+    push ax
+    mov di, PC_SECTOR
+    xor ax, ax
+    mov cx, NET_COMMAND_SIZE / 2
+    rep stosw
+    pop ax
+    ret
+
 ; BL=data, CF=timeout. Clobbers AX, CX, DX. Same fast double sample as TFT.
 sd_send_byte:
     mov al, bl
@@ -245,14 +394,14 @@ sd_send_byte:
     mov ah, al
     or al, 20h
     or ah, 0B0h
-    call smart_video_exchange
+    call smart_fast_exchange
     jc .done
     mov al, bl
     and al, 0Fh
     mov ah, al
     or al, 30h
     or ah, 0C0h
-    jmp smart_video_exchange
+    jmp smart_fast_exchange
 .done:
     ret
 
@@ -357,8 +506,8 @@ sd_packed:
     ; video control 49h in that case. No screen state is modified.
     test ah, 40h
     jnz .ok
-    cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
-    je .ok
+    cmp byte [es:BIOS_STATE_BASE + SMART_SESSION], SMART_DISPLAY
+    jne .ok
     mov ax, 7FE4h
     call smart_exchange
     jc .error
@@ -377,13 +526,15 @@ sd_packed:
 ; sectors. Linear tag search avoids collisions between FAT and file data.
 SD_SLOTS equ 56
 SD_DATA equ FLASHER_BASE
-%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > RT_RING
+%if UI_FIRST_ROW + SD_MAX >= UI_BOTTOM
+    %error The image list must fit without paging
+%endif
+%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > SD_DRIVES || SD_DRIVES + 2 * SD_RECORD > RT_RING
     %error SD cache exceeds reserved BIOS memory
 %endif
 
 ; ES=runtime bank. Clobbers AX, CX, DI.
 sd_invalidate:
-    mov byte [es:SD_READ_MODE], SD_PACKED
     mov di, SD_TAGS
     mov cx, SD_SLOTS
     mov ax, 0FFFFh
@@ -401,15 +552,14 @@ sd_copy:
     pop ds
     ret
 
-; AX=LBA, BL=1 read or 2 write. Caller has checked write permission.
-; Save a pending keyboard reply before replacing it with a disk request.
+; AX=drive-tagged LBA, BL=1 read or 2 write. Caller has checked write permission.
 sd_sector:
     push di
     push bx
-    cmp ax, 2880
+    mov di, ax
+    and di, ~SD_B_TAG
+    cmp di, 2880
     jae .bad
-    cmp byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_PAUSED
-    je .bad
     cmp bl, 2
     mov bx, ax
     je .write
@@ -419,8 +569,7 @@ sd_sector:
     test bx, bx
     jz .ok                          ; mount already checked sector zero
 .read:
-    mov al, [es:SD_READ_MODE]
-    mov [es:SD_OPERATION], al
+    mov byte [es:SD_OPERATION], SD_PACKED
     mov ax, bx
     mov di, SD_TAGS
     mov cx, SD_SLOTS
@@ -444,39 +593,11 @@ sd_sector:
     jne .miss
     mov word [es:di-2], 0FFFFh
 .miss:
-    cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
-    je .request
-    push bx
-    push es
-    LOAD_STATE ax
-    mov es, ax
-    mov di, 128
-.drain:
-    cmp byte [es:SMART_PHASE], SMART_READY
-    je .drained
-    call smart_keyboard_drain
-    call runtime_pump
-    dec di
-    jnz .drain
-.drained:
-    pop es
-    pop bx
-.request:
     push bx
     mov al, [es:SD_OPERATION]
-    call sd_request
+    call sd_exchange
     pop bx
-    jnc .received
-    ; Only explicit Invalid from a legacy module permits renegotiation.
-    ; Never retry a timeout, CRC failure or card error as another format.
-    cmp al, SD_INVALID
-    jne .failed
-    cmp byte [es:SD_OPERATION], SD_PACKED
-    jne .failed
-    mov byte [es:SD_READ_MODE], SD_READ
-    mov byte [es:SD_OPERATION], SD_READ
-    jmp .request
-.received:
+    jc .failed
     ; Publish only a fully received and CRC-checked sector. FIFO victim is
     ; a byte offset into the word tags, so offset * 256 indexes the data.
     mov di, [es:SD_VICTIM]
@@ -495,10 +616,6 @@ sd_sector:
     xor di, di
 .save:
     mov [es:SD_VICTIM], di
-    mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_READY
-    cmp byte [es:BIOS_STATE_BASE + SMART_VIDEO], 0
-    jne .ok
-    mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
 .ok:
     mov byte [es:PC_ERROR], 0
     clc
@@ -507,8 +624,6 @@ sd_sector:
     push ax
     call sd_invalidate
     pop ax
-    mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
-    mov byte [es:BIOS_STATE_BASE + SMART_SETTLE], 0
     cmp al, SD_PROTECTED
     jne .check_write
     mov byte [es:PC_ERROR], 3

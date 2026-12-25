@@ -39,14 +39,9 @@ pc_video:
     je .repeat
     jmp api_error
 .mode:
-    mov ax, 5003h
-    cmp byte [es:SMART_VIDEO], 0
-    je .report
-    mov ax, (TFT_COLS << 8) | 1
-    cmp byte [es:SMART_GRAPHICS], 0
-    je .report
-    mov al, [es:SMART_GRAPHICS]
-.report:
+    xor ax, ax
+    mov ds, ax
+    mov ax, [0449h]                  ; AL=mode, AH=columns (low byte)
     mov [ss:bp - 2], ax
     mov byte [ss:bp - 3], 0
     jmp api_return
@@ -55,27 +50,19 @@ pc_video:
     je pc_graphics_start
     cmp al, 4
     je pc_graphics_start
-    cmp al, 3                      ; existing OS clear-screen request
+    cmp al, VIDEO_80
     je .reset
-    cmp al, 1
+    cmp al, VIDEO_40
     jne api_error
-    cmp byte [es:SMART_VIDEO], 0
-    je api_error
 .reset:
-    mov byte [es:SMART_GRAPHICS], 0
-    mov ax, (TFT_CONTROL << 8) | TFT_CLEAR
-    call smart_video_send
+    call video_select_text
+    jc api_error
+    cmp byte [es:OS_RUNNING], 0
+    je .uart_clear
     call pc_lcd_status
+.uart_clear:
     mov si, pc_clear
     call pc_print_rom
-    xor ax, ax
-    mov ds, ax
-    mov word [0450h], 0
-    cmp byte [es:SMART_VIDEO], 0
-    je api_return
-    mov byte [0449h], 1
-    mov word [044Ch], TFT_COLS * TFT_ROWS * 2
-    mov byte [0484h], TFT_ROWS - 1
     jmp api_board_ok
 .cursor:
     xor ax, ax
@@ -93,7 +80,7 @@ pc_video:
     ja api_error
     cmp dl, [044Ah]
     jae api_error
-    call smart_video_position
+    call video_position
     mov [0450h], dx
 .uart_cursor:
     push dx
@@ -117,20 +104,15 @@ pc_video:
 .ok:
     jmp api_return
 .shape:
-    mov ax, (TFT_CONTROL << 8) | TFT_HIDE
-    test ch, 20h
-    jnz .visibility
-    inc al
-.visibility:
-    call smart_video_send
+    call video_cursor
     jmp api_return
 
 ; AH=09, page zero. Write CP437 cells with a full foreground/background
 ; attribute, clip at end of page and restore the cursor on both outputs.
 .repeat:
-    cmp byte [es:SMART_GRAPHICS], 0
+    cmp byte [es:VIDEO_GRAPHICS], 0
     jne api_error
-    cmp byte [es:SMART_VIDEO], 0
+    cmp byte [es:VIDEO_ACTIVE], 0
     je api_error
     test bh, bh
     jnz api_error
@@ -140,48 +122,35 @@ pc_video:
     mov ds, dx
     mov dx, [0450h]
     push dx
-    mov ah, TFT_ATTR
     mov al, bl
-    call smart_video_send
+    call video_attr
     mov al, [ss:bp - 2]
-    mov ah, TFT_LITERAL
 .next:
-    call smart_video_send
+    call video_literal
     cmp al, 32
     jb .glyph
     call pc_putc
 .glyph:
     inc dl
-    cmp dl, TFT_COLS
+    cmp dl, [044Ah]
     jb .more
     xor dl, dl
     inc dh
-    cmp dh, TFT_ROWS
-    jae .restored
+    cmp dh, [0484h]
+    ja .restored
 .more:
     loop .next
 .restored:
-    mov ax, (TFT_ATTR << 8) | 7
-    call smart_video_send
+    mov al, 7
+    call video_attr
     pop dx
-    call smart_video_position
+    call video_position
     jmp .uart_cursor
 
 .putc:
-    cmp byte [es:SMART_GRAPHICS], 13h
+    cmp byte [es:VIDEO_GRAPHICS], 13h
     je .uart_only
-    cmp byte [es:SMART_GRAPHICS], 0
-    je .text
-    push ax
-    mov al, bl
-    and al, 3
-    or al, 50h
-    mov ah, TFT_CONTROL
-    call smart_video_send
-    pop ax
-.text:
-    mov ah, TFT_TEXT
-    call smart_video_send
+    call video_teletype
 .uart_only:
     call pc_putc
     xor dx, dx
@@ -195,7 +164,7 @@ pc_video:
     je .bs
     cmp al, 7
     je .save
-    cmp byte [es:SMART_VIDEO], 0
+    cmp byte [es:VIDEO_ACTIVE], 0
     jne .advance
     cmp al, 32
     jb .save
@@ -292,64 +261,3 @@ pc_putc:
     pop ax
     ret
 pc_clear: db 27, '[2J', 27, '[H', 0
-
-; LCD remains a board status display while the OS owns the UART console.
-pc_lcd_status:
-    push ax
-    push si
-    mov al, LCD_LINE1
-    mov si, pc_lcd_title
-    call lcd_write_line
-    mov al, LCD_LINE2
-    mov si, pc_lcd_console
-    cmp byte [es:SMART_VIDEO], 0
-    je .console
-    mov si, pc_lcd_video
-.console:
-    call lcd_write_line
-    mov si, pc_lcd_disk_readonly
-    RUNTIME_ENTER
-    cmp byte [es:PC_SD], 0
-    je .uart_disk
-    mov si, pc_lcd_sd
-    cmp byte [es:PC_WRITABLE], 1
-    jne .sd_mode
-    mov si, pc_lcd_sd_writable
-.sd_mode:
-    RUNTIME_LEAVE
-    jmp short .disk
-.uart_disk:
-    cmp byte [es:PC_WRITABLE], 1
-    RUNTIME_LEAVE
-    jne .disk
-    mov si, pc_lcd_disk_writable
-.disk:
-    mov al, LCD_LINE3
-    call lcd_write_line
-    mov al, LCD_LINE4
-    RUNTIME_ENTER
-    cmp byte [es:PC_SD], 1
-    RUNTIME_LEAVE
-    je .filename
-    mov si, pc_lcd_blank
-    call lcd_write_line
-    jmp short .done
-.filename:
-    push ds
-    push es
-    pop ds
-    mov si, SD_FILENAME
-    call lcd_write_line
-    pop ds
-.done:
-    pop si
-    pop ax
-    ret
-pc_lcd_title: db 'OPERATING SYSTEM', 0
-pc_lcd_video: db 'TFT + UART 40X30', 0
-pc_lcd_console: db 'UART CONSOLE 80X25', 0
-pc_lcd_sd: db 'MICROSD A: READ ONLY', 0
-pc_lcd_sd_writable: db 'MICROSD A: READ/WR', 0
-pc_lcd_disk_readonly: db 'DISK A: READ ONLY', 0
-pc_lcd_disk_writable: db 'DISK A: READ/WRITE', 0
-pc_lcd_blank: db 0

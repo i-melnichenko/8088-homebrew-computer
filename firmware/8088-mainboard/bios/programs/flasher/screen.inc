@@ -3,8 +3,8 @@
 FLASHER_SCREEN_RESCAN equ EEPROM_STATE_END
 FLASHER_LCD_COMMAND_PORT equ 080h
 FLASHER_LCD_DATA_PORT equ 081h
-%if FLASHER_SCREEN_RESCAN >= MENU_BLINK_TICKS
-    %error Flasher screen state overlaps menu blink state
+%if FLASHER_SCREEN_RESCAN >= STATE_END_OFFSET
+    %error Flasher screen state exceeds the reserved state page
 %endif
 
 ; BX=status string. DX=1 uses validated EEPROM-relative SI/CX range;

@@ -7,6 +7,9 @@ monitor_ready:
     xor di, di
     mov cx, 256
     rep stosw
+    RUNTIME_ENTER
+    call net_wipe
+    RUNTIME_LEAVE
     mov byte [es:IRQ_TEST_VALID], 0
     call pic_detect
     call pit_detect
@@ -35,7 +38,11 @@ monitor_ready:
     shr ax, cl
     mov [es:RAM_BLOCKS], al
     mov byte [es:MENU_DIRTY], 1
+    mov byte [es:LCD_SESSION], 0FFh
     call runtime_initialize
+    mov byte [es:SMART_REQUEST], SMART_KEYS
+    call video_monitor_init
+    call video_text_bda
     mov si, greeting
     call uart_print
 
@@ -48,24 +55,15 @@ monitor_loop:
     call boot_step
     test al, al
     jnz pc_boot
-    ; Finish any outstanding key response before sending the next TFT burst.
-    cmp byte [es:UI_PENDING], 0
-    je .poll
-    cmp byte [es:SMART_PHASE], SMART_READY
-    je .poll
-    call smart_keyboard_drain
-    jmp short .input
-.poll:
-    call smart_keyboard_step
-.input:
+    call smart_keyboard_monitor
+    call video_monitor_poll
     call keyboard_menu_step
     test al, al
     jnz pc_boot
     call memory_step
-    call ui_select
+    call lcd_status_poll
     call menu_render
-    call menu_blink_step
-    call menu_lcd_step
+    call lcd_status_step
     call ui_step
     call menu_irq_step
     jmp monitor_loop

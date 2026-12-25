@@ -73,11 +73,7 @@ api_initialize:
     mov word [es:0400h], UART_BASE
     ; Clearing the BDA initialized BIOS_BANK_POINTER to RAM0.
     mov word [es:BIOS_BANK_SIGNATURE], 0B105h
-    mov byte [es:0449h], 7Fh         ; board-specific LCD mode, not PC mode 3
-    mov word [es:044Ah], LCD_COLUMNS
-    mov word [es:044Ch], 80
     mov word [es:0460h], 2000h
-    mov byte [es:0484h], 3
     LOAD_STATE ax
     mov es, ax
     mov byte [es:API_HOST_MODE], 0
@@ -98,7 +94,6 @@ api_display_reset:
     mov al, ' '
     rep stosb
     mov word [es:API_CURSOR], 0
-    call api_cursor_bda
     ret
 
 api_key_reset:
@@ -137,61 +132,10 @@ api_restore:
     pop bp
     iret
 
-; INT 10h: page 0, 20x4 monochrome text. AH=02/03/06/0E only.
+; INT 10h always uses the video console. LCD services belong to INT 60h.
 api_video:
     API_ENTER
-    call pc_is_booted
-    jc pc_video
-    cmp ah, 06h
-    je .scroll
-    test bh, bh
-    jnz api_error
-    cmp ah, 02h
-    je .set_cursor
-    cmp ah, 03h
-    je .get_cursor
-    cmp ah, 0Eh
-    je .putc
-    jmp api_error
-.set_cursor:
-    call api_valid_position
-    jc api_error
-    mov [es:API_CURSOR], dx
-    call api_cursor_bda
-    call api_cursor_hardware
-    jmp api_return
-.get_cursor:
-    mov ax, [es:API_CURSOR]
-    mov [ss:bp - 8], ax
-    mov word [ss:bp - 6], 2000h      ; hidden hardware cursor
-    jmp api_return
-.putc:
-    call api_console_putc
-    jmp api_return
-.scroll:
-    cmp ch, dh
-    ja api_error
-    cmp cl, dl
-    ja api_error
-    call api_valid_position
-    jc api_error
-    mov [es:API_SCROLL_TOP], ch
-    mov [es:API_SCROLL_LEFT], cl
-    mov [es:API_SCROLL_BOTTOM], dh
-    mov [es:API_SCROLL_RIGHT], dl
-    sub dh, ch
-    inc dh                          ; window height
-    test al, al
-    jz .clear_window
-    cmp al, dh
-    jb .scroll_count
-.clear_window:
-    mov al, dh
-.scroll_count:
-    mov [es:API_SCROLL_COUNT], al
-    call api_scroll_rectangle
-    call api_redraw
-    jmp api_return
+    jmp pc_video
 
 ; INT 14h: COM index DX=0. Fixed 9600 8N1 initialization (AL=E3h).
 ; Send/receive have a bounded polling timeout and return AH bit7 on timeout.
@@ -369,7 +313,7 @@ api_serial:
 api_keyboard:
     API_ENTER
     cmp ah, 80h
-    je pc_graphics_keys
+    je smart_graphics_keys
     cmp ah, 02h
     je .modifiers
     cmp ah, 00h
@@ -461,7 +405,7 @@ api_scan_pairs_end:
 
 ; INT 60h board extension: AH=00 capabilities, 01 clear, 02 padded line,
 ; 03 glyph, 04 raw cell, 05 console ASCIZ, 06 runtime, 07 ticks,
-; 08 cooperative delay, 09 UART block, 0A console info, 0B Smart IO ownership.
+; 08 cooperative delay, 09 UART block, 0A console info.
 api_board:
     API_ENTER
     cmp ah, 00h
@@ -486,8 +430,6 @@ api_board:
     je .uart_block
     cmp ah, 0Ah
     je .console_info
-    cmp ah, 0Bh
-    je smart_keyboard_owner
     jmp api_error
 .console_info:
     xor ax, ax
@@ -730,7 +672,7 @@ api_write_cell:
     mov [es:bx], al
     xor bx, bx
     mov bl, dh
-    mov al, [cs:menu_lcd_rows + bx]
+    mov al, [cs:lcd_row_commands + bx]
     add al, dl
     call lcd_command
     pop ax
@@ -738,22 +680,11 @@ api_write_cell:
     call api_lcd_service_host
     ret
 
-api_cursor_bda:
-    push ax
-    push es
-    mov ax, [es:API_CURSOR]
-    LOAD_BDA dx
-    mov es, dx
-    mov [es:0450h], ax
-    pop es
-    pop ax
-    ret
-
 api_cursor_hardware:
     mov dx, [es:API_CURSOR]
     xor bx, bx
     mov bl, dh
-    mov al, [cs:menu_lcd_rows + bx]
+    mov al, [cs:lcd_row_commands + bx]
     add al, dl
     call lcd_command
     ret
@@ -775,7 +706,7 @@ api_draw_line:
     mov si, bx
     xor bx, bx
     mov bl, dh
-    mov al, [cs:menu_lcd_rows + bx]
+    mov al, [cs:lcd_row_commands + bx]
     call lcd_command
     mov di, LCD_COLUMNS
 .byte:
@@ -841,7 +772,6 @@ api_console_putc:
     dec dl                          ; move, do not erase (PC teletype semantics)
 .cursor:
     mov [es:API_CURSOR], dx
-    call api_cursor_bda
     call api_cursor_hardware
 .done:
     ret

@@ -1,4 +1,4 @@
-; Shared bounded IRQ0 diagnostic for UART and the LCD menu.
+; Shared bounded IRQ0 diagnostic for UART and the BIOS menu.
 ; ES=BIOS state, DS=ROM. Restores the runtime and original IRQ0 vector.
 IRQ_TEST_TARGET equ 8
 IRQ_TEST_WAIT_BLOCKS equ 8          ; software timeout, independent of PIT

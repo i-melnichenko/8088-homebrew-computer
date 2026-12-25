@@ -2,22 +2,12 @@ NASM ?= nasm
 GO ?= go
 EMULATOR_IMAGE ?= 8088-mainboard-emulator
 BIOS_VERSION ?= dev
-BIOS_DISPLAY ?= auto
-ifeq ($(BIOS_DISPLAY),auto)
-DISPLAY_FLAG := -DUI_AUTO
-else ifeq ($(BIOS_DISPLAY),lcd)
-DISPLAY_FLAG := -DUI_LCD_ONLY
-else ifeq ($(BIOS_DISPLAY),tft)
-DISPLAY_FLAG := -DUI_TFT_ONLY
-else
-$(error BIOS_DISPLAY must be auto, lcd or tft)
-endif
 
 BUILD_DIR := build
 SOFTWARE_DIR := ../../software
 PROGRAMS_DIR := $(SOFTWARE_DIR)/home8088/programs
 SMART_IO_DIR := $(PROGRAMS_DIR)/smart-io
-HOME8088_APPS := $(addprefix $(BUILD_DIR)/,city.com timer.com terminal.com kbd.com kbd5.com ota.com ota5.com video.com)
+HOME8088_APPS := $(addprefix $(BUILD_DIR)/,city.com timer.com terminal.com video.com)
 
 .PHONY: all clean bios os serial serial-ports keyboard test test-images FORCE
 
@@ -28,7 +18,7 @@ bios: $(BUILD_DIR)/bios.bin
 $(BUILD_DIR):
 	mkdir -p $@
 
-BIOS_INCLUDES := $(wildcard bios/*.inc bios/ui/*.inc bios/uart/*.inc bios/utils/*.inc bios/pc/*.inc)
+BIOS_INCLUDES := $(wildcard bios/*.inc bios/debugger/*.inc bios/video/*.inc bios/ui/*.inc bios/uart/*.inc bios/utils/*.inc bios/pc/*.inc)
 # Rebuild this small ROM on each invocation so a changed CI version cannot
 # leave an old image behind. Examples retain normal incremental builds.
 FORCE:
@@ -37,7 +27,7 @@ $(BUILD_DIR)/flasher.bin: bios/programs/flasher/main.asm bios/programs/flasher/r
 	$(NASM) -f bin -I lib/ -I bios/ -I bios/programs/flasher/ -o $@ $<
 
 $(BUILD_DIR)/bios.bin: bios/main.asm $(BIOS_INCLUDES) $(BUILD_DIR)/flasher.bin lib/lcd.inc lib/memory.inc lib/uart16550.inc lib/bios_api.inc scripts/rom-size.awk FORCE | $(BUILD_DIR)
-	$(NASM) -f bin -I lib/ -I bios/ $(DISPLAY_FLAG) -D 'BIOS_VERSION="$(BIOS_VERSION)"' -l $(BUILD_DIR)/bios.lst -o $@ $<
+	$(NASM) -f bin -I lib/ -I bios/ -D 'BIOS_VERSION="$(BIOS_VERSION)"' -l $(BUILD_DIR)/bios.lst -o $@ $<
 	@awk -v image_size="$$(wc -c < "$@")" -f scripts/rom-size.awk $(BUILD_DIR)/bios.lst
 
 # Usage: make serial SERIAL_PORT=/dev/cu.usbserial-XXXX
@@ -89,12 +79,8 @@ $(BUILD_DIR)/home8088.img: $(BUILD_DIR)/os-boot.bin $(BUILD_DIR)/os-kernel.bin $
 $(BUILD_DIR)/city.com: $(PROGRAMS_DIR)/citylights/main.asm lib/bios_api.inc | $(BUILD_DIR)
 	$(NASM) -f bin -I lib/ -o $@ $<
 
-$(BUILD_DIR)/kbd.com $(BUILD_DIR)/ota.com $(BUILD_DIR)/video.com: $(BUILD_DIR)/%.com: $(SMART_IO_DIR)/%.asm $(SMART_IO_DIR)/port.inc | $(BUILD_DIR)
-	$(NASM) -f bin -I $(SMART_IO_DIR)/ -o $@ $<
-
-# CS5 variants use A0h instead of the default CS6 port at C0h.
-$(BUILD_DIR)/kbd5.com $(BUILD_DIR)/ota5.com: $(BUILD_DIR)/%5.com: $(SMART_IO_DIR)/%.asm $(SMART_IO_DIR)/port.inc | $(BUILD_DIR)
-	$(NASM) -f bin -I $(SMART_IO_DIR)/ -DPORT=0xA0 -o $@ $<
+$(BUILD_DIR)/video.com: $(SMART_IO_DIR)/video.asm | $(BUILD_DIR)
+	$(NASM) -f bin -o $@ $<
 
 # DOS includes Zork I and adapts local Digger and Prince of Persia files.
 # MSDOS_SOURCE_DIR overrides the Microsoft download.

@@ -12,7 +12,6 @@ spec = importlib.util.spec_from_file_location('os_image', fw.BIOS.parent.parent/
 image_builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(image_builder)
 
-
 # Standard 1.44 MB FAT12 layout. Keep test expectations independent of the builder.
 ROOT = slice(19*512, 33*512)
 
@@ -67,14 +66,10 @@ class Session:
         self.output = bytearray()
         self.sectors = []
 
-    def boot(self, menu=False):
+    def boot(self):
         assert self.board.transact(fw.KEYBOARD_MODE,b'\2') == b'\0\0'
         assert self.board.transact(fw.DISK_MOUNT, b'\1' if self.writable else b'') == b'\0'
-        if menu:
-            assert self.board.transact(fw.KEYBOARD_EVENT,b'\r\x1c') == b'\0\0'
-            assert self.board.transact(fw.KEYBOARD_EVENT,b'\r\x1c') == b'\0\1'
-        else:
-            assert self.board.transact(fw.DISK_BOOT) == b'\0'
+        assert self.board.transact(fw.DISK_BOOT) == b'\0'
 
     def step(self, duplicate=False):
         b = self.board
@@ -164,13 +159,16 @@ class PCBootTest(unittest.TestCase):
         self.assertIn(b'RUN name',session.command('help'))
         directory = session.command('dir')
         self.assertNotIn(b'KERNEL.SYS', directory)
-        for name in (b'CITY.COM', b'TIMER.COM', b'TERMINAL.COM', b'KBD.COM',
-                     b'KBD5.COM', b'OTA.COM', b'OTA5.COM', b'VIDEO.COM'):
+        for name in (b'CITY.COM', b'TIMER.COM', b'TERMINAL.COM', b'VIDEO.COM'):
             self.assertIn(name,directory)
+        self.assertNotIn(b'KBD.COM', directory)
+        self.assertNotIn(b'KBD5.COM', directory)
+        self.assertNotIn(b'OTA.COM', directory)
+        self.assertNotIn(b'OTA5.COM', directory)
         self.assertIn(b'Program not found',session.command('run missing'))
         for name, marker in (('terminal',b'UART-to-LCD terminal ready'),
                              ('city',b'CITY LIGHTS'),('timer',b'TIMER: display on LCD.'),
-                             ('video', b'No 40x30 BIOS console')):
+                             ('video', b'Video mode unavailable')):
             session.type(('run '+name+'\r').encode())
             session.until(marker)
             session.type(b'\x1b')
@@ -178,21 +176,6 @@ class PCBootTest(unittest.TestCase):
             self.assertIn(b'224 KiB',session.command('mem'))
         self.assertTrue(session.board.hardware_irqs)
         self.assertFalse(session.board.absent_accesses)
-
-    def test_smart_io_utilities_start_on_selected_port(self):
-        for name, marker, command in (('kbd', b'No keyboard reply', 0xf0),
-                                      ('ota', b'Wait up to 40s...', 0xd9)):
-            for suffix, port in (('', 0xc0), ('5', 0xa0)):
-                with self.subTest(program=name+suffix):
-                    session = Session()
-                    session.boot()
-                    session.until()
-                    session.board.io_writes.clear()
-                    session.type(f'run {name}{suffix}\r'.encode())
-                    session.until(marker)
-                    session.board.advance(50000)
-                    writes = [(p, v) for p, v in session.board.io_writes if p in (0xc0, 0xa0)]
-                    self.assertIn((port, command), writes)
 
     def test_city_animation_is_lcd_only(self):
         session = Session()
@@ -256,9 +239,9 @@ class PCBootTest(unittest.TestCase):
         session.until()
         self.assertIn(b'224 KiB', session.command('mem'))
 
-    def test_one_bank_and_uart_boot_menu(self):
+    def test_one_bank_and_uart_direct_boot(self):
         session = Session(mask=1)
-        session.boot(menu=True)
+        session.boot()
         session.until()
         self.assertEqual(session.board.transact(fw.DISK_BOOT,sequence=0),b'\x0b')
         self.assertIn(b'96 KiB conventional RAM',session.command('mem'))

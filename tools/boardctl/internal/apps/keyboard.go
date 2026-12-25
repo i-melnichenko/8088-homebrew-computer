@@ -286,7 +286,7 @@ func interactive(c *client.Client, terminalMode bool, startup terminalOptions) e
 		}
 		return interactiveLoop(ctx, c, inputs, done, true, os.Stdout, disk)
 	}
-	fmt.Fprint(os.Stderr, "Keyboard connected; use the board LCD. Ctrl-C: quit.\r\n")
+	fmt.Fprint(os.Stderr, "Keyboard connected; use the main display. Press Ctrl-C to quit.\r\n")
 	return keyboardLoop(ctx, c, inputs, done)
 }
 

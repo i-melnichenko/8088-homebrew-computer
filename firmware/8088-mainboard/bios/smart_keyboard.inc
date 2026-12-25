@@ -1,14 +1,6 @@
 ; Smart IO, CS6. One foreground step per idle pass or INT 16h
 ; poll. Never spin on a peripheral or access the expansion bus from IRQs.
 ; ES = relocated BIOS state, DS = ROM. Clobbers AX/BX/CX/DX/SI and flags.
-SMART_IO_PORT equ 0C0h
-SMART_IDLE    equ 00h
-SMART_READY   equ 0FEh               ; video ack, next keyboard request = 60h
-SMART_DISPLAY equ 0F5h
-SMART_PAUSED  equ 0FFh
-SMART_HELLO   equ 0F0h
-SMART_TEXT    equ 0F1h
-SMART_END     equ 0F2h
 SMART_PROBE   equ 0F7h               ; D7h, assert IRQ until next command
 SMART_ARM     equ 0F9h               ; D9h, assert IRQ when a key is ready
 SMART_SLEEP   equ 0FDh               ; D9h received, U8 contains no key
@@ -44,9 +36,16 @@ smart_keyboard_drain:
     mov byte [es:SMART_DRAIN], 0
     ret
 
+; With a display burst pending, finish an in-flight key without issuing
+; another request. Keyboard-only sessions never wait for the renderer.
+smart_keyboard_monitor:
+    cmp byte [es:SMART_SESSION], SMART_DISPLAY
+    jne smart_keyboard_step
+    cmp byte [es:UI_PENDING], 0
+    je smart_keyboard_step
+    cmp byte [es:SMART_PHASE], SMART_READY
+    jne smart_keyboard_drain
 smart_keyboard_step:
-    cmp byte [es:SMART_PHASE], SMART_PAUSED
-    je .return
     call keyboard_peek               ; keep a pending AX key stable for AH=01
     jnc .return
     jmp short smart_poll_link
@@ -73,7 +72,7 @@ smart_poll_link:
     jne .stale
     cmp bl, SMART_HELLO
     je .hello_reply
-    cmp bl, SMART_TEXT
+    cmp bl, SMART_KEYS
     je .text_reply
 
     cmp bl, SMART_DISPLAY
@@ -109,28 +108,22 @@ smart_poll_link:
 .hello_reply:
     cmp al, 4Bh
     jne .absent
-    mov al, SMART_DISPLAY
-    cmp byte [es:SMART_VIDEO], 0
-    jne .send
-%ifndef UI_LCD_ONLY
-    cmp byte [es:OS_RUNNING], 0
-    jne .text
-    cmp byte [es:UI_TEXT_ONLY], 0
+    mov al, [es:SMART_REQUEST]
+    cmp byte [es:SMART_TEXT_ONLY], 0
     je .send
-.text:
-%endif
-    mov al, SMART_TEXT               ; no UI messages, device names or PINs
+    mov al, SMART_KEYS
     jmp .send
 .display_reply:
     cmp al, 0D5h
     jne .stale
-    mov byte [es:SMART_VIDEO], 1
-    mov byte [es:SMART_OFFLINE], 0
+    mov byte [es:SMART_SESSION], SMART_DISPLAY
     mov byte [es:SMART_PHASE], SMART_READY
-    jmp smart_debug_arm
+    call video_driver_resume
+    jmp debug_driver_arm
 .text_reply:
     cmp al, 0C2h
     jne .stale
+    mov byte [es:SMART_SESSION], SMART_KEYS
 .poll:
     mov al, SMART_POLL
     jmp .send
@@ -221,10 +214,7 @@ smart_poll_link:
     jae .poll
     ret
 .absent:
-    cmp byte [es:OS_RUNNING], 0
-    jne .wait
-    mov byte [es:SMART_VIDEO], 0
-.wait:
+    mov byte [es:SMART_SESSION], 0
     ; U4 retains F0h even if ESP32 is still booting. Check occasionally
     ; without blocking the UART or repeatedly writing an empty slot.
     mov byte [es:SMART_SETTLE], 16
@@ -234,7 +224,7 @@ smart_poll_link:
     jz .hello
     ; A graphics frame can outlast the keyboard watchdog. Allow a few
     ; double samples before F0h would discard the entire bitmap.
-    cmp byte [es:SMART_GRAPHICS], 0
+    cmp byte [es:VIDEO_GRAPHICS], 0
     je .watchdog
     cmp byte [es:SMART_RETRIES], SMART_TRIES - 4
     ja .return
@@ -244,18 +234,18 @@ smart_poll_link:
     cmp ax, SMART_TICKS
     jb .return
 .hello:
-    mov byte [es:SMART_GRAPHICS], 0
+    call video_end_graphics
+    mov byte [es:SMART_SESSION], 0
     ; Preserve OS video geometry through outages. In the monitor a failed
     ; F5 still permits F1 input. A later disconnect enables discovery again.
     cmp byte [es:OS_RUNNING], 0
     jne .start
     cmp bl, SMART_IDLE
     je .start
-    mov byte [es:SMART_VIDEO], 0
-    mov byte [es:UI_TEXT_ONLY], 0
+    mov byte [es:SMART_TEXT_ONLY], 0
     cmp bl, SMART_DISPLAY
     jne .start
-    mov byte [es:UI_TEXT_ONLY], 1
+    mov byte [es:SMART_TEXT_ONLY], 1
 .start:
     call smart_irq_reset
     mov al, SMART_HELLO
@@ -276,15 +266,8 @@ smart_poll_link:
 ; AL = seven-bit payload. Deliver PC-style keys through the same BDA
 ; ring as UART input. 00..04 are statuses/reserved, never keystrokes.
 smart_key_enqueue:
-    cmp al, 1Fh                      ; F12 also works on boards without D4
-    jne .key
-    cmp byte [es:OS_RUNNING], 1
-    jne .ignore
-    cmp byte [es:DBG_BUSY], 0
-    jne .ignore
-    mov byte [es:DBG_PENDING], 1
-    ret
-.key:
+    cmp al, 1Fh                      ; F12, including boards without D4
+    je debug_request
     cmp al, 20h
     jae .ascii
     cmp al, 08h
@@ -324,24 +307,36 @@ smart_extended:
     db 3Bh,3Ch,3Dh,3Eh,3Fh,40h,41h,42h ; 12..19 F1..F8
     db 0,0,0,43h,44h,0              ; 1D..1E F9..F10
 
-; INT 60h AH=0Bh, BX='SI' (5349h), DX=port. AL=1 grants exclusive
-; mailbox use to KBD/OTA. AL=0 resumes with a fresh handshake.
-smart_keyboard_owner:
-    cmp bx, 5349h
-    jne api_error
-    cmp dx, SMART_IO_PORT
-    jne api_error
-    cmp al, 1
-    ja api_error
-    jb .resume
-    cmp byte [es:SMART_GRAPHICS], 0
-    jne api_error
-    call smart_irq_reset
-    mov byte [es:SMART_PHASE], SMART_PAUSED
-    mov al, SMART_END
+; INT 16h/AH=80h. Read held Smart IO arrows and F1 (also Shift in 13h)
+; without consuming keys. The 4Dh reply always has bit 7 set.
+smart_graphics_keys:
+    cmp byte [es:VIDEO_GRAPHICS], 0
+    je api_error
+    call smart_park
+    cmp byte [es:VIDEO_GRAPHICS], 0
+    je api_error
+    mov ax, 7FE4h
+    call smart_fast_exchange
+    jc .timeout
+    mov al, 9Dh
     out SMART_IO_PORT, al
+    mov cx, 0FFFFh
+.poll:
+    in al, SMART_IO_PORT
+    mov ah, al
+    and al, 0E0h
+    cmp al, 0A0h
+    jne .retry
+    in al, SMART_IO_PORT
+    cmp al, ah
+    je .latched
+.retry:
+    loop .poll
+    jmp .timeout
+.latched:
+    and ax, 1Fh
+    mov [ss:bp-2], ax
     jmp api_board_ok
-.resume:
-    mov byte [es:SMART_PHASE], SMART_IDLE
-    mov byte [es:SMART_SETTLE], 0
-    jmp api_board_ok
+.timeout:
+    call smart_link_failed
+    jmp api_error

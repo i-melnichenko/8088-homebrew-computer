@@ -1,4 +1,4 @@
-; UART INFO reply; the summary string is defined with the LCD Info data.
+; UART INFO reply; the summary string is defined with the monitor Info data.
 monitor_info:
     cmp word [es:DECODE_BUFFER + 3], 0
     jne .bad

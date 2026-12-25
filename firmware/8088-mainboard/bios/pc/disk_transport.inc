@@ -15,8 +15,6 @@ monitor_disk_mount:
     push es
     LOAD_BANK ax
     mov es, ax
-    cmp word [es:BIOS_BANK_SIGNATURE], 0B105h
-    jne .bad
     mov [es:PC_WRITABLE], bl
     mov byte [es:PC_CACHE_VALID], 0
     mov byte [es:PC_MOUNTED], 1
@@ -25,10 +23,6 @@ monitor_disk_mount:
     pop es
     mov byte [es:MENU_DIRTY], 1
     xor al, al
-    jmp monitor_reply
-.bad:
-    pop es
-    mov al, 18
     jmp monitor_reply
 .busy:
     mov al, 11

@@ -53,6 +53,7 @@ keyboard_take:
     LOAD_BDA dx
     add dx, 0040h
     mov es, dx
+    mov word [es:bx], 0              ; don't retain consumed password keystrokes
     add bx, 2
     cmp bx, KEYBOARD_END
     jb .head
@@ -69,18 +70,20 @@ keyboard_take:
 keyboard_menu_step:
     cmp byte [es:OS_RUNNING], 0
     jne .nothing
+    cmp byte [es:MENU_PAGE], PAGE_SD_BUSY
+    jne .take
+    cmp byte [es:SD_JOB], JOB_DRIVES ; the menu is about to appear, keep its keys
+    je .nothing
+.take:
     call keyboard_take
     jc .nothing
+    mov bl, [es:MENU_PAGE]
     cmp al, 0Dh
     je .enter
     cmp al, 1Bh
     je .back
     test al, al
     jnz .nothing
-%ifdef UI_AUTO
-    cmp ah, 3Ch                      ; F2, via BLE or boardctl
-    je ui_toggle
-%endif
     cmp ah, 48h
     je .up
     cmp ah, 50h

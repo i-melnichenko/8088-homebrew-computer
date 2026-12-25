@@ -2,15 +2,22 @@
 pc_disk:
     API_ENTER
     test dl, dl
-    jnz .not_ready
+    jz .dispatch
+    cmp dl, 1
+    jne .not_installed
+    RUNTIME_ENTER
+    cmp byte [es:PC_SD], 1
+    RUNTIME_LEAVE
+    jne .not_installed
+.dispatch:
     cmp ah, 0
     je .reset
     cmp ah, 1
     je .status
     cmp ah, 2
-    je .read
+    je .transfer
     cmp ah, 3
-    je .write
+    je .transfer
     cmp ah, 8
     je .parameters
     cmp ah, 15h
@@ -26,26 +33,56 @@ pc_disk:
     jmp .success
 .status:
     RUNTIME_ENTER
-    mov ah, [es:PC_ERROR]
+    mov bl, dl
+    xor bh, bh
+    mov ah, [es:PC_LAST+bx]
     RUNTIME_LEAVE
     test ah, ah
     jnz .error
     jmp .success
 .parameters:
+    RUNTIME_ENTER
+    mov al, [es:PC_SD]          ; one UART drive or two Smart IO slots
+    cmp byte [es:PC_MOUNTED], 1
+    RUNTIME_LEAVE
+    jne .not_ready
     mov word [ss:bp - 6], 4F12h ; cylinder 79, 18 sectors
-    mov word [ss:bp - 8], 0101h ; last head 1, drive count 1
+    inc al
+    mov ah, 1
+    mov [ss:bp - 8], ax
     mov byte [ss:bp - 4], 4     ; 1.44-MiB floppy
-    jmp .reset
+    xor ax, ax
+    jmp .save_status
 .type:
     mov ah, 1                  ; floppy without change-line support
     jmp .success
 .protected:
     mov ah, 3
     jmp .error
+.not_installed:
+    mov ah, 80h
+    jmp .return_error
 .not_ready:
     mov ah, 80h
     jmp .error
-.write:
+.transfer:
+    test dl, dl
+    jz .drive_a
+    RUNTIME_ENTER
+    mov al, [es:SD_DRIVES + SD_RECORD]
+    RUNTIME_LEAVE
+    cmp al, SD_RW
+    je .ready
+    cmp al, SD_RO
+    jne .not_ready
+    cmp ah, 3
+    je .protected
+.ready:
+    mov al, [ss:bp - 2]
+    jmp short .read
+.drive_a:
+    cmp ah, 3
+    jne .read
     RUNTIME_ENTER
     cmp byte [es:PC_WRITABLE], 1
     RUNTIME_LEAVE
@@ -84,6 +121,10 @@ pc_disk:
     add ax, si
     cmp ax, 2880
     ja .invalid
+    cmp byte [ss:bp - 8], 0
+    je .buffer
+    or di, SD_B_TAG            ; remains disjoint across the validated span
+.buffer:
     mov ax, si
     mov dx, 512
     mul dx
@@ -198,15 +239,22 @@ pc_disk:
     mov ah, 4
 .error:
     RUNTIME_ENTER
-    mov [es:PC_ERROR], ah
+    mov bl, [ss:bp - 8]
+    xor bh, bh
+    mov [es:PC_LAST+bx], ah
     RUNTIME_LEAVE
+.return_error:
     mov byte [ss:bp - 2], 0
     mov [ss:bp - 1], ah
     or word [ss:bp + 6], 1
     jmp api_return
 .success:
+    mov dl, [ss:bp - 8]
+.save_status:
     RUNTIME_ENTER
-    mov byte [es:PC_ERROR], 0
+    mov bl, dl
+    xor bh, bh
+    mov byte [es:PC_LAST+bx], 0
     RUNTIME_LEAVE
     mov [ss:bp - 2], ax
     jmp api_board_ok
@@ -232,6 +280,8 @@ pc_transfer_sector:
     pop ax
     cmp byte [es:PC_MOUNTED], 1
     jne .error
+    test ax, SD_B_TAG
+    jnz .dispatch               ; B checked by pc_disk, never sent to UART
     cmp bl, 2
     jne .dispatch
     cmp byte [es:PC_WRITABLE], 1
@@ -242,6 +292,8 @@ pc_transfer_sector:
     call sd_sector
     jmp .complete
 .start:
+    test ax, SD_B_TAG
+    jnz .error
     mov [es:PC_LBA], ax
     inc word [es:PC_REQUEST]
     mov word [es:PC_RECEIVED], 0

@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 from test_sd_boot import CardBoard, IMAGE, VideoBoard, fw, pc
 
+DIGGER = IMAGE.with_name('digger.img')
+
 
 class Graphics:
     """Track only confirmed graphics words, leaving text and SD to their models."""
@@ -58,18 +60,14 @@ class Graphics:
             return
         op, data = self.words[-1]
         if op == 14 and data in (0x4c, 0x4e):
-            self.fast = False
-            self.reply = 0xd6
+            self.fast = data == 0x4e
             self.page = bytearray(16384 if data == 0x4c else 0xfd00)
             self.address = 0
         elif self.page is not None:
-            if (op, data) == (14, 0x46):
+            if op == 14 and data in (0x46, 0x54):
                 self.last_page = self.page
                 self.fast = False
                 self.page = None
-            elif (op, data) == (14, 0x4f) and len(self.page) == 0xfd00 and self.supports_burst:
-                self.fast = True
-                self.reply = 0xde
             elif (op, data) == (14, 0x4d):
                 self.reply = 0xa0 | self.held
                 self.frames += 1
@@ -85,15 +83,11 @@ class Graphics:
 
 
 class GraphicsBoard(Graphics, VideoBoard):
-    supports_burst = False
-
-
-class BurstBoard(GraphicsBoard):
-    supports_burst = True
+    pass
 
 
 class GraphicsCard(Graphics, CardBoard):
-    supports_burst = True
+    pass
 
 
 class GraphicsTest(unittest.TestCase):
@@ -106,6 +100,120 @@ class GraphicsTest(unittest.TestCase):
         s.until()
         self.assertIn(b'!', s.command('RUN SHOW'))
         return s.board
+
+    def test_text_geometry_and_cursor_bounds(self):
+        b = self.run_program(GraphicsBoard, """
+            xor ax,ax
+            mov es,ax
+            xor bx,bx
+        %macro check_page 2
+            mov ax,%1
+            int 10h
+            jc .fail
+            mov ah,0fh
+            int 10h
+            cmp ax,(%2 << 8) | %1
+            jne .fail
+            cmp word [es:044ah],%2
+            jne .fail
+            cmp word [es:044ch],%2*25*2
+            jne .fail
+            cmp byte [es:0484h],24
+            jne .fail
+            cmp word [es:0450h],0
+            jne .fail
+            mov dx,1800h+%2-1
+            mov ah,2
+            int 10h
+            inc dl
+            mov ah,2
+            int 10h
+            jnc .fail
+            mov dx,1900h
+            mov ah,2
+            int 10h
+            jnc .fail
+            mov ah,3
+            int 10h
+            cmp dx,1800h+%2-1
+            jne .fail
+            mov ax,0e58h
+            int 10h
+            cmp word [es:0450h],1800h
+            jne .fail
+        %endmacro
+            check_page 1,40
+            check_page 3,80
+            mov ax,5
+            int 10h
+            jnc .fail
+            cmp byte [es:0449h],3
+            jne .fail
+            mov ax,0e21h
+            int 10h
+        .fail:
+            ret
+        """)
+        for col in (39, 0xa7):
+            index = b.words.index((14, col), b.words.index((14, 0x54)))
+            self.assertEqual(b.words[index:index+3], [(14, col), (14, 0x40), (8, ord('X'))])
+
+    def test_video_demo_from_sd(self):
+        b = GraphicsCard()
+        b.choose()
+        b.keys.append(13)
+        b.run_until(b'A> ')
+        for key, mode, cols in [(b'run video\r', 1, 40), (b'2', 3, 80),
+                                (b'3', 4, 40), (b'1', 1, 40)]:
+            b.tx.clear()
+            b.keys.extend(key)
+            b.run_until(b'Esc Exit')
+            self.assertEqual(b.cpu.mem_read(0x449, 3), bytes([mode, cols, 0]))
+            if mode == 4:
+                for bank in (0, 0x2000):
+                    start = bank + 16 * 80 + 4
+                    self.assertEqual(b.page[start:start+72],
+                                     b'\x55'*18 + b'\xaa'*18 + b'\xff'*18 + bytes(18))
+            else:
+                self.assertIsNone(b.page)
+                self.assertIn(b'%dx25' % cols, b.tx)
+        b.keys.append(27)
+        b.run_until(b'A> ')
+        self.assertEqual(b.cpu.mem_read(0x449, 3), b'\x03\x50\0')
+
+    def test_graphics_timeout_restores_last_text_page_size(self):
+        class LostLink(GraphicsBoard):
+            def output(self, cpu, port, size, value, user):
+                if port == 0xc0 and self.page is not None and value == 0xe8:
+                    self.online = False  # first address strobe after mode 04h
+                super().output(cpu, port, size, value, user)
+
+        self.run_program(LostLink, """
+            mov ax,1
+            int 10h
+            jc .fail
+            mov ax,4
+            int 10h
+            jc .fail
+            xor bx,bx
+            xor cx,cx
+            xor dx,dx
+            mov ax,0c01h
+            int 10h
+            jnc .fail
+            mov ah,0fh
+            int 10h
+            cmp ax,2801h
+            jne .fail
+            xor ax,ax
+            mov es,ax
+            cmp word [es:044ch],2000
+            jne .fail
+            mov ax,0e21h
+            int 10h
+        .fail:
+            ret
+        """)
 
     def test_graphics_bounds_palette_and_text_restore(self):
         b = self.run_program(GraphicsBoard, """
@@ -147,7 +255,7 @@ class GraphicsTest(unittest.TestCase):
             int 10h
             mov ah,0fh
             int 10h
-            cmp ax,2801h
+            cmp ax,5003h
             jne .fail
             mov ax,0e21h
             int 10h
@@ -158,7 +266,7 @@ class GraphicsTest(unittest.TestCase):
         start = b.words.index((14, 0x4c))
         self.assertEqual(b.words[start:start+10], [
             (14, 0x4c), (14, 0xc0), (14, 0xbf), (10, 0x3f), (14, 0x7f),
-            (14, 0xbf), (10, 0xfe), (12, 0x55), (12, 0xaa), (14, 0x46)])
+            (14, 0xbf), (10, 0xfe), (12, 0x55), (12, 0xaa), (14, 0x54)])
         self.assertIsNone(b.page)
 
     def test_indexed_page_and_dac(self):
@@ -197,13 +305,17 @@ class GraphicsTest(unittest.TestCase):
         pixels: db 255,0,31
         """)
         start = b.words.index((14, 0x4e))
-        self.assertEqual(b.words[start:start+11], [
-            (14, 0x4e), (14, 0x4f), (8, 0xfc), (10, 0xfd), (12, 255), (12, 0), (12, 31),
-            (8, 0xf9), (10, 255), (12, 255), (14, 0x46)])
+        self.assertEqual(b.words[start:start+2], [(14, 0x4e), (14, 0x54)])
+        self.assertEqual(b.bursts, 2)
+        self.assertEqual(b.last_page[0xfcfd:], bytes([255, 0, 31]))
+        self.assertEqual(b.last_page[0xf9ff], 255)
         self.assertIsNone(b.page)
 
-    def test_legacy_tft_declines_graphics(self):
-        self.run_program(VideoBoard, """
+    def test_uart_only_rejects_local_modes(self):
+        self.run_program(fw.Board, """
+            mov ax,1
+            int 10h
+            jnc .fail
             mov ax,4
             int 10h
             jnc .fail
@@ -217,7 +329,7 @@ class GraphicsTest(unittest.TestCase):
         """)
 
     def test_vga_burst_all_colors_runs_and_dac(self):
-        b = self.run_program(BurstBoard, """
+        b = self.run_program(GraphicsBoard, """
             mov ax,13h
             int 10h
             jc .failed
@@ -250,21 +362,19 @@ class GraphicsTest(unittest.TestCase):
         # HOME8088 restores the text console at program exit.
         self.assertEqual(b.last_page[0x1234:0x1334], bytes(range(256)))
         self.assertEqual(b.last_page[0xfc00:], bytes([42])*256)
-        start = b.commands.index(0x9f, b.commands.index(0x9e)) + 1
+        start = b.commands.index(0x9e) + 1
         self.assertIn(bytes([0xbf, 0x60, 0xc0] + [42, 0xde]*8 + [0xef]),
                       bytes(b.commands[start:]))
 
 
-@unittest.skipUnless(IMAGE.exists() and b'DIGGER  COM' in IMAGE.read_bytes()[35*512:49*512],
-                     'build DOS with the supplied Digger files')
+@unittest.skipUnless(IMAGE.exists() and DIGGER.exists(), 'build with make msdos digger')
 class DiggerTest(unittest.TestCase):
     def test_score_io_uses_dos_file(self):
         # Exercise both hooked entry points without playing to a high score.
         # Substitute a caller for main in a private copy of the test floppy.
-        image = bytearray(IMAGE.read_bytes())
-        entry = image.index(b'DIGGER  COM', 35*512, 49*512)
-        cluster = int.from_bytes(image[entry+26:entry+28], 'little')
-        offset = (49 + cluster - 2) * 512 + 0x8181 - 0x100
+        image = bytearray(DIGGER.read_bytes())
+        entry = pc.root_entry(image, b'DIGGER  COM')
+        offset = pc.first_sector(image, entry) * 512 + 0x8181 - 0x100
         caller = pc.com("""
             times 8181h-100h db 0
             mov word [46h],4153h
@@ -280,26 +390,16 @@ class DiggerTest(unittest.TestCase):
             int 21h
         """)[0x8181-0x100:]
         image[offset:offset+len(caller)] = caller
-        b = CardBoard(image=image)
-        b.choose()
-        b.keys.append(13)
-        b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
-        b.tx.clear()
-        b.keys.extend(b'digger\r')
-        b.run_until(b'\r\nA>', 220)
-        self.assertIn(b'!', b.tx)
-        self.assertIn(b'DIGGER  SCO', b.image[35*512:49*512])
-        self.assertNotIn((4, 39 * 36), b.requests)
+        b = CardBoard.boot_game(image, writable=True)
+        self.assertIn(b'!', b.command('digger'))
+        self.assertIn(b'DIGGER  SCO', b.image_b[pc.ROOT])
+        self.assertEqual(b.image, IMAGE.read_bytes())
+        self.assertNotIn((7, 39 * 36), b.requests)
 
     def test_digger_from_sd_and_exit(self):
-        board = GraphicsCard(image=IMAGE.read_bytes())
-        board.choose()
-        board.keys.append(13)
-        board.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
+        board = GraphicsCard.boot_game(DIGGER.read_bytes())
         vectors = [board.cpu.mem_read(n*4, 4) for n in (8, 9, 0x60)]
-        board.tx.clear()
-        board.keys.extend(b'digger\r')
-        board.run_until(b'Press any key ...', 220)
+        board.command('digger', b'Press any key ...')
         self.assertEqual(board.cpu.mem_read(0x449, 1), b'\x04')
 
         def wait_for(condition):
@@ -334,12 +434,12 @@ class DiggerTest(unittest.TestCase):
         before = board.frames
         wait_for(lambda: board.frames > before)
         board.keys.append(0x1e)  # F10
-        board.run_until(b'\r\nA>')
+        board.run_until(b'\r\nB>')
         self.assertIsNone(board.page)
-        self.assertEqual(board.cpu.mem_read(0x449, 1), b'\x01')
+        self.assertEqual(board.cpu.mem_read(0x449, 1), b'\x03')
         self.assertEqual(vectors, [board.cpu.mem_read(n*4, 4) for n in (8, 9, 0x60)])
         self.assertFalse(board.absent_accesses)
-        self.assertFalse(any(op == 4 for op, _ in board.requests))
+        self.assertFalse(any(op in (4, 7) for op, _ in board.requests))
         board.tx.clear()
         board.keys.extend(b'ver\r')
         board.run_until(b'MS-DOS Version  2.00')

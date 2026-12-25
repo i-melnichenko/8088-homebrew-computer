@@ -63,6 +63,7 @@ monitor_ram_test:
 .new:
     cmp byte [es:RAM_TEST_STATE], 1
     je .busy
+    mov byte [es:RAM_RETURN_PAGE], PAGE_MENU
     call memory_start
     mov byte [es:RAM_TEST_REMOTE], 1
     mov al, [es:DECODE_BUFFER + 2]
