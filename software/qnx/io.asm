@@ -113,6 +113,12 @@ pending_cx: dw 0
 pending_dx: dw 0
 endpatch
 
+; The BIOS can already be waiting for a Smart IO edge on IRQ1. Keep
+; INT 09h in ROM even before dev starts, skipping the kernel's dummy ISR.
+patch keep_irq1, 0x1e558, 0x148, 2
+    jmp short 0x152
+endpatch
+
 ; Keep the QNX 20 Hz divisor with the board's PIT mode 2. QNX saved the
 ; previous IRQ0 as INT 48h. Let it update BIOS timeouts and send the EOI.
 patch pit, 0x1e6dd, 0x2cd, 2
@@ -183,10 +189,14 @@ patch serial, 0x326c6, 0x3622, 3
     ret
 endpatch
 
-; Leave physical IRQ1 masked. The idle task invokes this vector with
-; ASCII in AL. Use the existing QNX key queue and task wakeup routine.
-patch irq1, 0x327a7, 0x3703, 2
-    jmp short 0x370d
+; Give idle a private software interrupt for ASCII in AL. Leave the IRQ1
+; vector and PIC mask alone and skip the PC keyboard controller setup.
+idle_key_int equ 61h
+patch key_vector, 0x3279d, 0x36f9, 0x370d - 0x36f9
+    mov [es:idle_key_int * 4], bx
+    mov [es:idle_key_int * 4 + 2], cs
+    sti
+    jmp short 0x3722
 endpatch
 patch keyboard, 0x328bd, 0x3819, 0x2a
     push ax
@@ -247,6 +257,6 @@ patch idle, 0x34bf1, 0x85, 0x25
     int 16h
     or al, al
     jz .poll
-    int 9
+    int idle_key_int
     jmp .poll
 endpatch

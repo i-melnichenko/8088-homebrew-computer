@@ -27,6 +27,7 @@ BIOS_ADDRESS = 0xf8000
 FLASHER_BASE = 0x8800
 FLASHER_SIZE = 0xfc00 - FLASHER_BASE
 BIOS_VERSION = os.environ.get("BIOS_VERSION", "dev")
+SMART_IRQ_MASK = (1 << 1) | (1 << 5) | (1 << 6)
 
 # Protocol v1 command values, grouped exactly as the wire specification.
 PING = 0x01
@@ -222,7 +223,7 @@ class Board:
         if self.irq_delivery in ("broken", "timer-only"):
             pending &= ~0x10
         if self.irq_delivery in ("broken", "no-smart"):
-            pending &= ~0x60
+            pending &= ~SMART_IRQ_MASK
         if (self.pic is True and pending and not self.pic_in_service and
                 cpu.reg_read(UC_X86_REG_EFLAGS) & 0x200):
             if cpu.mem_read(address - 1, 1) == b"\xfb":

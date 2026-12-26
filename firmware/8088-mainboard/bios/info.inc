@@ -44,6 +44,9 @@ info_line:
 .smart:
     cmp byte [es:SMART_IRQ], SMART_IRQ_ON
     jne .line
+    mov si, info_smart_irq1
+    cmp byte [es:SMART_LINE], SMART_IRQ1
+    je .line
     mov si, info_smart_irq5
     cmp byte [es:SMART_LINE], SMART_IRQ6
     jne .line
@@ -130,6 +133,7 @@ info_timer_irq: db 'Timer: IRQ0 18.2 Hz', 0
 info_uart_polling: db 'UART RX: Polling', 0
 info_uart_irq: db 'UART RX: IRQ4', 0
 info_smart_polling: db 'Keyboard: Polling', 0
+info_smart_irq1: db 'Keyboard: IRQ1', 0
 info_smart_irq5: db 'Keyboard: IRQ5', 0
 info_smart_irq6: db 'Keyboard: IRQ6', 0
 info_protocol: db 'BIOS ', BIOS_VERSION, ';rev2;ROM F8000;SRAM '

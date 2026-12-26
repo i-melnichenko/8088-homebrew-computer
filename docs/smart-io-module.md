@@ -186,7 +186,8 @@ discovery with F0h. A disk failure never redirects a guest request to UART.
 
 ## Interrupt request
 
-Keep JP2 for C0h. Rev 1.2 adds JP5 for hosts that accept keyboard IRQ1.
+Keep JP2 for C0h. For keyboard IRQ1 on Rev 1.2, bridge JP5 and leave
+JP3 and JP4 open. The same ESP32 firmware drives all three routes.
 With power disconnected, check that U2 (74HC595) and D2 (BAT54WS) are
 fitted. U2 pin 4 (QE) drives D2 pad 2 (anode). Pad 1 (cathode, marked end)
 goes to the common side of JP3, JP4 and JP5. **Bridge at most one IRQ
@@ -195,20 +196,19 @@ jumper.** Leave all IRQ jumpers open for polling.
 | IRQ jumper | Route on the rev 2 mainboard | BIOS Info → Keyboard |
 | --- | --- | --- |
 | All open | No IRQ connection | `Polling` |
-| JP3 (preferred) | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `IRQ5` |
+| JP3 | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `IRQ5` |
 | JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `IRQ6` |
-| JP5 (Rev 1.2) | J4 pin 13 → EXP_IRQ1 | Requires a BIOS with IRQ1 support |
+| JP5 (Rev 1.2) | J4 pin 13 → EXP_IRQ1 → U15 IR1, R22 pull-down | `IRQ1` |
 
 Here J4 is the module's expansion connector B. D3 connects U2 QG to CPU
 HOLD (J4 pin 3). The firmware keeps QG low even when D3 is fitted.
 
-The [standard BIOS](../firmware/8088-mainboard/bios/smart_keyboard.inc)
-probes IRQ5 and IRQ6 only. Leave JP5 open with this BIOS.
-After a successful IRQ0 test, the BIOS looks for a keyboard IRQ offer and
-verifies delivery through the edge-triggered 8259A. A missing jumper or
-failed test leaves the keyboard in polling mode. The menu's **IRQ test**
-checks IRQ0. On the TFT, highlight **Info** and read **SMART KBD** at
-the bottom of the right pane. On the LCD, open **Info** and scroll down.
+After a successful IRQ0 test, the [standard BIOS](../firmware/8088-mainboard/bios/smart_keyboard.inc)
+looks for a keyboard IRQ offer and verifies delivery on exactly one of
+IRQ1, IRQ5 or IRQ6 through the edge-triggered 8259A. A missing jumper,
+multiple requests or a failed test leave the keyboard in polling mode.
+The menu's **IRQ test** checks IRQ0. On the TFT, highlight **Info** and
+read **Keyboard** at the bottom of the right pane.
 See the [keyboard protocol](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
 
 ## F12 debugger

@@ -8,12 +8,13 @@ SMART_POLL    equ 60h
 SMART_TRIES   equ 192
 SMART_TICKS   equ 4                  ; about 220 ms on boards with IRQ0
 SMART_IRQ_OFFER  equ 04h             ; reserved idle status in F1/F5 only
+SMART_IRQ1       equ 1 << 1          ; D2 + JP5 (Rev 1.2)
 SMART_IRQ5       equ 1 << 5          ; D2 + JP3
 SMART_IRQ6       equ 1 << 6          ; D2 + JP4
-SMART_IRQ_LINES  equ SMART_IRQ5 | SMART_IRQ6
+SMART_IRQ_LINES  equ SMART_IRQ1 | SMART_IRQ5 | SMART_IRQ6
 SMART_IRQ_POLL   equ 1               ; no further probe until next handshake
 SMART_IRQ_LISTEN equ 2               ; temporarily unmasked for delivery test
-SMART_IRQ_ON     equ 3               ; INT 0Dh or 0Eh actually received
+SMART_IRQ_ON     equ 3               ; INT 09h, 0Dh or 0Eh actually received
 
 ; Release only the PIC line we acquired. F0h/F2h also releases U2.
 smart_irq_reset:
@@ -129,7 +130,7 @@ smart_poll_link:
     jmp .send
 
 ; Test only after a capability advertisement and a working IRQ0 POST.
-; Require one new masked IR5/IR6 request and an actual delivered IRQ.
+; Require one new masked IR1/IR5/IR6 request and an actual delivered IRQ.
 .offer:
     cmp byte [es:SMART_IRQ], SMART_IRQ_ON
     je .arm
@@ -165,8 +166,10 @@ smart_poll_link:
     je .delivery
     call .irr
     jz .pending
-    cmp al, SMART_IRQ_LINES
-    je .failed_probe                 ; ambiguous wiring or another source
+    mov ah, al
+    dec ah
+    test al, ah                      ; x & (x - 1) must be zero for one line
+    jnz .failed_probe                ; ambiguous wiring or another source
     mov [es:SMART_LINE], al
     mov byte [es:SMART_WAKE], 0
     mov byte [es:SMART_IRQ], SMART_IRQ_LISTEN

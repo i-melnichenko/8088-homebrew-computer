@@ -178,18 +178,22 @@ class SDTest(unittest.TestCase):
         class IRQCard(KeyboardIRQ, CardBoard):
             pass
 
-        b = IRQCard()
-        b.choose()
-        b.type_keys(b'\r')
-        b.run_until(b'A> ')
-        b.advance(80000)
-        self.assertEqual(b.pic_mask, 0xce)
-        self.assertIn(0xf9, b.commands)
-        b.type_keys(b'dir\r')
-        b.run_until(b'CITY.COM')
-        self.assertEqual(b.pic_mask, 0xce)
-        self.assertTrue(b.packed_requests)
-        self.assertFalse(b.absent_accesses)
+        for irq, mask in [(1, 0xec), (5, 0xce)]:
+            with self.subTest(irq=irq):
+                b = IRQCard(irq_mask=1 << irq)
+                b.choose()
+                b.type_keys(b'\r')
+                b.run_until(b'A> ')
+                b.advance(80000)
+                self.assertEqual(b.pic_mask, mask)
+                self.assertIn(0xf9, b.commands)
+                count = b.interrupts.count(8 + irq)
+                b.type_keys(b'dir\r')
+                b.run_until(b'CITY.COM')
+                self.assertGreater(b.interrupts.count(8 + irq), count)
+                self.assertEqual(b.pic_mask, mask)
+                self.assertTrue(b.packed_requests)
+                self.assertFalse(b.absent_accesses)
 
     def test_boot_rejects_unpacked_only_module(self):
         b = CardBoard(packed=False, protected=True)

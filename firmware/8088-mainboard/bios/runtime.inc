@@ -32,12 +32,14 @@ runtime_initialize:
     xor ax, ax
     mov es, ax
     mov word [es:PIC_VECTOR_BASE * 4], runtime_timer_handler
+    mov word [es:(PIC_VECTOR_BASE + 1) * 4], runtime_smart_handler
     mov word [es:(PIC_VECTOR_BASE + 4) * 4], runtime_uart_handler
     mov word [es:(PIC_VECTOR_BASE + 5) * 4], runtime_smart_handler
     mov word [es:(PIC_VECTOR_BASE + 6) * 4], runtime_smart_handler
     mov word [es:(PIC_VECTOR_BASE + 7) * 4], pc_null_interrupt ; spurious IRQ7
     mov ax, cs
     mov [es:PIC_VECTOR_BASE * 4 + 2], ax
+    mov [es:(PIC_VECTOR_BASE + 1) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 4) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 5) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 6) * 4 + 2], ax

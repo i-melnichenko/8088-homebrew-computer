@@ -334,48 +334,51 @@ class IRQBoard(KeyboardIRQ, VideoBoard):
 
 
 class SmartIRQTest(fw.FirmwareTest):
-    def test_irq5_wake_info_and_diagnostic_restore(self):
-        b = IRQBoard(pic=True, pit='running', irq_delivery='working')
+    def test_wake_info_and_diagnostic_restore(self):
+        for jumper, irq in [('JP5', 1), ('JP3', 5), ('JP4', 6)]:
+            with self.subTest(jumper=jumper, irq=irq):
+                self.check_irq_route(irq)
+
+    def check_irq_route(self, irq):
+        b = IRQBoard(pic=True, pit='running', irq_delivery='working', irq_mask=1 << irq)
+        vector = 0x08 + irq
+        mask = 0xee & ~(1 << irq)  # timer, UART and just the selected keyboard line
         self.assertEqual(b.commands.count(0xf7), 1)
-        self.assertEqual(b.interrupts.count(0x0d), 1)
-        self.assertEqual(b.pic_mask, 0xce)
+        self.assertEqual(b.interrupts.count(vector), 1)
+        self.assertEqual(b.pic_mask, mask)
         self.assertEqual(b.transact(fw.IRQ_TEST)[:2], b'\0\0')
-        self.assertEqual(b.pic_mask, 0xce)
+        self.assertEqual(b.pic_mask, mask)
         b.advance(50000)
         count = len(b.commands)
         b.advance(100000)
         self.assertLess(len(b.commands) - count, 12)  # only watchdog polls
         b.type_keys(b'\x05')
         b.advance(270000)
-        self.assertEqual(b.tft()[22][21:].split(), ['Keyboard','IRQ5'])
-        self.assertEqual(b.interrupts.count(0x0d), 2)
+        self.assertEqual(b.tft()[22][21:].split(), ['Keyboard', f'IRQ{irq}'])
+        self.assertEqual(b.interrupts.count(vector), 2)
         self.assertEqual(b.transact(fw.PING), b'\0')
         # A disconnected jumper after a good probe cannot strand a key.
         b.irq_mask = 0
         b.type_keys(b'\x06')
         b.advance(260000)
         self.assertIn('► Boot', b.tft()[2])
-        self.assertEqual(b.interrupts.count(0x0d), 2)
-
-    def test_jp4_selects_only_irq6(self):
-        b = IRQBoard(pic=True, pit='running', irq_delivery='working', irq_mask=0x40)
-        self.assertEqual(b.pic_mask, 0xae)
-        b.type_keys(b'\x05')
-        b.advance(270000)
-        self.assertEqual(b.tft()[22][21:].split(), ['Keyboard','IRQ6'])
-        self.assertNotIn(0x0d, b.interrupts)
-        self.assertGreaterEqual(b.interrupts.count(0x0e), 2)
+        self.assertEqual([v for v in b.interrupts if v in (9, 0x0d, 0x0e)], [vector]*2)
 
     def test_no_route_no_delivery_or_no_timer_stays_polling(self):
         for mask, pit, delivery in [(0, 'running', 'working'),
+                                    (0x22, 'running', 'working'),
+                                    (0x42, 'running', 'working'),
                                     (0x60, 'running', 'working'),
+                                    (0x62, 'running', 'working'),
+                                    (0x02, 'running', 'no-smart'),
                                     (0x20, 'running', 'no-smart'),
                                     (0x20, None, 'working')]:
             with self.subTest(mask=mask, pit=pit, delivery=delivery):
                 b = IRQBoard(pic=True, pit=pit, irq_delivery=delivery, irq_mask=mask)
                 self.assertEqual(b.commands.count(0xf7), int(bool(pit)))
                 self.assertNotIn(0xf9, b.commands)
-                self.assertEqual(b.pic_mask & 0x60, 0x60)
+                self.assertEqual(b.pic_mask & fw.SMART_IRQ_MASK, fw.SMART_IRQ_MASK)
+                self.assertNotIn(0x09, b.interrupts)
                 self.assertNotIn(0x0d, b.interrupts)
                 self.assertNotIn(0x0e, b.interrupts)
                 b.type_keys(b'\x05')
