@@ -98,7 +98,8 @@ to the running system and leave the ESP32 clock intact.
 
 | Program | Limit |
 | --- | --- |
-| `FORMAT` | Not supported by the BIOS. Copy `data.img` instead |
+| `FORMAT B:` | Erases the image in B and keeps its size. `/S` makes it bootable. After selecting an image of another size, restart DOS with Ctrl+Alt+Del first. `/4`, `/N` and `/T` are not supported |
+| `DISKCOPY` | Format a blank target first |
 | `FDISK` | No hard disk |
 | `MODE` | Writes to PC video RAM |
 | `PRINT`, `PRN` | No printer port, DOS reports `Not ready` |

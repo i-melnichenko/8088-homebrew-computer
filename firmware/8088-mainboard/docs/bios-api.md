@@ -185,6 +185,7 @@ the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters
 | 02h | DL=drive, AL=1..18, CH=cylinder, CL=sector, DH=head, ES:BX=buffer | Read sectors, AL=count on success |
 | 03h | Same inputs as read | Write sectors, CF=1 and AH=03h on a protected image |
 | 04h | Inputs as for 02h without ES:BX | Verify that the sectors can be read, AL=count on success. Sectors in the BIOS cache are not read again |
+| 05h | DL=drive, CH=cylinder, DH=head, ES:BX=four bytes for each sector: cylinder, head, sector, 2 | Format a track. Every sector is filled with the byte at offset 8 of the INT 1Eh table |
 | 08h | DL=drive | CH=last cylinder, CL=sectors per track, DH=1, DL=installed drive count, BL=type, ES:DI=diskette parameters |
 | 15h | DL=drive | AH=2 floppy with a change line on Smart IO, AH=1 without one on UART |
 | 16h | DL=drive | Change line status |
@@ -193,7 +194,7 @@ the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters
 | --- | --- |
 | 01h | Unsupported function |
 | 03h | Write protected |
-| 04h | Invalid CHS or count |
+| 04h | Invalid CHS or count, track layout of another disk size |
 | 06h | Disk changed |
 | 09h | Buffer wraps 64 KiB, starts below 0500h or ends above conventional RAM |
 | 20h | Write failure |
@@ -202,6 +203,10 @@ the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters
 Transfers work only after OS boot and may cross tracks. The BIOS checks the
 whole range before transferring any sectors. INT 19h sets INT 1Eh from A.
 Replacing that vector in DOS leaves the BIOS geometry of each drive intact.
+
+Formatting keeps the size of the image. As on the PC/XT, the sector count comes from
+offset 4 of the INT 1Eh table and AL is ignored. It has to match the image, as does the
+sector list, in any order. AH=17h and 18h are unsupported.
 
 AH=16h follows the PC/AT:
 

@@ -50,10 +50,10 @@ class DOSDrivesTest(unittest.TestCase):
         self.assertFalse(board.absent_accesses)
         return board
 
-    def command(self, board, text, prompt=b'\r\nA>'):
+    def command(self, board, text, prompt=b'\r\nA>', limit=150):
         board.tx.clear()
         board.keys.extend(text.encode() + b'\r')
-        board.run_until(prompt, 150)
+        board.run_until(prompt, limit)
         return bytes(board.tx)
 
     def test_double_density_data_disks(self):
@@ -70,6 +70,19 @@ class DOSDrivesTest(unittest.TestCase):
                 text = file_bytes(self.system, b'HELLO   TXT')
                 self.assertEqual(b.image_b[data:data+len(text)], text)
                 self.assertIn(text.strip(), self.command(b, 'TYPE B:HELLO.TXT'))
+
+    def test_format_b(self):
+        b = self.boot(self.system, b'\x99' * 368640)
+        self.command(b, 'FORMAT B:', b'when ready')
+        output = self.command(b, '', b'(Y/N)?', limit=1500)
+        self.assertIn(b'Format complete', output)
+        self.assertIn(b'362496 bytes available on disk', output)
+        self.command(b, 'N')
+        self.assertEqual(len(b.image_b), 368640)
+        self.assertEqual(b.image_b[-512:], b'\xf6' * 512)
+        self.assertIn(b'1 File(s) copied', self.command(b, 'COPY HELLO.TXT B:'))
+        text = file_bytes(self.system, b'HELLO   TXT')
+        self.assertEqual(b.image_b[12*512:12*512+len(text)], text)
 
     def test_dos_utc_clock_and_fat_timestamp(self):
         b = self.boot(self.system, self.data, clock=UTC_CLOCK)

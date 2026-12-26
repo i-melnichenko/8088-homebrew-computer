@@ -170,6 +170,12 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.assertIn(b'1 File(s) copied', b.command('COPY HELLO.TXT B:', PROMPT))
         self.assertEqual(len(b.image_b), 368640)
         self.assertEqual(b.image_b[5*512:5*512+11], b'HELLO   TXT')
+        # DOS still formats 1.44 MB here. That must fail before the first write.
+        changed = bytes(b.image_b)
+        b.command('FORMAT B:', b'when ready')
+        self.assertIn(b'Track 0 bad', b.command('', b'(Y/N)?'))
+        b.command('N', PROMPT)
+        self.assertEqual(b.image_b, changed)
         self.run_command(b, 'SMARTIO B TEST.IMG')
         self.assertIn(b'TEST.IMG\r\n', b.command('TYPE B:TEST.TXT', PROMPT))
         self.assertEqual(b.image_b, old)

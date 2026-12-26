@@ -99,6 +99,104 @@ class DrivesTest(unittest.TestCase):
                 s.until(b'~')
                 self.assertEqual(s.image, b.image)
 
+    def test_format_track(self):
+        image = bytearray(floppy('''
+            push ds
+            pop es
+            mov di, 1000h
+            mov bl, 1
+            mov cx, 9
+        entry:                       ; cylinder 3, head 1, interleave 2
+            mov ax, 0103h
+            stosw
+            mov al, bl
+            mov ah, 2
+            stosw
+            add bl, 2
+            cmp bl, 9
+            jbe next
+            sub bl, 9
+        next:
+            loop entry
+            call format
+            jc fail
+            mov bx, 2000h
+            mov cx, 0309h
+            mov ax, 0201h
+            int 13h
+            jc fail
+            cmp word [bx+510], 0f6f6h
+            jne fail
+            push ds                  ; private parameters, as DOS has
+            mov di, 600h
+            lds si, [78h]
+            mov cx, 11
+            rep movsb
+            pop ds
+            mov word [78h], 600h
+            mov [7ah], ds
+            mov byte [608h], 0e5h
+            call format
+            jc fail
+            mov byte [604h], 18      ; sectors of another disk size
+            call refused
+            mov byte [604h], 9
+            inc byte [1020h]         ; cylinder of the last sector
+            call refused
+            dec byte [1020h]
+            inc byte [1023h]         ; 1024 bytes
+            call refused
+            mov ax, 0e7eh
+            int 10h
+            xor ax, ax
+            int 16h
+        refused:
+            call format
+            jnc fail
+            cmp ah, 4
+            jne fail
+            ret
+        format:
+            mov bx, 1000h
+            mov cx, 0300h
+            mov dx, 0100h
+            mov ax, 0500h            ; the count is in the parameters, not in AL
+            int 13h
+            ret
+        ''')[:368640])
+        for lba in range(1, 720):
+            image[lba*512:lba*512+512] = bytes([lba % 251]) * 512
+        expected = bytearray(image)
+        expected[63*512:72*512] = b'\xe5' * (9*512)
+        b = CardBoard(image=image, saved=[(2, b'OLD.IMG'), (0, b'')])
+        b.keys.append(13)
+        b.run_until(b'~', limit=20)
+        self.assertEqual(b.image, expected)
+        self.assertEqual([lba for op, lba in b.requests if op == 4], list(range(63, 72)) * 2)
+        s = pc.Session(image, writable=True)
+        s.boot()
+        s.until(b'~')
+        self.assertEqual(s.image, expected)
+
+    def test_format_respects_write_protection(self):
+        image = floppy('''
+            mov dl, 1
+        drive:
+            mov bx, 1000h
+            xor cx, cx
+            mov ax, 0512h
+            int 13h
+            jnc fail
+            cmp ah, 3
+            jne fail
+            dec dl
+            jns drive
+        ''')
+        b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (1, b'TEST.IMG')])
+        b.keys.append(13)
+        b.run_until(b'~', limit=20)
+        self.assertFalse([op for op, _ in b.requests if op in (4, 7)])
+
     def test_mixed_media_and_uart_mount_validation(self):
         b = CardBoard(image=floppy('''
             mov ah, 8

@@ -1,5 +1,5 @@
-; Floppy INT 13h subset: reset, status, CHS read/write/verify, parameters, type
-; and change line.
+; Floppy INT 13h subset: reset, status, CHS read/write/verify, format, parameters,
+; type and change line.
 pc_disk:
     API_ENTER
     test dl, dl
@@ -15,12 +15,8 @@ pc_disk:
     je .reset
     cmp ah, 1
     je .status
-    cmp ah, 2
-    je .transfer
-    cmp ah, 3
-    je .transfer
-    cmp ah, 4
-    je .transfer
+    cmp ah, 5                   ; read, write, verify, format
+    jbe .transfer
     cmp ah, 8
     je .parameters
     cmp ah, 15h
@@ -97,14 +93,14 @@ pc_disk:
     je .ready
     cmp al, SD_RO
     jne .not_ready
-    cmp ah, 3
-    je .protected
+    test ah, 1                  ; write and format
+    jnz .protected
 .ready:
     mov al, [ss:bp - 2]
     jmp short .read
 .drive_a:
-    cmp ah, 3
-    jne .read
+    test ah, 1
+    jz .read
     RUNTIME_ENTER
     cmp byte [es:PC_WRITABLE], 1
     RUNTIME_LEAVE
@@ -112,13 +108,20 @@ pc_disk:
 .read:
     call pc_is_booted
     jnc .not_ready
+    call pc_geometry
+    cmp byte [ss:bp - 1], 5
+    jne .span
+    call pc_track_layout
+    jc .invalid
+    mov al, [di]                ; the whole track
+    mov cl, 1
+.span:
     xor ah, ah
     test al, al
     jz .invalid
     cmp al, 18
     ja .invalid
     mov si, ax                ; sectors remaining
-    call pc_geometry
     cmp ch, [di+1]
     ja .invalid
     cmp dh, 1
@@ -144,7 +147,7 @@ pc_disk:
     or di, SD_B_TAG            ; remains disjoint across the validated span
 .buffer:
     cmp byte [ss:bp - 1], 4
-    je .check_change            ; verify has no buffer
+    jae .check_change           ; verify and format transfer no data
     mov ax, si
     mov dx, 512
     mul dx
@@ -200,8 +203,8 @@ pc_disk:
     jc .error
 .next:
     mov ax, di
-    cmp byte [ss:bp - 1], 3
-    je .write_sector
+    test byte [ss:bp - 1], 1
+    jnz .write_sector
     call pc_read_sector
     jc .transfer_error
     cmp byte [ss:bp - 1], 4
@@ -230,13 +233,24 @@ pc_disk:
     push si
     push di
     push cx
-    mov ds, [ss:bp - 16]
     LOAD_BANK ax
     mov es, ax
-    mov si, bx
     mov di, PC_SECTOR
     mov cx, 256
+    cmp byte [ss:bp - 1], 5
+    je .fill
+    mov ds, [ss:bp - 16]
+    mov si, bx
     rep movsw
+    jmp short .filled
+.fill:
+    xor ax, ax
+    mov ds, ax
+    lds si, [1Eh * 4]           ; fill byte of the diskette parameters
+    mov al, [si+8]
+    mov ah, al
+    rep stosw
+.filled:
     pop cx
     pop di
     pop si

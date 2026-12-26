@@ -20,6 +20,40 @@ pc_geometry:
     pop ax
     ret
 
+; INT 13h/AH=05h. DI=ROM format, CH=cylinder, DH=head, caller's ES:BX=C, H, R, N
+; of each sector, INT 1Eh=their number. CF=1 unless this is a track of the image,
+; which cannot change its size. Clobbers AX, CL, SI.
+pc_track_layout:
+    push es
+    xor ax, ax
+    mov es, ax
+    les si, [es:1Eh * 4]
+    mov cl, [es:si+4]
+    cmp cl, [di]
+    jne .bad
+    mov es, [ss:bp - 16]
+    mov si, bx
+.sector:
+    es lodsw
+    cmp al, ch
+    jne .bad
+    cmp ah, dh
+    jne .bad
+    es lodsw
+    dec al                          ; the order sets the interleave, ignore it
+    cmp al, [di]
+    jae .bad
+    cmp ah, 2                       ; 512 bytes
+    jne .bad
+    dec cl
+    jnz .sector
+    pop es                          ; CF=0 from the last CMP
+    ret
+.bad:
+    pop es
+    stc
+    ret
+
 pc_formats: dw pc_1440, pc_360, pc_720
 PC_TYPE  equ 2
 PC_COUNT equ 3
