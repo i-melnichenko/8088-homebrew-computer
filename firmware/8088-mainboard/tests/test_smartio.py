@@ -5,7 +5,7 @@ import unittest
 from test_dos_drives import file_bytes
 from test_msdos3 import IMAGE, VERSION
 from test_network import NetworkBoard, status
-from test_sd_boot import KeyboardIRQ, pc
+from test_sd_boot import KeyboardIRQ, UTC_CLOCK, pc
 
 ENTER, ESC, UP, DOWN = 13, 27, 5, 6
 HOME = status(3, b'Home Wi-Fi', b'192.168.4.20', b'-50 dBm')
@@ -96,6 +96,14 @@ class SmartIOUtilityTest(unittest.TestCase):
 
     def right(self, page, rows):
         return [page[r][21:].strip() for r in rows]
+
+    def test_set_dos_clock_after_late_sync(self):
+        b = self.boot()
+        self.assertIn(b'Clock unavailable', self.run_command(b, 'SMARTIO TIME', 1))
+        b.clock = UTC_CLOCK
+        self.assertIn(b'set to UTC', self.run_command(b, 'SMARTIO TIME'))
+        self.assertIn(b'Thu  2-29-2024', self.run_command(b, 'DATE\r'))
+        self.assertIn(b'Current time is 12:34:', self.run_command(b, 'TIME\r'))
 
     def test_status_list_and_usage(self):
         b = self.boot()

@@ -161,6 +161,23 @@ pc_boot:
     pop ds
     cmp word [es:7DFEh], 0AA55h
     jne .failed
+    ; PC_SECTOR is free now. Allow a short grace period for DHCP/SNTP
+    ; only when the module explicitly reports a pending synchronization.
+    RUNTIME_ENTER
+    mov byte [es:PC_CLOCK_SET], 0
+    mov bp, 10
+.clock:
+    call pc_read_clock
+    jnc .ready
+    cmp al, NET_CLOCK_PENDING
+    jne .ready
+    dec bp
+    jz .ready
+    mov cx, 250
+    call runtime_delay
+    jmp short .clock
+.ready:
+    RUNTIME_LEAVE
     cli
     xor ax, ax
     mov ds, ax

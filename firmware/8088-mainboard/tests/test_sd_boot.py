@@ -5,9 +5,16 @@ import test_pc as pc
 from dos_session import IMAGE, VERSION
 from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw
 
+# 2024-02-29 12:34:00 UTC, including BIOS ticks since midnight.
+UTC_CLOCK = bytes.fromhex('12 34 00 00 20 24 02 29 6d 91 0c 00')
+
 
 class CardBoard(VideoBoard):
-    def __init__(self, image=None, packed=True, protected=False, saved=None, **options):
+    def __init__(self, image=None, packed=True, protected=False, saved=None,
+                 clock=None, clock_pending=0, **options):
+        self.clock = clock
+        self.clock_reads = 0
+        self.clock_pending = clock_pending
         self.packed = packed
         self.protected = protected
         self.saved = saved if saved is not None else [(0, b''), (0, b'')]
@@ -94,7 +101,8 @@ class CardBoard(VideoBoard):
             self.stage += 1
             if self.stage == 5:
                 op = self.op
-                self.requests.append((op, self.arg))
+                if op != 15:
+                    self.requests.append((op, self.arg))
                 if op in (8, 11):
                     self.packed_requests += 1
                     if not self.packed:
@@ -105,7 +113,17 @@ class CardBoard(VideoBoard):
                     self.stream, self.index = bytearray(), 0
                     self.previous, self.reply, self.stale = self.reply, 0x50, 1
                     return
-                if op == 5:
+                if op == 15:
+                    assert self.arg == 0xf57
+                    self.clock_reads += 1
+                    pending = self.clock_reads <= self.clock_pending
+                    if pending or self.clock is None:
+                        self.stage, self.next_cmd = 0, 0x60
+                        self.previous, self.reply, self.stale = self.reply, 0x5d if pending else 0x5e, 1
+                        return
+                    data = self.clock
+                    assert len(data) == 12
+                elif op == 5:
                     status, data = self.configure()
                     if status:
                         self.previous, self.reply, self.stale = self.reply, 0x50 | status, 1

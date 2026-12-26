@@ -431,6 +431,8 @@ class VideoBoard(SmartBoard):
             self.request.append(value & 15)
             if len(self.request) < 4:
                 return 0xa0 | len(self.request)
+            if self.request == [15, 15, 5, 7]:
+                return 0x56  # older firmware without a clock
             assert self.request == [5, 0, 0, 0]
             data = bytes(36)
             data += binascii.crc_hqx(data, 0xffff).to_bytes(2, 'little')

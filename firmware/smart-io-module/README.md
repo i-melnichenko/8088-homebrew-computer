@@ -1,7 +1,7 @@
 # Smart IO firmware
 
 ESP32-S3 firmware for the [Smart I/O Module](../../docs/smart-io-module.md): BLE keyboard,
-40×25 and 80×25 text, 320×200 graphics, two floppy images on microSD, Wi-Fi updates.
+40×25 and 80×25 text, 320×200 graphics, two floppy images on microSD, UTC clock and Wi-Fi updates.
 Set the [jumpers and wiring](../../docs/smart-io-module.md#jumpers) first.
 
 ## Flash over USB
@@ -68,8 +68,14 @@ keep a backup and let them finish before power-off.
 
 Use [SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS or
 [INT 60h](../8088-mainboard/docs/bios-api.md#smart-io-requests). The module saves one network
-after a successful connection. It overrides the build default. The module connects only
-on request.
+after a successful connection. On power-up it automatically tries that network, or
+the build default if no profile has been stored. `SMARTIO WIFI OFF` disconnects for
+this session. `SMARTIO WIFI FORGET` also disables automatic connection, including
+the build default, until another network is saved.
+
+After obtaining an IP address the ESP32 synchronizes its clock over SNTP in the
+background. The clock reports **UTC** and keeps running if Wi-Fi disconnects.
+After a module restart the first successful synchronization is required again.
 
 ## Update over Wi-Fi
 

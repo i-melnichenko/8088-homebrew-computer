@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from test_drives import floppy
-from test_sd_boot import CardBoard, fw
+from test_sd_boot import CardBoard, UTC_CLOCK, fw
 from test_smart_keyboard import KeyboardIRQ
 
 
@@ -90,6 +90,71 @@ class SmartRequestTest(unittest.TestCase):
         self.assertNotIn(b'!', b.tx)
         self.assertFalse(b.absent_accesses)
         return b
+
+    def test_clock_pending_then_ready_and_manual_ticks(self):
+        b = self.run_program("""
+            cmp word [046eh], 0ch    ; initialized before boot sector entry
+            jne fail
+            mov ax, 02a5h
+            mov bx, 1234h
+            stc
+            int 1ah
+            jc fail
+            cmp ax, 00a5h
+            jne fail
+            cmp bx, 1234h
+            jne fail
+            cmp cx, 1234h
+            jne fail
+            test dx, dx
+            jnz fail
+            mov cx, 2
+            xor dx, dx
+            mov ah, 1
+            int 1ah
+            jc fail
+            mov ah, 4
+            int 1ah
+            jc fail
+            cmp cx, 2024h
+            jne fail
+            cmp dx, 0229h
+            jne fail
+            xor ah, ah
+            int 1ah
+            cmp cx, 2
+            jne fail
+        """, clock=UTC_CLOCK, clock_pending=2)
+        self.assertEqual(b.clock_reads, 5)
+
+    def test_clock_unavailable_or_bad_crc(self):
+        class BadCRC(NetworkBoard):
+            def __init__(self, **options):
+                super().__init__(clock=UTC_CLOCK, **options)
+                self.corrupt = 15
+
+        for board, pending, reads in [(NetworkBoard, 0, 3), (NetworkBoard, 99, 12),
+                                      (BadCRC, 0, 3)]:
+            with self.subTest(board=board, pending=pending):
+                b = self.run_program("""
+                    mov cx, 1234h
+                    mov dx, 5678h
+                    mov ah, 2
+                    int 1ah
+                    jnc fail
+                    cmp ah, 86h
+                    jne fail
+                    mov ah, 4
+                    int 1ah
+                    jnc fail
+                    cmp cx, 1234h
+                    jne fail
+                    cmp dx, 5678h
+                    jne fail
+                    cmp word [046eh], 0
+                    jne fail
+                """, board=board, clock_pending=pending)
+                self.assertEqual(b.clock_reads, reads)
 
     def test_drive_b_changes_in_a_running_program(self):
         b = self.run_program(f"""
@@ -409,7 +474,7 @@ class SmartRequestTest(unittest.TestCase):
             cmp dx, 01ffh
             jne fail
             jmp passed
-        operations: db 0, 2, 3, 4, 6, 7, 8, 9, 10, 11, 15, 16, 85h, 0ffh
+        operations: db 0, 2, 3, 4, 6, 7, 8, 9, 10, 11, 16, 85h, 0ffh
         passed:
         """)
         self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (12, 0xf57)])

@@ -55,6 +55,7 @@ static_assert(sizeof(Command) == 98 && sizeof(Status) == 64 && sizeof(Catalog) =
               "BIOS network record layout");
 
 bool load(Profile &profile);
+void begin();
 void poll();
 bool readStatus(uint8_t *dst);
 bool readCatalog(uint8_t *dst);

@@ -1,8 +1,22 @@
 #include "network.h"
 #include "ota.h"
+#include "rtc.h"
 #include <Arduino.h>
 #include <WiFi.h>
+#include <atomic>
+#include <esp_sntp.h>
 #include <nvs.h>
+
+namespace {
+// The notification runs on the TCP/IP task. Keep the system clock usable
+// after a disconnect, but never publish the power-on epoch as a real date.
+std::atomic<bool> synchronizedClock{false};
+
+void startClock() {
+    sntp_set_time_sync_notification_cb([](struct timeval *) { synchronizedClock = true; });
+    configTzTime("UTC0", "time.cloudflare.com", "time.google.com", "pool.ntp.org");
+}
+}
 
 namespace network {
 namespace {
@@ -36,6 +50,21 @@ void station() {
     WiFi.persistent(false);
     WiFi.setAutoReconnect(false);
 }
+
+void connectProfile(const Profile &target, bool persist) {
+    // A previous IP must never validate an untested replacement password.
+    disconnect();
+    pending = target;
+    saveOnConnect = persist;
+    started = millis();
+    state = Connecting;
+    if (!WiFi.mode(WIFI_STA)) {
+        pending = {};
+        state = JoinFailed;
+    } else {
+        WiFi.begin(pending.ssid, pending.password);
+    }
+}
 } // namespace
 
 bool load(Profile &profile) {
@@ -57,39 +86,35 @@ bool load(Profile &profile) {
     return true;
 }
 
+void begin() {
+    Profile target;
+    if (!load(target) || !target.valid()) return;
+    station();
+    connectProfile(target, false);
+}
+
 bool submit(const Command &cmd) {
     if (cmd.action == Update) return ota::prepare();
-    if (state == Scanning || (state == Connecting && cmd.action != Disconnect)) return false;
+    if (state == Scanning) return false;
     station();
     if (cmd.action == Disconnect || cmd.action == Forget) {
         disconnect();
         if (cmd.action == Forget && !save({})) state = SaveFailed;
         return true;
     }
-    started = millis();
+    if (state == Connecting) return cmd.action == Connect && !saveOnConnect;
     if (cmd.action == Scan) {
         catalog = {};
         state = WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING ? Scanning : ScanFailed;
         return true;
     }
-    saveOnConnect = cmd.action == Join;
     Profile target = cmd.profile;
-    if (!saveOnConnect && !load(target)) return false;
+    if (cmd.action != Join && !load(target)) return false;
     if (!target.ssid[0]) {
         state = NoSaved;
         return true;
     }
-    // Start clean even when the previous connection used the same SSID.
-    // Its IP must never cause us to save an untested replacement password.
-    disconnect();
-    pending = target;
-    state = Connecting;
-    if (!WiFi.mode(WIFI_STA)) {
-        pending = {};
-        state = JoinFailed;
-    } else {
-        WiFi.begin(pending.ssid, pending.password);
-    }
+    connectProfile(target, cmd.action == Join);
     return true;
 }
 
@@ -108,6 +133,7 @@ void poll() {
             uint32_t(WiFi.localIP()) != 0) {
             state = saveOnConnect && !save(pending) ? SaveFailed : Connected;
             pending = {};
+            startClock();
         } else if (millis() - started >= 20000) {
             disconnect();
             state = JoinFailed;
@@ -142,3 +168,12 @@ bool readCatalog(uint8_t *dst) {
     return true;
 }
 } // namespace network
+
+rtc::State rtc::read(uint8_t *dst) {
+    if (!synchronizedClock)
+        return network::state == network::Connecting || WiFi.status() == WL_CONNECTED
+               ? Pending : Unavailable;
+    struct timeval now;
+    return gettimeofday(&now, nullptr) == 0 && encode(dst, now.tv_sec, now.tv_usec)
+           ? Ready : Unavailable;
+}

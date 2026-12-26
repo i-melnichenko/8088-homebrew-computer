@@ -16,6 +16,7 @@ PC_CACHE_VALID equ 8020h
 PC_CACHE_LENGTH equ 8021h
 PC_BOOT_SEQUENCE equ 8023h
 PC_BOOT_VALID equ 8024h
+PC_CLOCK_SET equ 8025h        ; BDA initialized from RTC or explicitly set
 SD_START equ 8026h
 SD_OPERATION equ 8028h
 SD_WAIT equ 8029h

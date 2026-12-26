@@ -50,19 +50,37 @@ F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/D
 | [16h](#int-16h--keyboard) | Keyboard |
 | 17h | There is no printer port. Returns AH=01h, timeout |
 | 19h | Boot drive A at 0000:7C00 with DL=0, DS=ES=SS=0, SP=7C00, IF=1 |
-| 1Ah | AH=00h reads CX:DX ticks since midnight and AL rollovers, then clears the rollovers. AH=01h sets CX:DX below 1800B0h |
+| [1Ah](#int-1ah--clock) | BIOS ticks and Smart IO UTC clock |
 | 1Bh, 1Ch | Ctrl+Break and timer hooks |
 | 1Eh | Pointer to the diskette parameters of a 1.44 MB drive, set by INT 19h |
 | [60h](#int-60h--board-services) | Board services |
 
-There is no RTC. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz, BIOS
-timeouts follow it.
+## INT 1Ah — Clock
+
+| AH | Operation |
+| --- | --- |
+| 00h | Read CX:DX ticks since midnight and AL rollovers, then clear the rollovers |
+| 01h | Set CX:DX below 1800B0h and clear the rollovers |
+| 02h | Read UTC time in packed BCD. CH hours, CL minutes, DH seconds, DL zero |
+| 04h | Read UTC date in packed BCD. CH century, CL year, DH month, DL day |
+
+CF is clear on success. RTC reads return AH=0 on success and CF=1, AH=86h
+without a synchronized Smart IO clock, during INT 1Ch or on a transfer error.
+AH=03h and 05h are unsupported. The ESP32 owns the UTC clock.
+
+Before entering the boot sector the BIOS initializes the tick counter from the
+same UTC snapshot. Only a pending synchronization triggers retries, up to ten
+requests about 250 ms apart. If no time was available, the first successful RTC
+read can still initialize the ticks. Setting the ticks explicitly prevents this
+until the next boot. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz,
+and BIOS timeouts follow it.
 
 ## Warm boot
 
 After disk boot, **Ctrl+Alt+Del** reloads sector zero of drive A without the
 RAM test or setup prompt. Both microSD selections, access modes, the UART disk
-session and the BIOS clock survive. The BIOS rebuilds the interrupt vectors,
+session and the BIOS ticks survive. A synchronized RTC refreshes the ticks at
+boot. The BIOS rebuilds the interrupt vectors,
 clears the keyboard queue and resets the PIC, PIT and text display. Unsaved
 work is lost.
 
@@ -386,6 +404,7 @@ access port C0h themselves.
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
 | 0Dh | Write 98 bytes | Wi-Fi or OTA command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
+| 0Fh | Read 12 bytes | UTC time, date and ticks from one sample. Leaves BIOS ticks unchanged |
 
 - **AL=05h:** a nonzero BX changes drive B: 0110h..011Fh selects an image from the last
   list, 0120h read-only, 0130h read/write, 0140h ejects. Flush buffers and close files
@@ -393,7 +412,7 @@ access port C0h themselves.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
   [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols. Erase the
   password in your buffer after the call.
-- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Ch, 80h for
+- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Eh, 80h for
   no valid answer or 86h for an invalid call. After 80h read the state again, the change
   may have been applied.
 

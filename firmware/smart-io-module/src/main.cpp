@@ -342,6 +342,7 @@ void setup() {
     esp_log_level_set("*", ESP_LOG_NONE);
     ota::bootIfRequested(otaStatus);
     keyboard::begin();
+    network::begin();
 }
 
 void loop() {

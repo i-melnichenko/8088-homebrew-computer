@@ -125,6 +125,7 @@ BIOS_SMART_DRIVES       equ 5        ; read mode and name of A, then B
 BIOS_SMART_NET_STATUS   equ 12       ; read 64 bytes
 BIOS_SMART_NET_COMMAND  equ 13       ; write 98 bytes
 BIOS_SMART_NET_LIST     equ 14       ; read 409 bytes, consumes the scan
+BIOS_SMART_CLOCK        equ 15       ; read 12 bytes, UTC time/date and ticks
 BIOS_SMART_B_SELECT     equ 0110h    ; plus the index in BIOS_SMART_IMAGES
 BIOS_SMART_B_READONLY   equ 0120h
 BIOS_SMART_B_WRITABLE   equ 0130h
