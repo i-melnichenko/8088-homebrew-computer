@@ -50,7 +50,7 @@ endif
 	$(GO) -C ../../tools/boardctl run ./cmd -port $(SERIAL_PORT) keyboard
 
 # One ROM image serves boards with and without the optional LCD module.
-test-images: $(BUILD_DIR)/qnx-io.bin $(BUILD_DIR)/msdos3-boot.bin
+test-images: $(BUILD_DIR)/qnx-io.bin $(BUILD_DIR)/msdos3-boot.bin $(BUILD_DIR)/smartio.com
 	$(MAKE) bios os
 
 .PHONY: test-emulator
@@ -99,16 +99,20 @@ $(BUILD_DIR)/video.com: $(SMART_IO_DIR)/video.asm | $(BUILD_DIR)
 .PHONY: games digger zork test-dos-drives test-dos-games
 
 MSDOS3_DISK ?= disks/MSDOS331-1440K.json
+SMARTIO_DIR := $(SOFTWARE_DIR)/msdos3/programs/smartio
 .PHONY: msdos3 test-msdos3
-msdos3: $(addprefix $(BUILD_DIR)/,msdos3-boot.bin doshello3.com)
+msdos3: $(addprefix $(BUILD_DIR)/,msdos3-boot.bin doshello3.com smartio.com)
 	python3 scripts/make-msdos-image.py --msdos3 "$(MSDOS3_DISK)"
 
 $(BUILD_DIR)/msdos3-boot.bin: $(SOFTWARE_DIR)/msdos3/boot.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
 
+$(BUILD_DIR)/smartio.com: $(SMARTIO_DIR)/main.asm $(wildcard $(SMARTIO_DIR)/*.inc) lib/bios_api.inc | $(BUILD_DIR)
+	$(NASM) -f bin -I lib/ -I $(SMARTIO_DIR)/ -o $@ $<
+
 test-msdos3: msdos3 test-emulator
 	docker run --rm -v "$(abspath $(BUILD_DIR)/msdos331.img):/work/firmware/8088-mainboard/build/msdos331.img:ro" \
-		-e PYTHONPATH=tests $(EMULATOR_IMAGE) python -m unittest -v test_msdos3
+		-e PYTHONPATH=tests $(EMULATOR_IMAGE) python -m unittest -v test_msdos3 test_smartio
 
 games: digger zork
 

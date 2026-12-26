@@ -17,7 +17,7 @@ make -C firmware/8088-mainboard bios msdos3
 `MSDOS3_DISK=/absolute/path` selects another JSON or raw 1.44 MB file. The
 [builder](../../firmware/8088-mainboard/scripts/make-msdos-image.py) checks its SHA-256.
 It leaves out seven tools for other computers (MCONFIG, PROTO.SYS, READPORT, SETCMOS,
-SETPORT, SETSPD, SETUP) and adds a [boot sector](boot.asm), HELLO and, if
+SETPORT, SETSPD, SETUP) and adds a [boot sector](boot.asm), HELLO, SMARTIO and, if
 present, [Norton Commander](programs/nc/README.md).
 
 | Image | Content |
@@ -52,6 +52,28 @@ A build replaces its image, so back up your files first.
 
 `make games` builds both games. All but Zork need local original files.
 
+## Smart IO utility
+
+`SMARTIO` changes drive B, sets up Wi-Fi and updates the module. Without arguments it
+opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
+
+![SMARTIO on the emulated Smart IO TFT: main menu, image list, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
+
+| Command | Action |
+| --- | --- |
+| `SMARTIO STATUS` | Show drives and Wi-Fi |
+| `SMARTIO LIST` | List images on the card |
+| `SMARTIO B DATA.IMG` | Put an image in B, `/R` for read only |
+| `SMARTIO B /R`, `/W`, `/E` | Read only, read/write, eject |
+| `SMARTIO WIFI SCAN` | List networks, `key` marks a password |
+| `SMARTIO WIFI JOIN network` | Ask for the password, connect and save |
+| `SMARTIO WIFI ON`, `OFF`, `FORGET` | Connect to the saved network, disconnect, erase it |
+| `SMARTIO OTA` | [Update over Wi-Fi](../../firmware/smart-io-module/README.md#update-over-wi-fi), restarts the computer |
+
+- Close files on B before a change. Keep a BAT file that changes B on A.
+- Change drive A in the BIOS menu.
+- Select names with a space in the menu.
+
 ## Limits
 
 | Program | Limit |
@@ -64,5 +86,5 @@ A build replaces its image, so back up your files first.
 Other programs that write to PC video RAM need an adapter. DOS leaves 556.8 KiB for
 programs. The system files must keep their positions on the disk.
 
-`make -C firmware/8088-mainboard test-msdos3` tests boot, disks, GW-BASIC and
+`make -C firmware/8088-mainboard test-msdos3` tests boot, disks, SMARTIO, GW-BASIC and
 Norton Commander in the emulator, `test-dos-games` the programs on B.

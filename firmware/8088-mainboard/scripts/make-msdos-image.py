@@ -90,7 +90,7 @@ def fat12_files(image):
         yield f'{name[:8].rstrip()}.{name[8:].rstrip()}', bytes(data[:size])
 
 
-def build_msdos3(boot, disk, hello, utilities=()):
+def build_msdos3(boot, disk, hello, smartio, utilities=()):
     image = disk.read_bytes()
     if disk.suffix.lower() == '.json':
         image = pcjs_image(image)
@@ -103,6 +103,7 @@ def build_msdos3(boot, disk, hello, utilities=()):
         ('AUTOEXEC.BAT', b'@ECHO OFF\r\nVER\r\n'),
         ('HELLO.COM', hello),
         ('HELLO.TXT', b'Reading FAT12 through Microsoft MS-DOS 3.31.\r\n'),
+        ('SMARTIO.COM', smartio),
         *utilities,
     ]
     return fat12.build_fat12(boot, files, system_count=2)
@@ -147,7 +148,8 @@ def main():
     try:
         hello = (build_dir/'doshello3.com').read_bytes()
         utilities = commander_files(build_dir)
-        image = build_msdos3(boot, args.msdos3, hello, utilities)
+        smartio = (build_dir/'smartio.com').read_bytes()
+        image = build_msdos3(boot, args.msdos3, hello, smartio, utilities)
     except FileNotFoundError as error:
         parser.error(f'missing {error.filename}')
     except ValueError as error:
