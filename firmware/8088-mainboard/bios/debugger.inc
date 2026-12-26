@@ -20,8 +20,8 @@ DBG_WAIT      equ 16
 DBG_TRAP      equ 32
 DBG_RESTART   equ 64                 ; confirmation choice, Cancel when clear
 DBG_RESUME    equ 16h                ; F5
-%if SD_DATA + SD_SLOTS * 512 > DBG_DATA + BIOS_STATE_BASE || DBG_ORIGINAL + 4 + 768 > DBG_TOP
-    %error debugger overlaps SD cache or leaves insufficient stack
+%if SD_REUSED_END > DBG_DATA + BIOS_STATE_BASE || DBG_ORIGINAL + 4 + 768 > DBG_TOP
+    %error debugger overlaps the SD cache or leaves insufficient stack
 %endif
 
 ; main.asm binds one debug_driver_* implementation. DS=ROM, ES=state.

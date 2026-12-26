@@ -11,7 +11,7 @@ class GraphicsScreen {
     uint8_t page[vgaSize] = {};
     uint8_t dac[256*3] = {};
     uint16_t rgb[256] = {};
-    uint8_t colors = 0x20, ink = 3;
+    uint8_t colors = 0x30, ink = 3;
     unsigned address = 0, x = 0, y = 0;
     uint8_t left[30], right[30];
     unsigned scan = 0;
@@ -196,7 +196,7 @@ public:
             active = true;
             address = x = y = 0;
             ink = 3;
-            colors = 0x20;
+            colors = 0x30; // the IBM default
             memset(page, 0, vga ? sizeof page : 16384);
             memset(dac, 0, sizeof dac);
             memset(rgb, 0, sizeof rgb);

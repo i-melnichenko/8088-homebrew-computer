@@ -13,7 +13,10 @@ TFT_80      equ 54h                 ; clear and select 80x25
 TFT_RESUME  equ 55h                 ; 55h/56h retain matching text pages
 TFT_HOLD    equ 57h                 ; defer text snapshots until TFT_PRESENT
 TFT_PRESENT equ 58h
+TFT_CORNER  equ 5Ah                 ; mark the cursor as the top left corner of a window
 TFT_X40     equ 80h                 ; extended columns 40..79
+TFT_SCROLL  equ 0C0h                ; scroll from the corner to the cursor, plus rows, 0=clear
+TFT_DOWN    equ 20h                 ; scroll down instead
 
 ; Start a fresh F5 session even if a keyboard reply is outstanding.
 ; CF=timeout. Clobbers AX/CX/DX.

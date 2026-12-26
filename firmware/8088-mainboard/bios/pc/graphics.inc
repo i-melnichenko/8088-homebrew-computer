@@ -8,6 +8,7 @@ pc_graphics_start:
     jc api_error
     xor ax, ax
     mov ds, ax
+    call pc_text_clear             ; the page that follows a lost session
     mov al, [ss:bp-2]
     mov [es:VIDEO_GRAPHICS], al
     mov [0449h], al
@@ -19,20 +20,20 @@ pc_graphics_start:
 .size:
     mov [044Ch], bx
     mov word [0450h], 0
+    mov word [0460h], 0607h
     mov byte [0484h], 24
-    mov byte [0466h], 20h         ; black, cyan/magenta/white
+    mov byte [0466h], 30h         ; black, bright cyan/magenta/white
     jmp api_board_ok
 
+; AH=0Bh. Text modes have no border to color but keep the value for the BDA.
 pc_graphics_palette:
-    cmp byte [es:VIDEO_GRAPHICS], 4
-    jne api_error
+    cmp byte [es:VIDEO_GRAPHICS], 13h
+    je api_error
     xor ax, ax
     mov ds, ax
     mov al, [0466h]
     test bh, bh
     jz .background
-    cmp bh, 1
-    jne api_error
     and al, 1Fh
     test bl, 1
     jz .send
@@ -44,14 +45,14 @@ pc_graphics_palette:
     or al, bl
 .send:
     mov [0466h], al
-    jmp video_palette
+    cmp byte [es:VIDEO_GRAPHICS], 0
+    jne video_palette
+    jmp api_return
 
-; AH=0Ch, BH=0, CX=x, DX=y, AL=color with optional XOR bit.
+; AH=0Ch, CX=x, DX=y, AL=color with optional XOR bit.
 pc_graphics_pixel:
     cmp byte [es:VIDEO_GRAPHICS], 4
     jne api_error
-    test bh, bh
-    jnz api_error
     cmp cx, 320
     jae api_error
     cmp dx, 200

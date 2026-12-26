@@ -186,7 +186,7 @@ static void checkFps() {
     g.toggleFps();
     assert(g.nextSpan(now, first, len, 40) && first == 71 && len == 8);
     expect(nullptr);
-    assert(g.color(0,20) == 3);
+    assert(g.color(0,20) == 11); // the mode starts with bright colors
 }
 
 static void checkBanner(bool wide) {
@@ -270,10 +270,105 @@ static void checkGraphicsBanner() {
     }
 }
 
+// Teletype keeps the color of its cells. A new row takes the one at the cursor.
+static void checkTeletype(bool wide) {
+    TextScreen s;
+    s.clear(wide);
+    const int last = 24*s.cols;
+    auto put = [&](uint8_t ch) { s.accept(0x80 | (ch >> 4), 0x90 | (ch & 15), 0); };
+    for (int i = 0; i < s.cols; ++i) s.page[last+i] = {'-', uint8_t(i)};
+    s.attr = 0x4F;
+    s.x = 5;
+    s.y = 24;
+    put('A');
+    assert(s.page[last+5].ch == 'A' && s.page[last+5].attr == 5 && s.x == 6);
+    put(10);
+    assert(s.x == 6 && s.y == 24 && s.page[last-s.cols+5].ch == 'A');
+    for (int i = 0; i < s.cols; ++i)
+        assert(s.page[last+i].ch == ' ' && s.page[last+i].attr == 6);
+    s.page[last].attr = 0x1E; // after a wrap the cursor is in column 0
+    s.x = s.cols-1;
+    put('B');
+    assert(s.x == 0 && s.page[last-1].ch == 'B' && s.page[last-1].attr == 6);
+    assert(s.page[last].attr == 0x1E && s.page[last+s.cols-1].attr == 0x1E);
+}
+
+// Scroll windows of every shape and compare them with a row-by-row copy.
+static void checkWindows(bool wide) {
+    TextScreen s;
+    s.clear(wide);
+    const int cols = s.cols;
+    auto control = [&](uint8_t v) { s.accept(0xE0 | (v >> 4), 0x90 | (v & 15), 100); };
+    auto position = [&](int row, int col) {
+        control(col < 40 ? col : 0x80 + col - 40);
+        control(40 + row);
+        assert(s.x == col && s.y == row);
+    };
+    unsigned seed = 1;
+    auto random = [&](int n) { return int((seed = seed * 1103515245u + 12345u) >> 16) % n; };
+    std::vector<TextScreen::Cell> before(cols * 25);
+    for (int pass = 0; pass < 3000; ++pass) {
+        for (int i = 0; i < cols * 25; ++i)
+            before[i] = s.page[i] = {uint8_t(random(256)), uint8_t(random(256))};
+        const int top = random(25), left = random(cols);
+        const int bottom = top + random(25 - top), right = left + random(cols - left);
+        const int lines = random(25), height = bottom - top + 1;
+        const bool down = random(2);
+        s.attr = 0x1E;
+        position(top, left);
+        control(0x5A);
+        position(bottom, right);
+        control((down ? 0xE0 : 0xC0) + lines);
+        assert(s.x == right && s.y == bottom && s.attr == 0x1E);
+        for (int row = 0; row < 25; ++row) for (int col = 0; col < cols; ++col) {
+            TextScreen::Cell want = before[row*cols + col];
+            if (row >= top && row <= bottom && col >= left && col <= right) {
+                const int from = down ? row - lines : row + lines;
+                const bool moved = lines && lines < height && from >= top && from <= bottom;
+                want = moved ? before[from*cols + col] : TextScreen::Cell{' ', 0x1E};
+            }
+            const auto &cell = s.page[row*cols + col];
+            assert(cell.ch == want.ch && cell.attr == want.attr);
+        }
+    }
+    // A corner behind the cursor, also one left by the other width, does nothing.
+    s.label(0, 0, 7, "Text");
+    position(5, 5);
+    control(0x5A);
+    position(4, 39);
+    control(0xC0);
+    position(24, cols - 1);
+    control(0x5A);
+    control(wide ? 0x46 : 0x54);
+    s.label(0, 0, 7, "Text");
+    position(24, wide ? 39 : 38);
+    control(0xC0);
+    assert(s.page[0].ch == 'T' && s.page[3].ch == 't');
+
+    // The panel receives the moved rows after the text that follows them.
+    int start, length;
+    s.clear(wide);
+    control(0x47);
+    s.label(0, 3, 7, "Row");
+    while (s.nextSpan(200, start, length)) {}
+    position(1, 0);
+    control(0x5A);
+    position(23, cols - 1);
+    control(0xC1);
+    assert(!s.nextSpan(110, start, length));
+    assert(s.nextSpan(300, start, length) && start == 2*cols && length == 3);
+    assert(s.nextSpan(300, start, length) && start == 3*cols && length == 3);
+    assert(!s.nextSpan(300, start, length));
+}
+
 int main() {
     checkMenuFrames();
     checkFill(false);
     checkFill(true);
+    checkTeletype(false);
+    checkTeletype(true);
+    checkWindows(false);
+    checkWindows(true);
     checkBanner(false);
     checkBanner(true);
     checkGraphicsBanner();
@@ -499,8 +594,8 @@ int main() {
     video(0xA0, 0);
     video(0xC0, 0x1B);
     video(0xC0, 0xFF);
-    assert(g.color(0,20) == 0 && g.color(1,20) == 3 && g.color(2,20) == 5);
-    assert(g.color(3,20) == 7 && g.color(4,20) == 7 && g.color(3,21) == 0);
+    assert(g.color(0,20) == 0 && g.color(1,20) == 11 && g.color(2,20) == 13);
+    assert(g.color(3,20) == 15 && g.color(4,20) == 15 && g.color(3,21) == 0);
     video(0xE0, 0xBF);
     video(0xA0, 0x3F);
     video(0xE0, 0x6E); // pixel 319,199 = 2

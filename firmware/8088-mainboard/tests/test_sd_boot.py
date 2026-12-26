@@ -156,13 +156,13 @@ class CardBoard(VideoBoard):
         raise AssertionError((text, self.tx[-180:], self.requests[-8:], self.commands[-12:]))
 
     @classmethod
-    def boot_game(cls, game, writable=False):
+    def boot_game(cls, game, writable=False, system=IMAGE):
         """Boot a protected DOS A: and make the game disk the current drive."""
-        board = cls(image=IMAGE.read_bytes(), saved=[(1, b'OLD.IMG'),
+        board = cls(image=system.read_bytes(), saved=[(1, b'OLD.IMG'),
                                                     (2 if writable else 1, b'TEST.IMG')])
         board.image_b[:] = game
         board.keys.append(13)
-        board.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
+        board.run_until(b'\r\nA>', 220)
         board.command('B:')
         return board
 

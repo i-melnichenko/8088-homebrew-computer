@@ -36,6 +36,7 @@ pc_boot:
     LOAD_STATE ax
     mov es, ax
     mov byte [es:OS_RUNNING], 1
+    call pc_text_clear
     RUNTIME_ENTER
     mov byte [es:PC_MODE], 1
     mov bx, 0001h                  ; UART A only

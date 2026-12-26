@@ -125,18 +125,16 @@ class GraphicsTest(unittest.TestCase):
             mov dx,1800h+%2-1
             mov ah,2
             int 10h
-            inc dl
+            inc dl                   ; outside the page
             mov ah,2
             int 10h
-            jnc .fail
-            mov dx,1900h
-            mov ah,2
-            int 10h
-            jnc .fail
             mov ah,3
             int 10h
-            cmp dx,1800h+%2-1
+            cmp dx,1800h+%2
             jne .fail
+            dec dl
+            mov ah,2
+            int 10h
             mov ax,0e58h
             int 10h
             cmp word [es:0450h],1800h
@@ -154,9 +152,10 @@ class GraphicsTest(unittest.TestCase):
         .fail:
             ret
         """)
-        for col in (39, 0xa7):
-            index = b.words.index((14, col), b.words.index((14, 0x54)))
-            self.assertEqual(b.words[index:index+3], [(14, col), (14, 0x40), (8, ord('X'))])
+        index = b.words.index((14, 0x54))
+        for col in (39, 0xa7):  # back on the page, the cursor is visible again
+            index = b.words.index((8, ord('X')), index + 1)
+            self.assertEqual(b.words[index-3:index], [(14, col), (14, 0x40), (14, 0x48)])
 
     def test_video_demo_from_sd(self):
         b = GraphicsCard()
@@ -224,6 +223,10 @@ class GraphicsTest(unittest.TestCase):
             int 10h
             cmp ax,2804h
             jne .fail
+            mov ah,8                 ; there is no text page to read
+            xor bx,bx
+            int 10h
+            jnc .fail
             mov ax,0b00h
             mov bx,100h
             int 10h
@@ -265,7 +268,7 @@ class GraphicsTest(unittest.TestCase):
         """)
         start = b.words.index((14, 0x4c))
         self.assertEqual(b.words[start:start+10], [
-            (14, 0x4c), (14, 0xc0), (14, 0xbf), (10, 0x3f), (14, 0x7f),
+            (14, 0x4c), (14, 0xd0), (14, 0xbf), (10, 0x3f), (14, 0x7f),
             (14, 0xbf), (10, 0xfe), (12, 0x55), (12, 0xaa), (14, 0x54)])
         self.assertIsNone(b.page)
 

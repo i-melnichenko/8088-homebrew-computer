@@ -67,18 +67,47 @@ video_driver_resume:
     push ds
     xor ax, ax
     mov ds, ax
-    mov dx, [0450h]
+    call video_show_cursor
     pop ds
-    jmp video_position
+    ret
 .done:
     ret
 
+; CH bits 6 and 5 = 01 hide the cursor. The other values only blink faster.
 video_cursor:
+    mov al, ch
+    and al, 60h
+    cmp al, 20h
     mov al, TFT_HIDE
-    test ch, 20h
-    jnz tft_control
+    je tft_control
     inc al
     jmp tft_control
+
+; AH=6 up or 7 down, AL=rows (0 clears), BH=attribute of the new rows,
+; CH:CL=top left, DH:DL=bottom right. All registers preserved. The caller
+; restores the cursor. The attribute returns to 7.
+video_scroll:
+    push ax
+    push ax
+    mov al, bh
+    call video_attr
+    xchg cx, dx
+    call video_position
+    mov al, TFT_CORNER
+    call tft_control
+    xchg cx, dx
+    call video_position
+    pop ax
+    cmp ah, 6
+    je .up
+    add al, TFT_DOWN
+.up:
+    add al, TFT_SCROLL
+    call tft_control
+    mov al, 7
+    call video_attr
+    pop ax
+    ret
 
 video_teletype:
     cmp byte [es:VIDEO_GRAPHICS], 0

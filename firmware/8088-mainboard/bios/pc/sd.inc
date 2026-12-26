@@ -554,8 +554,16 @@ sd_packed:
 
 ; Only after relocation, reuse the monitor scratch area for verified
 ; sectors. Linear tag search avoids collisions between FAT and file data.
-SD_SLOTS equ 56
+SD_SLOTS equ 48
 SD_DATA equ FLASHER_BASE
+; The text page of pc/console.inc follows, relative to the BIOS state.
+TEXT_PAGE equ SD_DATA + SD_SLOTS * 512 - BIOS_STATE_BASE
+TEXT_ROW equ 80 * 2                  ; bytes, also in 40 columns
+TEXT_TOP equ TEXT_PAGE + VIDEO_ROWS * TEXT_ROW
+TEXT_END equ TEXT_TOP + 1
+SD_REUSED equ BIOS_STATE_BASE + TEXT_END ; a flag per slot
+SD_REUSED_END equ SD_REUSED + SD_SLOTS
+SD_FILES equ 33                      ; first LBA after the FATs and the root directory
 %if UI_FIRST_ROW + SD_MAX >= UI_BOTTOM
     %error The image list must fit without paging
 %endif
@@ -569,7 +577,11 @@ sd_invalidate:
     mov cx, SD_SLOTS
     mov ax, 0FFFFh
     rep stosw
-    mov word [es:SD_VICTIM], 0
+    inc ax
+    mov [es:SD_VICTIM], ax
+    mov di, SD_REUSED
+    mov cx, SD_SLOTS / 2
+    rep stosw
     ret
 
 ; ES:SI -> ES:DI. Caller saves SI, DI and CX.
@@ -607,6 +619,12 @@ sd_sector:
     jne .miss
     sub di, SD_TAGS + 2
     mov ax, di
+    and bx, ~SD_B_TAG
+    cmp bx, SD_FILES
+    jae .copy
+    shr di, 1
+    mov byte [es:SD_REUSED + di], 1
+.copy:
     xchg al, ah
     add ax, SD_DATA
     mov si, ax
@@ -630,7 +648,19 @@ sd_sector:
     jc .failed
     ; Publish only a fully received and CRC-checked sector. FIFO victim is
     ; a byte offset into the word tags, so offset * 256 indexes the data.
+    ; FAT and directory sectors that were read again stay for another round.
     mov di, [es:SD_VICTIM]
+.victim:
+    mov si, di
+    shr si, 1
+    shr byte [es:SD_REUSED + si], 1  ; clear the flag, CF=its value
+    jnc .replace
+    add di, 2
+    cmp di, 2 * SD_SLOTS
+    jb .victim
+    xor di, di
+    jmp .victim
+.replace:
     mov ax, di
     xchg al, ah
     add ax, SD_DATA

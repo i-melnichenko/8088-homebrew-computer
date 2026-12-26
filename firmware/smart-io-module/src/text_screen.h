@@ -12,6 +12,7 @@ public:
     static constexpr uint8_t text40 = 0x46, text80 = 0x54;
     static constexpr uint8_t resume40 = 0x55, resume80 = 0x56;
     static constexpr uint8_t hold = 0x57, present = 0x58;
+    static constexpr uint8_t corner = 0x5A, scrollUp = 0xC0, scrollDown = 0xE0;
     int cols = 40;
     struct Cell { uint8_t ch, attr; };
     Cell page[maxCells];
@@ -107,6 +108,8 @@ public:
             }
             else if (value == hold) holding = true;
             else if (value == present) holding = false;
+            else if (value == corner) { cornerX = x; cornerY = y; }
+            else if (value >= scrollUp) scrollWindow(value & 31, value >= scrollDown);
             break;
         }
     }
@@ -218,6 +221,7 @@ private:
     static constexpr uint32_t quietMs = 24, maxWaitMs = 110;
     uint32_t lastInput = 0, scrollStart = 0;
     bool scrolling = false;
+    int cornerX = 0, cornerY = 0;
     uint32_t sent[maxCells] = {};
     Cell frame[maxCells];
     keyboard::Banner notice{};
@@ -229,21 +233,45 @@ private:
     uint32_t signature(int i) const {
         return frame[i].ch | (frame[i].attr << 8) | (i == caret ? 0x20000u : 0x10000u);
     }
+    // Scroll the cells between the marked corner and the cursor, both included.
+    // New rows take the current attribute. Zero lines clear the window.
+    void scrollWindow(int lines, bool down) {
+        const int width = x - cornerX + 1, height = y - cornerY + 1;
+        if (width <= 0 || height <= 0) return;
+        if (!lines || lines > height) lines = height;
+        if (lines < height) startScroll();
+        for (int i = 0; i < height; ++i) {
+            const int row = down ? y - i : cornerY + i;
+            Cell *dest = page + row*cols + cornerX;
+            if (i < height - lines)
+                memcpy(dest, dest + (down ? -lines : lines) * cols, width * sizeof(Cell));
+            else
+                for (int j = 0; j < width; ++j) dest[j] = {' ', attr};
+        }
+    }
+
+    void startScroll() {
+        if (!scrolling) scrollStart = lastInput;
+        scrolling = true;
+    }
+
+    // Teletype keeps the attribute of each cell. A row scrolled in takes that
+    // of the cell under the cursor, as on the IBM PC.
     void put(uint8_t ch) {
         if (ch == 13) { x = 0; return; }
         if (ch == 8) { if (x) --x; return; }
         if (ch == 7) return;
         if (ch != 10) {
-            page[y*cols+x] = {ch, attr};
+            page[y*cols+x].ch = ch;
             if (++x < cols) return;
             x = 0;
         }
         if (++y == rows) {
-            if (!scrolling) scrollStart = lastInput;
-            scrolling = true;
+            startScroll();
+            const uint8_t fill = page[count-cols+x].attr;
             memmove(page, page + cols, (count-cols)*sizeof(Cell));
             --y;
-            for (int i = count-cols; i < count; ++i) page[i] = {' ', attr};
+            for (int i = count-cols; i < count; ++i) page[i] = {' ', fill};
         }
     }
 };

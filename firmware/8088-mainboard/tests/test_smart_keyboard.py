@@ -1,6 +1,7 @@
 """One ROM, with an optional Smart IO module at C0h."""
 import binascii
 from collections import deque
+import random
 import struct
 import unittest
 from unittest.mock import patch
@@ -289,6 +290,173 @@ class VideoBoard(SmartBoard):
         # Python leaves the CP437 pointer at 10h as a control character.
         page = cells.decode('cp437').replace('\x10', '►')
         return [page[i:i+40].rstrip() for i in range(0,1000,40)]
+
+
+def module_page(words, cols):
+    """Characters and attributes that text_screen.h holds after these words."""
+    blank = bytes((32, 7))
+    page = [blank] * (25 * cols)
+    x = y = 0
+    corner = 0, 0
+    attr = 7
+    for op, value in words:
+        if op == 14:
+            if value < 40:
+                x = value
+            elif value < 65:
+                y = value - 40
+            elif 128 <= value < 168:
+                x = value - 88
+            elif value in (0x46, 0x54):
+                page = [blank] * (25 * cols)
+                x = y = 0
+                attr = 7
+            elif value == 0x5a:
+                corner = x, y
+            elif value >= 0xc0:
+                rows = range(corner[1], y + 1)
+                old, move = list(page), value & 31
+                for row in rows:
+                    source = row - move if value >= 0xe0 else row + move
+                    for col in range(corner[0], x + 1):
+                        page[row*cols+col] = (old[source*cols+col] if move and source in rows
+                                              else bytes((32, attr)))
+        elif op == 10:
+            attr = value
+        elif op == 12:
+            page[y*cols+x] = bytes((value, attr))
+            if x + 1 < cols:
+                x += 1
+            elif y < 24:
+                x, y = 0, y + 1
+        elif op == 8 and value == 13:
+            x = 0
+        elif op == 8 and value == 8:
+            x = max(0, x - 1)
+        elif op == 8 and value != 7:
+            if value != 10:
+                page[y*cols+x] = bytes((value, page[y*cols+x][1]))
+                x += 1
+                if x < cols:
+                    continue
+                x = 0
+            if y < 24:
+                y += 1
+            else:
+                page = page[cols:] + [bytes((32, page[y*cols+x][1]))] * cols
+    return b''.join(page)
+
+
+class IBMPage:
+    """The text page after INT 10h calls, following the IBM PC AT listing."""
+    def __init__(self, cols):
+        self.cols = cols
+        self.cells = [[(32, 7)] * cols for _ in range(25)]
+        self.x = self.y = 0
+
+    def bytes(self):
+        return bytes(value for row in self.cells for cell in row for value in cell)
+
+    def scroll(self, down, lines, attr, left, top, right, bottom):
+        right, bottom = min(right, self.cols - 1), min(bottom, 24)
+        height = bottom - top + 1
+        window = [row[left:right+1] for row in self.cells[top:bottom+1]]
+        lines = height if lines == 0 or lines > height else lines
+        blank = [[(32, attr)] * (right - left + 1)] * lines
+        window = blank + window[:height-lines] if down else window[lines:] + blank
+        for row, cells in zip(self.cells[top:bottom+1], window):
+            row[left:right+1] = cells
+
+    def repeat(self, char, count, attr=None):
+        at = self.y * self.cols + self.x
+        for i in range(at, min(at + count, 25 * self.cols)):
+            row, col = divmod(i, self.cols)
+            self.cells[row][col] = char, self.cells[row][col][1] if attr is None else attr
+
+    def feed(self):
+        if self.y < 24:
+            self.y += 1
+        else:
+            fill = self.cells[self.y][self.x][1]
+            self.scroll(False, 1, fill, 0, 0, self.cols - 1, 24)
+
+    def write(self, char, attr=None):
+        """AH=0Eh, or one character of AH=13h with an attribute."""
+        if char == 13:
+            self.x = 0
+        elif char == 8:
+            self.x = max(0, self.x - 1)
+        elif char == 10:
+            self.feed()
+        elif char != 7:
+            self.repeat(char, 1, attr)
+            if self.x + 1 < self.cols:
+                self.x += 1
+            elif attr is None:
+                self.x = 0
+                self.feed()
+            else:                        # AH=13h scrolls before it moves the cursor
+                self.feed()
+                self.x = 0
+
+
+def text_calls(rng, cols, page):
+    """AX, BX, CX, DX and BP for random text calls, also applied to the page."""
+    calls, strings = [], bytearray()
+
+    def call(ax, bx=0, cx=0, dx=0, bp=0):
+        calls.append((ax, bx, cx, dx, bp))
+
+    def write(count):
+        for _ in range(count):
+            char = rng.choice(b'AZaz09#' + bytes((7, 8, 10, 13)))
+            page.write(char)
+            call(0x0e00 + char)
+
+    for _ in range(90):
+        kind = rng.choice(('up', 'down', 'up', 'down', 'color', 'keep', 'keep', 'string',
+                           'string', 'string', 'teletype', 'move', 'page'))
+        x, y = rng.randrange(cols), rng.choice((rng.randrange(25), 24))
+        char, attr = rng.randrange(33, 256), rng.randrange(256)
+        if kind in ('up', 'down'):
+            left, top = rng.choice((0, rng.randrange(cols))), rng.randrange(25)
+            right = rng.choice((rng.randrange(left, cols), cols - 1, 79, 255))
+            bottom = rng.choice((rng.randrange(top, 25), 23, 24, 255))
+            bottom = max(top, bottom)
+            lines = rng.choice((0, 1, 1, 2, 5, 24, 25, 200))
+            page.scroll(kind == 'down', lines, attr, left, top, right, bottom)
+            call((0x700 if kind == 'down' else 0x600) + lines, attr << 8,
+                 top << 8 | left, bottom << 8 | right)
+        elif kind in ('color', 'keep'):
+            count = rng.choice((0, 1, 3, cols + 7, 3000 if y == 24 else 2))
+            call(0x200, dx=y << 8 | x)
+            page.x, page.y = x, y
+            page.repeat(char, count, attr if kind == 'color' else None)
+            call((0x900 if kind == 'color' else 0xa00) + char, attr, count)
+        elif kind == 'string':
+            option, count, data = rng.randrange(4), rng.choice((0, 1, 9, 30)), bytearray()
+            old, color = (page.x, page.y), attr
+            if count:
+                page.x, page.y = x, y
+            for _ in range(count):
+                char = rng.choice((7, 8, 10, 13, rng.randrange(33, 256), 65, 176))
+                data.append(char)
+                if option & 2 and char not in (7, 8, 10, 13):
+                    color = rng.choice((color, rng.randrange(256)))
+                    data.append(color)
+                page.write(char, color)
+            if not option & 1:
+                page.x, page.y = old
+            call(0x1300 + option, attr, count, y << 8 | x, f'strings+{len(strings)}')
+            strings += data
+        elif kind == 'teletype':
+            write(12)
+        elif kind == 'move':
+            page.x, page.y = x, y
+            call(0x200, dx=y << 8 | x)
+        else:
+            call(0x500)
+    return calls, strings
 
 
 class KeyboardIRQ:
@@ -979,6 +1147,392 @@ class VideoTest(unittest.TestCase):
         start = words.index((14,0xa6))
         self.assertEqual(words[start:start+9], [(14,0xa6),(14,64),(10,225),
             (12,219),(12,219),(10,7),(14,0xa6),(14,64),(8,33)])
+
+    def test_read_back_matches_the_module_page(self):
+        # Fill, wrap, scroll and color the page, then read all of it back.
+        for mode, cols in ((3, 80), (1, 40)):
+            with self.subTest(columns=cols):
+                program = pc.com(f"""
+                    mov ax, {mode}
+                    int 10h
+                    mov cx, {cols * 27 + 11}  ; past the last row, no line breaks
+                    mov ax, 0e21h
+                .fill:
+                    int 10h
+                    inc al
+                    cmp al, 7fh
+                    jb .next
+                    mov al, 21h
+                .next:
+                    loop .fill
+                    mov si, text
+                .text:
+                    lodsb
+                    test al, al
+                    jz .color
+                    mov ah, 0eh
+                    int 10h
+                    jmp .text
+                .color:
+                    std                      ; the BIOS sets its own direction
+                    mov dx, {(3 << 8) + cols - 5}
+                    mov cx, {cols + 12}      ; three rows
+                    mov bx, 1eh
+                    call paint
+                    mov dx, {(24 << 8) + cols - 3}
+                    mov cx, 200              ; clipped at the end of the page
+                    mov bx, 4fh
+                    call paint
+                    mov dx, 0a02h
+                    xor cx, cx               ; nothing to draw
+                    call paint
+                    cld
+                    push cs
+                    pop es
+                    mov di, page
+                    xor dx, dx
+                    xor bx, bx
+                    mov ds, bx
+                .read:
+                    mov [0450h], dx          ; AH=02h would also fill the UART
+                    mov ax, 08a5h
+                    clc
+                    int 10h
+                    jc .failed
+                    stosw
+                    inc dl
+                    cmp dl, {cols}
+                    jb .read
+                    xor dl, dl
+                    inc dh
+                    cmp dh, 25
+                    jb .read
+                    mov bh, 1                ; only page zero exists
+                    mov ax, 08a5h
+                    int 10h
+                    jnc .failed
+                    cmp ah, 86h
+                    jne .failed
+                    mov ax, 3
+                    int 10h
+                    mov ah, 8                ; a mode change clears the page
+                    xor bx, bx
+                    int 10h
+                    cmp ax, 0720h
+                    jne .failed
+                    mov ax, 0e2bh
+                    int 10h
+                .failed:
+                    ret
+                paint:
+                    mov ah, 2
+                    push bx
+                    xor bh, bh
+                    int 10h
+                    pop bx
+                    mov ax, 09b1h
+                    int 10h
+                    ret
+                text: db 13, 'AB', 8, 'C', 10, 'D', 7, 13, 10, 10, 'E', 13, 8, 'F', 0
+                    db 'READBACK'
+                page: times 2000 dw 0
+                """)
+                image = pc.image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
+                    fw.BIOS.with_name('os-kernel.bin').read_bytes(), [('READ.COM', program)])
+                s = pc.Session(image)
+                s.boot()
+                s.until()
+                s.board.words.clear()
+                s.type(b'RUN READ\r')
+                self.assertIn(b'+', s.until(limit=1500)[-12:])
+                words = s.board.words
+                start, end = [i for i, word in enumerate(words)
+                              if word in ((14, 0x46), (14, 0x54))][:2]
+                memory = bytes(s.board.cpu.mem_read(0x500, 0x37b00))
+                copies = [part[:50*cols] for part in memory.split(b'READBACK')[1:]]
+                self.assertTrue(module_page(words[start:end], cols) in copies)
+
+    def test_text_calls_match_the_ibm_page(self):
+        # Random calls. The expected page, the copy in the BIOS and the page of
+        # the module must agree on every character, attribute and the cursor.
+        for mode, cols in ((3, 80), (1, 40)):
+            with self.subTest(columns=cols):
+                expected = IBMPage(cols)
+                calls, strings = text_calls(random.Random(cols), cols, expected)
+                records = '\n'.join('dw ' + ','.join(map(str, call)) for call in calls)
+                program = pc.com(f"""
+                    mov ax, {mode}
+                    int 10h
+                    mov si, calls
+                .call:
+                    mov ax, [si]
+                    mov bx, [si + 2]
+                    mov cx, [si + 4]
+                    mov dx, [si + 6]
+                    mov bp, [si + 8]
+                    mov di, 0a55ah
+                    clc                      ; 0Eh returns the caller's CF
+                    int 10h
+                    jc .failed
+                    cmp di, 0a55ah
+                    jne .failed
+                    cmp bx, [si + 2]
+                    jne .failed
+                    cmp cx, [si + 4]
+                    jne .failed
+                    cmp dx, [si + 6]
+                    jne .failed
+                    cmp bp, [si + 8]
+                    jne .failed
+                    add si, 10
+                    cmp si, calls.end
+                    jb .call
+                    xor bx, bx
+                    mov ah, 3
+                    int 10h
+                    mov [cursor], dx
+                    push cs
+                    pop es
+                    mov di, page
+                    xor dx, dx
+                    mov ds, bx
+                .read:
+                    mov [0450h], dx
+                    mov ah, 8
+                    int 10h
+                    stosw
+                    inc dl
+                    cmp dl, {cols}
+                    jb .read
+                    xor dl, dl
+                    inc dh
+                    cmp dh, 25
+                    jb .read
+                    mov ax, 3
+                    int 10h
+                    mov ax, 0e2bh
+                    int 10h
+                    ret
+                .failed:
+                    mov ax, 0e3fh
+                    int 10h
+                    ret
+                calls:
+                {records}
+                .end:
+                strings: db {','.join(map(str, strings))}
+                    db 'READBACK'
+                cursor: dw 0
+                page: times 2000 dw 0
+                """)
+                s = self.run_native(program, b'TEXT')
+                words = s.board.words
+                start, end = [i for i, word in enumerate(words)
+                              if word in ((14, 0x46), (14, 0x54))][:2]
+                self.assertTrue(module_page(words[start:end], cols) == expected.bytes())
+                memory = bytes(s.board.cpu.mem_read(0x500, 0x37b00))
+                copies = [part[:2+50*cols] for part in memory.split(b'READBACK')[1:]]
+                self.assertTrue(bytes((expected.x, expected.y)) + expected.bytes() in copies)
+
+    def run_native(self, program, name):
+        image = pc.image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
+            fw.BIOS.with_name('os-kernel.bin').read_bytes(), [(name.decode()+'.COM', program)])
+        s = pc.Session(image)
+        s.boot()
+        s.until()
+        s.board.words.clear()
+        s.type(b'RUN ' + name + b'\r')
+        self.assertIn(b'+', s.until(limit=1500)[-12:])
+        return s
+
+    def test_window_on_the_terminal_and_unsupported_calls(self):
+        s = self.run_native(pc.com("""
+        %macro expect 2
+            cmp %1, %2
+            je %%equal
+            jmp .failed
+        %%equal:
+        %endmacro
+            xor ax, ax
+            mov es, ax
+            mov ax, 2                ; 80 columns without color burst
+            int 10h
+            jc .failed
+            expect word [es:0449h], 5002h
+            mov ax, 0
+            int 10h
+            jc .failed
+            expect word [es:0449h], 2800h
+            expect word [es:044ah], 40
+            mov ax, 3
+            int 10h
+            expect byte [es:0466h], 30h
+            mov bh, 0
+            mov ah, 3
+            int 10h
+            expect cx, 0607h
+            mov cx, 2607h            ; hidden, then restored from AH=03h
+            mov ah, 1
+            int 10h
+            xor cx, cx
+            mov ah, 3
+            int 10h
+            expect cx, 2607h
+            mov cx, 0307h
+            mov ah, 1
+            int 10h
+            mov dx, 1900h            ; a row after the page hides the cursor
+            mov ah, 2
+            int 10h
+            mov ah, 3
+            int 10h
+            expect dx, 1900h
+            mov ax, 08a5h
+            int 10h
+            expect ax, 0720h
+            mov ax, 0941h            ; invisible
+            mov bx, 4fh
+            mov cx, 3
+            int 10h
+            xor bx, bx
+            mov ax, 0e5ah            ; continues on the last row
+            int 10h
+            mov ah, 3
+            int 10h
+            expect dx, 1801h
+            expect cx, 0307h
+            mov bh, 1                ; other pages only have a cursor
+            mov dx, 0203h
+            mov ah, 2
+            int 10h
+            mov ah, 3
+            int 10h
+            expect dx, 0203h
+            mov bh, 0
+            mov ah, 3
+            int 10h
+            expect dx, 1801h
+            mov ah, 4                ; the light pen is never triggered
+            int 10h
+            expect ah, 0
+            mov ax, 0b00h            ; the border color stays in the BDA
+            mov bx, 0ffe5h
+            int 10h
+            expect byte [es:0466h], 30h
+            mov bx, 0025h
+            int 10h
+            expect byte [es:0466h], 25h
+            mov ax, 0e3ch            ; marks the end of the cursor checks
+            int 10h
+            mov dx, 0a04h
+            xor bx, bx
+            mov ah, 2
+            int 10h
+            mov ax, 0601h            ; rows 0..23, as GW-BASIC scrolls
+            mov bh, 7
+            xor cx, cx
+            mov dx, 174fh
+            stc                      ; flags are returned unchanged, as on the IBM PC
+            int 10h
+            jnc .failed
+            mov ax, 0702h            ; the terminal cannot scroll part of a row
+            mov cx, 0101h
+            clc
+            int 10h
+            jc .failed
+            mov ax, 0700h
+            mov cx, 0500h
+            mov dx, 0ffffh
+            clc
+            int 10h
+            jc .failed
+            mov ax, 0500h
+            clc
+            int 10h
+            jc .failed
+            mov ax, 0a41h
+            xor bx, bx
+            xor cx, cx
+            clc
+            int 10h
+            jc .failed
+            mov ax, 1300h
+            clc
+            int 10h
+            jc .failed
+            mov si, bad
+        .bad:
+            mov ax, [si]
+            mov bx, [si + 2]
+            mov cx, [si + 4]
+            mov dx, [si + 6]
+            mov di, buffer
+            mov bp, di
+            int 10h
+            jnc .failed
+            cmp ah, 86h              ; AL=1Bh would announce a VGA adapter
+            jne .failed
+            cmp al, [si]
+            jne .failed
+            add si, 8
+            cmp si, buffer
+            jb .bad
+            cmp word [buffer], 1234h
+            jne .failed
+            mov ax, 4                ; no text calls in graphics
+            int 10h
+            mov ax, 0600h
+            xor cx, cx
+            mov dx, 184fh
+            int 10h
+            jnc .failed
+            mov ax, 0a41h
+            xor bx, bx
+            inc cx
+            int 10h
+            jnc .failed
+            mov ax, 1300h
+            mov bp, buffer
+            int 10h
+            jnc .failed
+            mov ax, 0c01h            ; the page in BH does not matter for pixels
+            mov bh, 0ffh
+            mov dx, cx
+            clc
+            int 10h
+            jc .failed
+            expect byte [es:0466h], 30h
+            mov ax, 3
+            int 10h
+            mov ax, 0e2bh
+            int 10h
+        .failed:
+            ret
+        bad: dw 0501h, 0, 0, 0
+            dw 0601h, 700h, 0500h, 044fh   ; bottom above top
+            dw 0601h, 700h, 0005h, 1804h   ; right before left
+            dw 0841h, 100h, 1, 0
+            dw 0941h, 100h, 1, 0
+            dw 0a41h, 100h, 1, 0
+            dw 1300h, 100h, 1, 0
+            dw 1304h, 7, 1, 0
+            dw 1300h, 7, 1, 1900h
+            dw 1300h, 7, 1, 0050h
+            dw 1b00h, 0, 0, 0
+        buffer: dw 1234h
+        """), b'WINDOW')
+        words = s.board.words
+        end = words.index((8, ord('<')))
+        cursor = [v for op, v in words[:end] if op == 14 and v in (0x47, 0x48)]
+        # hidden, shown, hidden after the page, shown again
+        self.assertEqual(cursor, [0x47, 0x48, 0x47, 0x48])
+        start = max(i for i in range(end) if words[i] == (14, 0x54))
+        page = module_page(words[start:end], 80)[::2]
+        self.assertEqual(page.strip(), b'Z')
+        self.assertEqual(page.index(b'Z'), 24 * 80)
+        text = bytes(s.output)
+        self.assertIn(b'\x1b[11;05H\x1b[01;24r\x1b[01S\x1b[r\x1b[11;05H'
+                      b'\x1b[06;25r\x1b[25T\x1b[r\x1b[11;05H\x1b[2J', text)
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_dos_video(self):

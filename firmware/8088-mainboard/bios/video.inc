@@ -17,7 +17,7 @@ UI_TERMINAL equ 3                    ; clear 40x25, black, show text as it arriv
 ; UI_UPDATE (retain) or UI_TERMINAL (clear to black and stream text).
 ; video_menu_end publishes the completed frame.
 ; video_position (DH:DL), video_attr/literal/teletype (AL, BL=graphics ink),
-; video_cursor (CH): DS arbitrary, preserve all except AX/flags.
+; video_cursor (CH), video_scroll: DS arbitrary, preserve all except AX/flags.
 ; Position also preserves AX. Literal and teletype must preserve AL for UART.
 ; These operations are inert when the driver has no live output.
 ; Graphics entry points and validation are described in pc/graphics.inc.
@@ -86,6 +86,34 @@ video_end_graphics:
 .done:
     ret
 
+; CF=1 if the position DX is outside the page. DS=0.
+video_on_page:
+    cmp [0484h], dh
+    jb .done
+    cmp dl, [044Ah]
+    cmc
+.done:
+    ret
+
+; Show the cursor of the BDA. One outside the page is hidden, as on the
+; IBM PC. DS=0. All registers preserved but AX.
+video_show_cursor:
+    push cx
+    push dx
+    mov dx, [0450h]
+    mov ch, [0461h]
+    call video_on_page
+    jc .hide
+    call video_position
+    jmp short .shape
+.hide:
+    mov ch, 20h
+.shape:
+    call video_cursor
+    pop dx
+    pop cx
+    ret
+
 ; Publish page zero as one coherent record.
 ; DS preserved, clobbers AX. Page sizes are the actual byte counts in RAM.
 video_text_bda:
@@ -93,6 +121,8 @@ video_text_bda:
     LOAD_BDA ax
     mov ds, ax
     mov word [0450h], 0
+    mov word [0460h], 0607h
+    mov byte [0466h], 30h
     mov byte [0484h], VIDEO_ROWS - 1
     cmp byte [es:VIDEO_ACTIVE], 0
     je .wide
