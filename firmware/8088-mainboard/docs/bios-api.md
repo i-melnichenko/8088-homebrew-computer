@@ -52,7 +52,7 @@ F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/D
 | 19h | Boot drive A at 0000:7C00 with DL=0, DS=ES=SS=0, SP=7C00, IF=1 |
 | [1Ah](#int-1ah--clock) | BIOS ticks and Smart IO UTC clock |
 | 1Bh, 1Ch | Ctrl+Break and timer hooks |
-| 1Eh | Pointer to the diskette parameters of a 1.44 MB drive, set by INT 19h |
+| 1Eh | Pointer to the diskette parameters of drive A, set by INT 19h |
 | [60h](#int-60h--board-services) | Board services |
 
 ## INT 1Ah — Clock
@@ -165,8 +165,18 @@ cursor, graphics return to the last text mode. Missing output is not repeated.
 
 ## INT 13h — virtual floppy
 
-Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cylinders,
-2 heads, 18 sectors per track, 512 bytes.
+Smart IO provides drives A (`DL=0`) and B (`DL=1`), UART provides A only. Each
+drive uses the exact raw file length to select its geometry, even on disks
+without a DOS BPB. Both heads use 512-byte sectors.
+
+| Image | Bytes | Cylinders | Sectors per track | AH=08h CX | BL |
+| --- | ---: | ---: | ---: | --- | --- |
+| 360 KB | 368,640 | 40 | 9 | 2709h | 1 |
+| 720 KB | 737,280 | 80 | 9 | 4F09h | 3 |
+| 1.44 MB | 1,474,560 | 80 | 18 | 4F12h | 4 |
+
+The [drive type codes](https://fd.lod.bz/rbil/interrup/bios/1308.html) follow
+the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters.
 
 | AH | Inputs | Result |
 | --- | --- | --- |
@@ -175,7 +185,7 @@ Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cyl
 | 02h | DL=drive, AL=1..18, CH=cylinder, CL=sector, DH=head, ES:BX=buffer | Read sectors, AL=count on success |
 | 03h | Same inputs as read | Write sectors, CF=1 and AH=03h on a protected image |
 | 04h | Inputs as for 02h without ES:BX | Verify that the sectors can be read, AL=count on success. Sectors in the BIOS cache are not read again |
-| 08h | DL=drive | CH=79, CL=18, DH=1, DL=installed drive count, BL=4, ES:DI=diskette parameters |
+| 08h | DL=drive | CH=last cylinder, CL=sectors per track, DH=1, DL=installed drive count, BL=type, ES:DI=diskette parameters |
 | 15h | DL=drive | AH=2 floppy with a change line on Smart IO, AH=1 without one on UART |
 | 16h | DL=drive | Change line status |
 
@@ -189,7 +199,9 @@ Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cyl
 | 20h | Write failure |
 | 80h | Drive missing, empty or unavailable, timeout |
 
-Transfers work only after OS boot. The BIOS does not use the diskette parameters.
+Transfers work only after OS boot and may cross tracks. The BIOS checks the
+whole range before transferring any sectors. INT 19h sets INT 1Eh from A.
+Replacing that vector in DOS leaves the BIOS geometry of each drive intact.
 
 AH=16h follows the PC/AT:
 

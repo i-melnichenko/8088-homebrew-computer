@@ -367,13 +367,23 @@ sd_publish:
     xor bx, bx
 .record:
     lodsb
+    ; Separate the wire format from access before publishing the legacy
+    ; INT 60h records. A different capacity also signals a disk change.
+    mov ah, al
+    and al, 0Fh
+    mov [si-1], al
+    mov cl, 4
+    shr ah, cl
+    mov cx, SD_NAME
+    inc di
+    cmp ah, [SD_MEDIA+bx]
+    mov [SD_MEDIA+bx], ah
+    jne .changed
     call .ready
     mov ah, al
-    mov al, [di]
-    inc di
+    mov al, [di-1]
     call .ready
     cmp al, ah
-    mov cx, SD_NAME
     jne .changed
     repe cmpsb
     je .same
@@ -399,8 +409,16 @@ sd_publish:
     sbb al, al
     ret
 .validate:
-    cmp byte [es:si], SD_MISSING
+    mov al, [es:si]
+    cmp al, SD_MISSING
+    jbe .mode
+    cmp al, 22h                      ; 11h/12h (360 KB), 21h/22h (720 KB)
     ja .invalid
+    and al, 0Fh
+    dec al
+    cmp al, SD_RW
+    jae .invalid
+.mode:
     cmp byte [es:si+SD_NAME], 0
     jne .invalid
     cmp byte [es:si], 0

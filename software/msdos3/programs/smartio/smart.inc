@@ -245,7 +245,7 @@ error_texts:
 err_link:     db 'Smart IO not ready',0
 err_card:     db 'SD card not ready',0
 err_fat:      db 'Cannot mount FAT',0
-err_empty:    db 'No 1.44 MB images',0
+err_empty:    db 'No floppy images',0
 fix_empty:    db 'Put .IMG in root',0
 err_image:    db 'Image unavailable',0
 err_transfer: db 'SD transfer failed',0

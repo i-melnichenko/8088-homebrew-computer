@@ -70,7 +70,7 @@ func prepareCommand(args []string) (command, error) {
 		var path string
 		if cmd.name == "terminal" {
 			commandUsage += " [--disk IMAGE [--disk-readonly] [--boot]]"
-			fs.StringVar(&path, "disk", "", "serve a 1.44-MiB floppy image (writable by default)")
+			fs.StringVar(&path, "disk", "", "serve a 360 KB, 720 KB or 1.44 MB floppy image (writable by default)")
 			fs.BoolVar(&cmd.terminal.diskReadonly, "disk-readonly", false, "protect the disk image from guest writes")
 			fs.BoolVar(&cmd.terminal.bootDisk, "boot", false, "boot from the mounted floppy")
 		}

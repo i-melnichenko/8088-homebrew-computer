@@ -51,12 +51,16 @@ pc_disk:
     cmp byte [es:PC_MOUNTED], 1
     RUNTIME_LEAVE
     jne .not_ready
-    mov word [ss:bp - 6], 4F12h ; cylinder 79, 18 sectors
+    call pc_geometry
+    mov cx, [di]                 ; last cylinder, sectors per track
+    mov [ss:bp - 6], cx
     inc al
     mov ah, 1
     mov [ss:bp - 8], ax
-    mov byte [ss:bp - 4], 4     ; 1.44-MiB floppy
-    mov word [ss:bp - 12], pc_disk_table
+    mov cl, [di+PC_TYPE]
+    mov [ss:bp - 4], cl
+    add di, PC_DPT
+    mov [ss:bp - 12], di
     mov [ss:bp - 16], cs
     xor ax, ax
     jmp .save_status
@@ -114,31 +118,27 @@ pc_disk:
     cmp al, 18
     ja .invalid
     mov si, ax                ; sectors remaining
-    cmp ch, 80
-    jae .invalid
-    test cl, 0C0h
-    jnz .invalid
+    call pc_geometry
+    cmp ch, [di+1]
+    ja .invalid
     cmp dh, 1
     ja .invalid
-    mov al, ch
-    xor ah, ah
-    shl ax, 1
-    xor ch, ch
-    mov dl, dh
-    xor dh, dh
-    add ax, dx
-    mov dx, 18
-    mul dx
     cmp cl, 1
     jb .invalid
-    cmp cl, 18
+    cmp cl, [di]              ; also rejects cylinder bits 8 and 9
     ja .invalid
+    mov al, ch
+    shl al, 1
+    add al, dh
+    mul byte [di]             ; (cylinder * 2 + head) * sectors per track
+    xor ch, ch
     dec cx
     add ax, cx
-    mov di, ax                ; first LBA
+    mov dx, ax                ; first LBA
     add ax, si
-    cmp ax, 2880
+    cmp ax, [di+PC_COUNT]     ; check the whole span before the first transfer
     ja .invalid
+    mov di, dx
     cmp byte [ss:bp - 8], 0
     je .buffer
     or di, SD_B_TAG            ; remains disjoint across the validated span
@@ -286,15 +286,6 @@ pc_disk:
     RUNTIME_LEAVE
     mov [ss:bp - 2], ax
     jmp api_board_ok
-
-; INT 1Eh and ES:DI of AH=08h: the parameters of a 1.44-MB drive. DOS copies them.
-pc_disk_table:
-    db 0DFh, 02h                ; step rate, head unload and load times
-    db 25h                      ; motor off delay in ticks
-    db 2, 18                    ; 512 bytes, sectors per track
-    db 1Bh, 0FFh, 6Ch           ; gap, data length, gap for formatting
-    db 0F6h                     ; fill byte
-    db 0Fh, 8                   ; head settle time, motor start time
 
 ; DL=installed drive. CF=1: AH=80h without a disk, or AH=06h once after a
 ; change. The change stays pending while the drive is empty. Clobbers AH.

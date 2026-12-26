@@ -53,12 +53,15 @@ programs can show zero.
 
 ## microSD
 
-1. Copy 1,474,560-byte floppy images to the root of a FAT32 card. Names have up to 16
+1. Copy raw 360 KB, 720 KB or 1.44 MB floppy images to the root of a FAT32 card. Names have up to 16
    ASCII characters including `.img`, the list shows 16 images.
 2. Insert the card with power off.
 3. In the BIOS menu open **Drive A → Select image**, for a second disk also **Drive B**.
    A file can be in only one drive.
 4. Press Esc and choose **Boot**.
+
+A and B can hold different sizes. The drive page shows the [capacity](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
+Keep original images at their exact size and use a copy or select **Read only**.
 
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:

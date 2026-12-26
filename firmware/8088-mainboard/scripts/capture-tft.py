@@ -37,7 +37,8 @@ def post():
 
 
 def menus():
-    b = CardBoard(saved=[(1, b'MSDOS331.IMG'), (2, b'DATA.IMG')], wait_for_menu=False)
+    b = CardBoard(saved=[(1, b'MSDOS331.IMG'), (2, b'DATA.IMG')],
+                  image_b=bytes(737280), wait_for_menu=False)
     b.names = [b'HOME8088.IMG', b'MSDOS331.IMG', b'QNX221.IMG', b'DATA.IMG', b'GAMES.IMG']
     b.navigate([0x13])  # F2. The menu reads the drives as it opens
     main = screen(b, 'MAIN MENU')

@@ -68,7 +68,10 @@ class Session:
 
     def boot(self):
         assert self.board.transact(fw.KEYBOARD_MODE,b'\2') == b'\0\0'
-        assert self.board.transact(fw.DISK_MOUNT, b'\1' if self.writable else b'') == b'\0'
+        mount = b'\1' if self.writable else b''
+        if len(self.image) in (368640, 737280):
+            mount = bytes([self.writable, 1 if len(self.image) == 368640 else 2])
+        assert self.board.transact(fw.DISK_MOUNT, mount) == b'\0'
         assert self.board.transact(fw.DISK_BOOT) == b'\0'
 
     def step(self, duplicate=False):
@@ -78,7 +81,7 @@ class Session:
         if poll[1] == 2:
             assert self.writable
             ident,lba,offset = struct.unpack('<3H',poll[2:])
-            assert offset == 0 and lba < 2880
+            assert offset == 0 and lba < len(self.image) // 512
             if duplicate:
                 assert b.transact(fw.DISK_WRITE_ACK,struct.pack('<HB',ident^65535,0)) == b'\x12'
                 assert b.transact(fw.DISK_WRITE_DATA,struct.pack('<HH',ident,512)) == b'\x12'
@@ -101,7 +104,7 @@ class Session:
         elif poll[1]:
             ident,lba,offset = struct.unpack('<3H',poll[2:])
             self.sectors.append(lba)
-            assert lba < 2880 and offset < 512
+            assert lba < len(self.image) // 512 and offset < 512
             if lba in self.read_error_lbas:
                 assert b.transact(fw.DISK_DATA,struct.pack('<HHB',ident,offset,0x80)) == b'\0'
             else:

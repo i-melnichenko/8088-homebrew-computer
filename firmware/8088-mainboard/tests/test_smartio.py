@@ -2,7 +2,7 @@
 from collections import deque
 import unittest
 
-from test_dos_drives import file_bytes
+from test_dos_drives import double_density, file_bytes
 from test_msdos3 import IMAGE, VERSION
 from test_network import NetworkBoard, status
 from test_sd_boot import KeyboardIRQ, UTC_CLOCK, pc
@@ -159,6 +159,19 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.run_command(b, 'SMARTIO B TEST.IMG')
         self.assertIn(b'TEST.IMG\r\n', b.command('TYPE B:TEST.TXT', PROMPT))
         self.assertNotIn(b'HELLO    COM', b.command('DIR B:', PROMPT))
+        self.assertEqual(b.image_b, old)
+
+    def test_change_geometry_in_dos(self):
+        b = self.boot()
+        self.assertIn(b'TEST     TXT', b.command('DIR B:', PROMPT))
+        old = bytes(b.image_b)
+        b.disks[b'ABC.IMG'] = double_density(360)
+        self.run_command(b, 'SMARTIO B ABC.IMG')
+        self.assertIn(b'1 File(s) copied', b.command('COPY HELLO.TXT B:', PROMPT))
+        self.assertEqual(len(b.image_b), 368640)
+        self.assertEqual(b.image_b[5*512:5*512+11], b'HELLO   TXT')
+        self.run_command(b, 'SMARTIO B TEST.IMG')
+        self.assertIn(b'TEST.IMG\r\n', b.command('TYPE B:TEST.TXT', PROMPT))
         self.assertEqual(b.image_b, old)
 
     def test_insert_into_a_drive_that_was_empty_at_boot(self):

@@ -6,6 +6,17 @@ from dos_session import IMAGE, VERSION
 from test_sd_boot import CardBoard, UTC_CLOCK, pc
 
 
+def double_density(kb):
+    """Blank DOS FAT12 data disk with two sectors per cluster and 112 root entries."""
+    media, fat_size = {360: (0xfd, 2), 720: (0xf9, 3)}[kb]
+    disk = bytearray(kb * 1024)
+    disk[:11] = b'\xeb\x3c\x90MSDOS3.3'
+    struct.pack_into('<HBHBHHBHHH', disk, 11, 512, 2, 1, 2, 112, kb*2, media, fat_size, 9, 2)
+    for first in (1, 1 + fat_size):
+        disk[first*512:first*512+3] = bytes([media, 255, 255])
+    return disk
+
+
 def file_bytes(image, name):
     """Read the on-disk FAT chain without DOS or the BIOS sector cache."""
     entry = pc.root_entry(image, name)
@@ -44,6 +55,21 @@ class DOSDrivesTest(unittest.TestCase):
         board.keys.extend(text.encode() + b'\r')
         board.run_until(prompt, 150)
         return bytes(board.tx)
+
+    def test_double_density_data_disks(self):
+        for kb, first_root in [(360, 5), (720, 7)]:
+            with self.subTest(kb=kb):
+                disk = double_density(kb)
+                b = self.boot(self.system, disk)
+                self.assertIn(b'1 File(s) copied', self.command(b, 'COPY HELLO.TXT B:'))
+                self.assertEqual(len(b.image_b), len(disk))
+                self.assertEqual(b.image_b[:512], disk[:512])
+                root = first_root * 512
+                self.assertEqual(b.image_b[root:root+11], b'HELLO   TXT')
+                data = root + 7 * 512
+                text = file_bytes(self.system, b'HELLO   TXT')
+                self.assertEqual(b.image_b[data:data+len(text)], text)
+                self.assertIn(text.strip(), self.command(b, 'TYPE B:HELLO.TXT'))
 
     def test_dos_utc_clock_and_fat_timestamp(self):
         b = self.boot(self.system, self.data, clock=UTC_CLOCK)

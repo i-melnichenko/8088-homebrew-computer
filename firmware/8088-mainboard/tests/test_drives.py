@@ -24,6 +24,128 @@ def floppy(code):
 
 
 class DrivesTest(unittest.TestCase):
+    def test_double_density_geometry_and_bounds(self):
+        # A raw boot sector without a BPB must work on both transports.
+        for size, tracks, kind in [(360, 40, 1), (720, 80, 3)]:
+            with self.subTest(kb=size):
+                image = floppy(f'''
+                    mov ah, 8
+                    int 13h
+                    jc fail
+                    cmp bl, {kind}
+                    jne fail
+                    cmp cx, ({tracks}-1)*256 + 9
+                    jne fail
+                    cmp dh, 1
+                    jne fail
+                    cmp di, [78h]
+                    jne fail
+                    cmp word [es:di+3], 0902h
+                    jne fail
+                    push ds
+                    pop es
+                    xor dx, dx
+                    mov cx, 9
+                    mov bx, 1000h
+                    mov ax, 0202h        ; cross from head 0 to head 1
+                    int 13h
+                    jc fail
+                    cmp byte [bx+512], 5ah
+                    jne fail
+                    mov cx, 10
+                    mov ax, 0201h
+                    int 13h
+                    jnc fail
+                    cmp ah, 4
+                    jne fail
+                    mov cx, {tracks}*256 + 1
+                    mov ax, 0401h
+                    int 13h
+                    jnc fail
+                    mov dh, 1
+                    mov cx, ({tracks}-1)*256 + 9
+                    mov byte [bx], 0a5h
+                    mov ax, 0302h        ; reject before touching the last sector
+                    int 13h
+                    jnc fail
+                    cmp ah, 4
+                    jne fail
+                    mov ax, 0201h
+                    int 13h
+                    jc fail
+                    cmp byte [bx], 55h
+                    jne fail
+                    mov byte [bx], 77h
+                    mov ax, 0301h
+                    int 13h
+                    jc fail
+                    mov ax, 0e7eh
+                    int 10h
+                    xor ah, ah
+                    int 16h             ; keep serving UART polls after success
+                ''')
+                image = bytearray(image[:size * 1024])
+                image[9*512], image[-512] = 0x5a, 0x55
+                b = CardBoard(image=image, saved=[(2, b'OLD.IMG'), (0, b'')])
+                b.navigate([6])
+                self.assertIn(f'{size} KB', b.tft()[9])
+                b.navigate([5, 13])
+                b.run_until(b'~', limit=20)
+                self.assertEqual(b.image[-512], 0x77)
+                self.assertEqual(len(b.image), size*1024)
+                self.assertEqual([lba for op, lba in b.requests if op == 4], [size*2-1])
+                s = pc.Session(image, writable=True)
+                s.boot()
+                s.until(b'~')
+                self.assertEqual(s.image, b.image)
+
+    def test_mixed_media_and_uart_mount_validation(self):
+        b = CardBoard(image=floppy('''
+            mov ah, 8
+            int 13h
+            jc fail
+            cmp bl, 1
+            jne fail
+            cmp cx, 2709h
+            jne fail
+            mov dl, 1
+            mov ah, 8
+            int 13h
+            jc fail
+            cmp bl, 3
+            jne fail
+            cmp cx, 4f09h
+            jne fail
+            cmp dx, 0102h
+            jne fail
+            push ds
+            pop es
+            mov di, 1000h
+            xor bx, bx
+            mov ax, 0b05h
+            int 60h
+            jc fail
+            cmp byte [di], 1       ; INT 60h still returns plain access modes
+            jne fail
+            cmp byte [di+18], 2
+            jne fail
+            mov bx, di
+            mov dl, 1               ; AH=08h returned the count in DL
+            mov ax, 0401h
+            int 13h
+            jc fail
+            mov ax, 0301h
+            int 13h
+            jc fail
+        ''')[:368640], image_b=bytes(737280), saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')])
+        for invalid in [b'\2', b'\2\1', b'\1\3', b'\0\1\0']:
+            self.assertEqual(b.transact(fw.DISK_MOUNT, invalid), b'\x0c')
+        b.navigate([6, 6])
+        self.assertIn('720 KB', b.tft()[9])
+        b.navigate([5, 5, 13])
+        b.run_until(b'~', limit=20)
+        self.assertEqual(b.requests[-2:], [(8, 1439), (7, 1439)])
+
     def test_select_toggle_restore_and_eject(self):
         board = CardBoard(lcd_present=False)
         self.assertEqual(len(board.tft()), 25)

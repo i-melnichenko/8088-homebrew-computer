@@ -1,11 +1,17 @@
 #include "../src/drives.h"
 #include <cassert>
+#include <initializer_list>
 
 using namespace floppy;
 
 struct MemoryStore {
     Selection settings[2] = {};
     Selection handles[2] = {};
+    Format formats[2] = {Floppy1440, Floppy1440};
+    Format format(unsigned d) const {
+        assert(handles[d].access);
+        return formats[d];
+    }
     char names[3][nameSize] = {"OS.IMG", "DATA.IMG", "LOCKED.IMG"};
     unsigned commits = 0;
     bool rejectSave = false, missing = false;
@@ -32,6 +38,13 @@ struct MemoryStore {
 };
 
 int main() {
+    for (unsigned count : {720u, 1440u, 2880u}) {
+        const unsigned bytes = count * blockSize;
+        assert(imageFormat(bytes) == (count == 720 ? Floppy360 : count == 1440 ? Floppy720 : Floppy1440));
+        assert(imageFormat(bytes-1) == Unsupported && imageFormat(bytes+1) == Unsupported);
+        assert(sectorFits(count-1, bytes) && !sectorFits(count, bytes));
+    }
+    assert(imageFormat(0) == Unsupported && imageFormat(1228800) == Unsupported);
     MemoryStore store;
     Drives<MemoryStore> disks(store);
     uint8_t bytes[configSize];
@@ -59,6 +72,12 @@ int main() {
     assert(bytes[0] == ReadOnly && bytes[b] == ReadWrite);
     assert(!strcmp(store.handles[0].name, "OS.IMG"));
     assert(!strcmp(store.handles[1].name, "DATA.IMG"));
+    store.formats[0] = Floppy360;
+    store.formats[1] = Floppy720;
+    reboot.reset();
+    assert(reboot.configure(0, bytes) == Ok && bytes[0] == 0x11 && bytes[b] == 0x22);
+    assert(store.settings[0].access == ReadOnly && store.settings[1].access == ReadWrite);
+    store.formats[0] = store.formats[1] = Floppy1440;
     assert(store.commits == 3);
 
     store.rejectSave = true;

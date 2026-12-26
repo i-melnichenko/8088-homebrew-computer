@@ -16,14 +16,47 @@ import (
 
 const diskImageSize = 2880 * 512
 
+// DISK_MOUNT keeps the original empty or one-byte payload for 1.44 MB.
+// The two-byte form makes older ROMs reject smaller images at mount time.
+func diskFormat(size int) (byte, error) {
+	switch size {
+	case diskImageSize:
+		return 0, nil
+	case 720 * 512:
+		return 1, nil
+	case 1440 * 512:
+		return 2, nil
+	default:
+		return 0, errors.New("disk image must be a raw 360 KB, 720 KB or 1.44 MB floppy")
+	}
+}
+
+func diskMountPayload(size int, readonly bool) ([]byte, error) {
+	format, err := diskFormat(size)
+	if err != nil {
+		return nil, err
+	}
+	var access byte
+	if !readonly {
+		access = 1
+	}
+	if format != 0 {
+		return []byte{access, format}, nil
+	}
+	if readonly {
+		return nil, nil
+	}
+	return []byte{access}, nil
+}
+
 // Read-only mounts serve this snapshot. Writable mounts refresh it after locking.
 func prepareDisk(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read disk image: %w", err)
 	}
-	if len(data) != diskImageSize {
-		return nil, errors.New("disk image must be a raw 1.44-MiB floppy (1474560 bytes)")
+	if _, err := diskFormat(len(data)); err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -40,6 +73,9 @@ type sectorWriter interface {
 }
 
 func openWritableDisk(path string, image []byte) (*os.File, error) {
+	if _, err := diskFormat(len(image)); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open writable disk: %w", err)
@@ -49,8 +85,8 @@ func openWritableDisk(path string, image []byte) (*os.File, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if !stat.Mode().IsRegular() || stat.Size() != diskImageSize {
-		return fail(errors.New("writable disk must be a regular 1.44-MiB image"))
+	if !stat.Mode().IsRegular() || stat.Size() != int64(len(image)) {
+		return fail(errors.New("writable disk must be a regular image of the original size"))
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fail(fmt.Errorf("lock writable disk: %w", err))
@@ -62,8 +98,8 @@ func openWritableDisk(path string, image []byte) (*os.File, error) {
 }
 
 func serviceDisk(ctx context.Context, c *client.Client, image []byte, writers ...sectorWriter) error {
-	if len(image) != diskImageSize {
-		return errors.New("invalid disk image size")
+	if _, err := diskFormat(len(image)); err != nil {
+		return err
 	}
 	f, err := c.TransactAttemptsContext(ctx, protocol.Frame{Command: protocol.DiskPoll}, 3)
 	if err := checkResponse(f, err); err != nil {
@@ -78,7 +114,7 @@ func serviceDisk(ctx context.Context, c *client.Client, image []byte, writers ..
 	id := binary.LittleEndian.Uint16(f.Data[2:4])
 	lba := int(binary.LittleEndian.Uint16(f.Data[4:6]))
 	offset := int(binary.LittleEndian.Uint16(f.Data[6:8]))
-	if lba >= 2880 || offset >= 512 {
+	if lba >= len(image)/512 || offset >= 512 {
 		return errors.New("invalid disk sector request")
 	}
 	if f.Data[1] == 2 {

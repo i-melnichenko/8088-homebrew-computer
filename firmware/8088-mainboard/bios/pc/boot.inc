@@ -135,10 +135,13 @@ pc_boot:
 .disk_ready:
     mov word [es:PC_CHANGED], 0    ; the OS has not seen any disk yet
     RUNTIME_LEAVE
+    xor dl, dl
+    call pc_geometry
+    add di, PC_DPT
     xor ax, ax
     mov ds, ax
     mov [0410h], bx
-    mov word [1Eh * 4], pc_disk_table ; DOS leaves its own copy here
+    mov [1Eh * 4], di               ; drive A, DOS leaves its own copy here
     mov [1Eh * 4 + 2], cs
     mov ax, cs
     mov ds, ax

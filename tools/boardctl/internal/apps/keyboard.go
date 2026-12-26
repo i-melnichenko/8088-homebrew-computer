@@ -260,9 +260,9 @@ func interactive(c *client.Client, terminalMode bool, startup terminalOptions) e
 	}()
 	defer func() { close(stop); <-done }()
 	if startup.diskImage != nil && !running {
-		var mount []byte
-		if !startup.diskReadonly {
-			mount = []byte{1}
+		mount, err := diskMountPayload(len(startup.diskImage), startup.diskReadonly)
+		if err != nil {
+			return err
 		}
 		if err := checkStatusReply(c.TransactAttemptsContext(ctx, protocol.Frame{Command: protocol.DiskMount, Data: mount}, 3)); err != nil {
 			return fmt.Errorf("mount disk: %w", err)

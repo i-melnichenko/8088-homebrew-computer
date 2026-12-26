@@ -51,6 +51,50 @@ func diskPoll(pending byte, lba, offset uint16) []byte {
 	binary.LittleEndian.PutUint16(p[6:], offset)
 	return p
 }
+func TestSmallDiskMountAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		sectors uint16
+		format  byte
+	}{{720, 1}, {1440, 2}} {
+		size := int(tc.sectors) * 512
+		path := writeTestFile(t, "small.img", make([]byte, size))
+		image, err := prepareDisk(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, access := range []byte{0, 1} {
+			got, err := diskMountPayload(len(image), access == 0)
+			if err != nil || !bytes.Equal(got, []byte{access, tc.format}) {
+				t.Fatalf("mount %d: %x %v", size, got, err)
+			}
+		}
+		if wrong, err := openWritableDisk(path, make([]byte, diskImageSize)); err == nil {
+			wrong.Close()
+			t.Fatal("accepted a different image size after prepare")
+		}
+		f, err := openWritableDisk(path, image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sector := bytes.Repeat([]byte{0x5a}, 512)
+		peer := &writePeer{sector: sector, lba: tc.sectors - 1}
+		if err := serviceDisk(context.Background(), client.New(peer, nil), image, f); err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []byte{1, 2} {
+			outside := &diskPeer{poll: diskPoll(op, tc.sectors, 0)}
+			if err := serviceDisk(context.Background(), client.New(outside, nil), image, f); err == nil || len(outside.chunks) != 0 {
+				t.Fatal("out-of-range sector accessed")
+			}
+		}
+		f.Close()
+		saved, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(saved, image) || !bytes.Equal(saved[size-512:], sector) {
+			t.Fatal("last sector not persisted at the original size")
+		}
+	}
+}
+
 func TestDiskSectorTransferAndResume(t *testing.T) {
 	image := make([]byte, diskImageSize)
 	for i := range image {
@@ -150,6 +194,7 @@ func TestInfoTimerFrequencyMatchesFirmwareProtocol(t *testing.T) {
 // A peer with an immutable pending write; retransmitted fetches/ACKs are safe.
 type writePeer struct {
 	reader    bytes.Reader
+	lba       uint16
 	sector    []byte
 	ack       []byte
 	writer    *testSectorWriter
@@ -167,7 +212,7 @@ func (p *writePeer) Write(b []byte) (int, error) {
 	data := []byte{0}
 	switch f.Command {
 	case protocol.DiskPoll:
-		data = diskPoll(2, 2879, 0)
+		data = diskPoll(2, p.lba, 0)
 	case protocol.DiskWriteData:
 		p.requests++
 		if len(f.Data) != 4 {
@@ -238,7 +283,7 @@ func TestDiskWritesCommitBeforeAckAndPreserveReadonlyDefault(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			image := make([]byte, diskImageSize)
 			w := &testSectorWriter{data: make([]byte, diskImageSize), fail: mode == "sync-error", short: mode == "short-write", mismatch: mode == "mismatch"}
-			peer := &writePeer{sector: bytes.Repeat([]byte{0xA5}, 512), writer: w, malformed: mode == "bad-reply", loseAck: mode == "lost-ack"}
+			peer := &writePeer{lba: 2879, sector: bytes.Repeat([]byte{0xA5}, 512), writer: w, malformed: mode == "bad-reply", loseAck: mode == "lost-ack"}
 			var writer sectorWriter = w
 			if mode == "readonly" {
 				writer = nil
@@ -301,7 +346,7 @@ func TestWritableDiskLockSizeAndPersistence(t *testing.T) {
 		t.Fatal("silently fell back to read-only")
 	}
 	data := bytes.Repeat([]byte{0x47}, 512)
-	peer := &writePeer{sector: data}
+	peer := &writePeer{lba: 2879, sector: data}
 	if err := serviceDisk(context.Background(), client.New(peer, nil), image, f); err != nil {
 		t.Fatal(err)
 	}

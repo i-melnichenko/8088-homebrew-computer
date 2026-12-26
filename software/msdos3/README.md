@@ -27,6 +27,11 @@ present, [Norton Commander](programs/nc/README.md).
 
 ## Boot
 
+You can also mount existing raw 360 KB and 720 KB images directly. Keep the
+original size. Smart IO allows different formats in A and B, including a
+1.44 MB system disk in A and a 360 KB data disk in B. For booting, the sector
+at offset zero must end in `55 AA`. Data disks do not need that signature.
+
 **microSD:** copy both images to the [card](../../firmware/smart-io-module/README.md#microsd),
 select `MSDOS331.IMG` for **Drive A** (read only is enough) and `DATA.IMG` for **Drive B**,
 then choose **Boot**.

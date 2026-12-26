@@ -41,7 +41,7 @@ A packet is `00 + COBS(raw) + 00`. Integers are little endian.
 | RAM_TEST | 0Ch | action:u8, optional confirmation | 31-byte snapshot |
 | TERMINAL_POLL | 0Dh | empty | 0, OS-running:u8, output:0..64 |
 | IRQ_TEST | 0Eh | empty | 0, result:u8, received:u16, target:u8 |
-| DISK_MOUNT | 0Fh | empty or writable:u8 (0/1) | 0 |
+| DISK_MOUNT | 0Fh | empty, writable:u8, or writable:u8 + format:u8 | 0 |
 | DISK_BOOT | 10h | empty | 0, then boot handoff |
 | DISK_POLL | 11h | empty | 0, pending:u8, id:u16, LBA:u16, received:u16 |
 | DISK_DATA | 12h | id:u16, offset:u16, error:u8, data:0..120 | 0 |
@@ -136,7 +136,18 @@ divisor 65536 and restores the runtime. Result 0 is PASS, 1 TIMEOUT. Allow 15 se
 
 ## UART floppy
 
-The image has 2880 sectors of 512 bytes: 80 cylinders, 2 heads, 18 sectors per track.
+The host selects the [drive geometry](../firmware/8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy)
+from the raw image length. All sectors are 512 bytes.
+
+| Format byte | Image | Sector count |
+| --- | --- | --- |
+| 0 or omitted | 1.44 MB | 2880 |
+| 1 | 360 KB | 720 |
+| 2 | 720 KB | 1440 |
+
+For 1.44 MB, `boardctl` retains the empty or single-byte mount used by older
+BIOS versions. Smaller images require the two-byte form, which those versions
+reject. Invalid access or format values leave the previous mount unchanged.
 
 **Mount and boot.** DISK_MOUNT requires the idle monitor. The mode, read-only without a
 payload or with 0, writable with 1, stays until Reset. DISK_BOOT also requires mode 2
