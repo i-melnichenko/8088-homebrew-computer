@@ -1,8 +1,15 @@
 """Exercise Smart IO graphics on the ROM and the supplied Digger under DOS."""
+import random
+import struct
 import unittest
 from unittest.mock import patch
 
-from unicorn.x86_const import UC_X86_REG_EFLAGS
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_INTR
+from unicorn.x86_const import (
+    UC_X86_INS_IN, UC_X86_REG_AX, UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_CX,
+    UC_X86_REG_DI, UC_X86_REG_DS, UC_X86_REG_DX, UC_X86_REG_EFLAGS, UC_X86_REG_ES, UC_X86_REG_IP,
+    UC_X86_REG_SI, UC_X86_REG_SP, UC_X86_REG_SS,
+)
 
 from test_msdos3 import IMAGE, VERSION
 from test_sd_boot import CardBoard, VideoBoard, fw, pc
@@ -169,6 +176,18 @@ class GraphicsBoard(Graphics, VideoBoard):
 
 class GraphicsCard(Graphics, CardBoard):
     pass
+
+
+class GameCard(GraphicsCard):
+    """An absent module ignores the rest of a packet. Pixels may look like disk commands."""
+    def output(self, cpu, port, size, value, user):
+        if port != 0xc0 or self.online or value == 0xf0:
+            super().output(cpu, port, size, value, user)
+
+
+def without_interlace(page):
+    """The rows of mode 4 one after another."""
+    return b''.join(bytes(page[(y & 1)*8192 + (y >> 1)*80:][:80]) for y in range(200))
 
 
 class GraphicsTest(unittest.TestCase):
@@ -692,29 +711,43 @@ class DiggerTest(unittest.TestCase):
         self.assertEqual(b.image, IMAGE.read_bytes())
         self.assertNotIn((7, 39 * 36), b.requests)
 
-    def test_digger_from_sd_and_exit(self):
-        board = GraphicsCard.boot_game(DIGGER.read_bytes(), system=IMAGE)
-        vectors = [board.cpu.mem_read(n*4, 4) for n in (8, 9, 0x60)]
+    def start(self):
+        """Play the game from the title on. Return the vectors from before."""
+        self.board = board = GameCard.boot_game(DIGGER.read_bytes(), system=IMAGE)
+        vectors = self.vectors()
         board.command('digger', b'Press any key ...')
         self.assertEqual(board.cpu.mem_read(0x449, 1), b'\x04')
-
-        def wait_for(condition):
-            for _ in range(120):
-                board.advance(50000)
-                if condition():
-                    return
-            self.fail((board.frames, board.commands[-12:], board.tx[-80:]))
-
+        # The BIOS has drawn this text on the display. It is not in the game's
+        # page, so nothing may be sent over it before a key is pressed.
+        board.advance(1000000)
+        self.assertEqual(board.rects, 0)
         board.keys.append(13)
-        wait_for(lambda: board.page and sum(board.page) > 150000)
+        self.wait_for(lambda: board.page and sum(board.page) > 150000)
         board.advance(500000)
         title = bytes(board.page)
         board.keys.append(13)
-        wait_for(lambda: board.frames >= 2)
+        self.wait_for(lambda: board.frames >= 2)
         self.assertGreater(sum(a != b for a, b in zip(title, board.page)), 5000)
-        data = board.cpu.reg_read(fw.UC_X86_REG_SS) * 16
+        return vectors
+
+    def vectors(self):
+        return [self.board.cpu.mem_read(n*4, 4) for n in (8, 9, 0x1c, 0x60)]
+
+    def wait_for(self, condition, limit=120, step=50000):
+        board = self.board
+        for _ in range(limit):
+            board.advance(step)
+            if condition():
+                return
+        self.fail((board.frames, board.commands[-12:], board.tx[-80:]))
+
+    def test_digger_from_sd_and_exit(self):
+        vectors = self.start()
+        board, cpu, wait_for = self.board, self.board.cpu, self.wait_for
+        data = cpu.reg_read(UC_X86_REG_SS) * 16
+
         def game_word(offset):
-            return int.from_bytes(board.cpu.mem_read(data+offset, 2), 'little')
+            return int.from_bytes(cpu.mem_read(data+offset, 2), 'little')
 
         # Original game variables, DS=SS. Check real movement and a shot.
         start = game_word(0x3fd0)
@@ -726,16 +759,265 @@ class DiggerTest(unittest.TestCase):
         wait_for(lambda: game_word(0x3fe8) == 0)
         board.keys.append(32)
         wait_for(lambda: game_word(0x64b) & 255 == 0 and not board.keys)
+        self.assertGreater(board.rects, 50)
+
+        # During the pause the display holds the page of the game.
+        ram = bytes(cpu.mem_read(0, 0xa0000))
+        screen = ram.find(without_interlace(board.page))
+        self.assertGreater(screen, data)
+
+        # A lost link ends mode 4 and the module drops its page and colors. The
+        # game waits, then sends everything.
+        def colors():
+            """The last word with the palette and the background."""
+            return [word for op, word in board.words if op == 14 and word >= 0xc0][-1]
+
+        before = colors()
+        board.online = False
+        wait_for(lambda: cpu.mem_read(0x449, 1) == b'\x03')
+        board.advance(1000000)
+        self.assertEqual(cpu.mem_read(0x449, 1), b'\x03')
+        board.online = True
+        wait_for(lambda: board.page and any(board.page))
+        wait_for(lambda: cpu.mem_read(screen, 16000) == without_interlace(board.page))
+        self.assertEqual(colors(), before)
+        self.assertNotIn(b'B>', board.tx)
+
         board.keys.append(13)
-        before = board.frames
-        wait_for(lambda: board.frames > before)
+        frames = board.frames
+        wait_for(lambda: board.frames > frames)
         board.keys.append(0x1e)  # F10
         board.run_until(b'\r\nB>')
         self.assertIsNone(board.page)
-        self.assertEqual(board.cpu.mem_read(0x449, 1), b'\x03')
-        self.assertEqual(vectors, [board.cpu.mem_read(n*4, 4) for n in (8, 9, 0x60)])
+        self.assertEqual(cpu.mem_read(0x449, 1), b'\x03')
+        self.assertEqual(vectors, self.vectors())
         self.assertFalse(board.absent_accesses)
         self.assertFalse(any(op in (4, 7) for op, _ in board.requests))
         board.tx.clear()
         board.keys.extend(b'ver\r')
         board.run_until(VERSION)
+
+    def test_exit_when_the_display_stays_away(self):
+        vectors = self.start()
+        self.wait_for(lambda: self.board.rect, 4000, 37)    # in the middle of a packet
+        self.board.online = False
+        self.board.tx.clear()
+        self.board.run_until(b'\r\nB>', 200)
+        self.assertIn(b'Digger requires Smart IO graphics.', self.board.tx)
+        self.assertEqual(self.vectors(), vectors)
+        self.assertEqual(self.board.cpu.mem_read(0x449, 1), b'\x03')
+
+
+@unittest.skipUnless(DIGGER.exists(), 'build with make digger')
+class DirectDiggerTest(unittest.TestCase):
+    """Call single routines of the game with the adapter's page and no BIOS."""
+    CODE, DATA, RETURN = 0x1000, 0x18e7, 0xfff0
+    PAGE = CODE + 0x1900
+    PIXELS, MASKS, BUFFERS = 0x8000, 0x9000, 0xa000     # in the game's data segment, for the tests
+    PRESENT, LOOP, DRAW = 0x71e7, 0x88bd, 0x3d4e
+    CREATE, PLACE, REMOVE, MOVE, PICTURE = 0x675, 0x6d2, 0x6f4, 0x705, 0x725
+    UNCOVER, COVER, STAMP, CHARACTER, FILL = 0x770, 0x797, 0x7ce, 0x806, 0x44c
+
+    def setUp(self):
+        image = DIGGER.read_bytes()
+        entry = pc.root_entry(image, b'DIGGER  COM')
+        start, size = pc.first_sector(image, entry) * 512, struct.unpack_from('<I', image, entry + 28)[0]
+        self.rnd = random.Random(1)
+        self.cpu = cpu = Uc(UC_ARCH_X86, UC_MODE_16)
+        cpu.mem_map(0, 0x100000)
+        cpu.mem_write(self.CODE*16 + 0x100, image[start:start+size])
+        cpu.mem_write(self.CODE*16 + 2, b'\0\xa0')
+        self.mode, self.display, self.rectangles, self.clocks = 4, bytearray(16000), 0, 0
+        cpu.hook_add(UC_HOOK_INTR, self.interrupt)
+        cpu.hook_add(UC_HOOK_INSN, self.counter, aux1=UC_X86_INS_IN)
+        for register, value in ((UC_X86_REG_CS, self.CODE), (UC_X86_REG_DS, self.CODE), (UC_X86_REG_ES, self.CODE),
+                                (UC_X86_REG_SS, self.CODE), (UC_X86_REG_SP, 0xfffe), (UC_X86_REG_EFLAGS, 2)):
+            cpu.reg_write(register, value)
+        cpu.emu_start(self.CODE*16 + 0x100, self.CODE*16 + 0x104, count=100000)
+        self.assertEqual(cpu.reg_read(UC_X86_REG_IP), 0x104)
+        self.poke(0x618, 0x61a)                         # the numbers in reverse, sprites are drawn in this order
+        self.order = list(range(15, -1, -1))
+        self.poke(0x61a, *self.order)
+
+    def poke(self, offset, *words):
+        self.cpu.mem_write(self.DATA*16 + offset, struct.pack(f'<{len(words)}H', *words))
+
+    def page(self):
+        return bytes(self.cpu.mem_read(self.PAGE*16, 16000))
+
+    def elapse(self, clocks):
+        """Move the PIT and the BIOS ticks on."""
+        self.clocks += clocks
+        self.cpu.mem_write(0x46c, struct.pack('<I', self.clocks >> 16))
+
+    def counter(self, cpu, port, size, user):
+        self.assertEqual(port, 0x40)
+        self.high = not getattr(self, 'high', True)
+        if not self.high:
+            self.latched = -self.clocks & 0xffff
+        return self.latched >> 8 if self.high else self.latched & 255
+
+    def interrupt(self, cpu, number, user):
+        ax, flags = cpu.reg_read(UC_X86_REG_AX), cpu.reg_read(UC_X86_REG_EFLAGS) & ~0x41
+        if number == 0x16:                              # no key, nothing held
+            self.assertEqual(ax >> 8, 1)
+            self.elapse(500)
+            flags |= 0x40
+        else:
+            self.assertEqual(number, 0x10)
+            if ax >> 8 == 0x0f:
+                ax = 0x2800 | self.mode
+            else:
+                self.assertEqual(ax >> 8, 0x81)
+                rows, width, stride, target = (cpu.reg_read(r) for r in (
+                    UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DI, UC_X86_REG_DX))
+                self.assertTrue(rows and 0 < width <= 80 and target % 80 + width <= 80)
+                self.assertLessEqual(target + (rows-1)*80 + width, 16000)
+                source = cpu.reg_read(UC_X86_REG_DS)*16 + cpu.reg_read(UC_X86_REG_SI)
+                for y in range(rows):
+                    self.display[target+y*80:target+y*80+width] = cpu.mem_read(source + y*stride, width)
+                self.rectangles += 1
+        cpu.reg_write(UC_X86_REG_AX, ax)
+        cpu.reg_write(UC_X86_REG_EFLAGS, flags)
+
+    def call(self, offset, *words, stop=RETURN):
+        cpu, sp = self.cpu, 0xe000 - 2*len(words) - 2
+        self.poke(sp, self.RETURN, *words)
+        saved = {UC_X86_REG_BP: 0x3333, UC_X86_REG_DS: self.DATA, UC_X86_REG_ES: self.DATA}
+        for register, value in (*saved.items(), (UC_X86_REG_CS, self.CODE), (UC_X86_REG_SS, self.DATA),
+                                (UC_X86_REG_SP, sp), (UC_X86_REG_EFLAGS, 2)):
+            cpu.reg_write(register, value)
+        cpu.emu_start(self.CODE*16 + offset, self.CODE*16 + stop, count=5000000)
+        self.assertEqual(cpu.reg_read(UC_X86_REG_IP), stop)
+        self.assertEqual({r: cpu.reg_read(r) for r in saved}, saved)
+        self.assertFalse(cpu.reg_read(UC_X86_REG_EFLAGS) & 0x400)
+        return cpu.reg_read(UC_X86_REG_AX)
+
+    def picture(self, n, width, height):
+        """Random pixels and mask at the addresses that belong to number n."""
+        image, mask = self.PIXELS + n*96, self.MASKS + n*96
+        pixels, keep = self.rnd.randbytes(width*height), self.rnd.randbytes(width*height)
+        self.cpu.mem_write(self.DATA*16 + image, pixels)
+        self.cpu.mem_write(self.DATA*16 + mask, keep)
+        return image, mask, (width, height, pixels, keep)
+
+    @staticmethod
+    def stamp(page, x, y, picture):
+        width, height, pixels, keep = picture
+        for n in range(width*height):
+            at = (y + n//width)*80 + x//4 + n%width
+            if at < len(page):
+                page[at] = page[at] & keep[n] | pixels[n]
+
+    def test_sprites_and_changed_areas(self):
+        rnd, ground = self.rnd, bytearray(self.rnd.randbytes(16000))
+        self.cpu.mem_write(self.PAGE*16, bytes(ground))
+        self.display[:] = ground
+        shown, sizes = {}, {}
+        for n in range(16):
+            sizes[n] = (2, 7) if n == 15 else (4, 15)
+            image, mask, _ = self.picture(n, *sizes[n])
+            self.call(self.CREATE, n, image, mask, self.BUFFERS + n*64, *sizes[n], 0, 0)
+
+        def touching(x, y, width, height, but=None):
+            return sum(1 << n for n, (left, top, (wide, high, *_)) in shown.items()
+                       if n != but and left < x + width*4 and x < left + wide*4 and top < y + height and y < top + high)
+
+        def anywhere(width, height):                    # crowded, up to one row below the picture
+            return rnd.randrange(30)*4, rnd.randrange(201 - 60, 202 - height)
+
+        def expected():
+            page = bytearray(ground)
+            for n in self.order:
+                if n in shown:
+                    self.stamp(page, *shown[n])
+            return page
+
+        kinds = set()
+        for turn in range(600):
+            n = rnd.randrange(16)
+            kind = rnd.choice(('ground', 'text') if rnd.random() < .2 else ('remove', 'move', 'move', 'move'))
+            if kind == 'ground':                        # a tunnel or a bag's hole, 2 to 6 bytes wide
+                width, height = rnd.randrange(2, 7), rnd.randrange(1, 19)
+                x, y = anywhere(width, height)
+                image, mask, picture = self.picture(16, width, height)
+                self.call(self.UNCOVER, x, y, width, height)
+                self.call(self.STAMP, x, y, image, mask, width, height)
+                self.stamp(ground, x, y, picture)
+                self.call(self.COVER)
+            elif kind == 'text':                        # nothing moves up there
+                color, x, y = rnd.randrange(4), rnd.randrange(77)*4, rnd.randrange(100)
+                glyph = rnd.randbytes(36)
+                self.cpu.mem_write(self.DATA*16 + self.PIXELS + 2000, b'\3\x0c' + glyph)
+                self.call(self.CHARACTER, x + rnd.randrange(4), y, self.PIXELS + 2000, color)
+                self.stamp(ground, x, y, (3, 12, bytes(b & color*0x55 for b in glyph), bytes(36)))
+            elif kind == 'remove':
+                self.call(self.REMOVE, n) if n in shown else None
+                shown.pop(n, None)
+            else:
+                image, mask, picture = self.picture(n, *sizes[n]) if n not in shown or rnd.random() < .5 else (
+                    self.PIXELS + n*96, self.MASKS + n*96, shown[n][2])
+                x, y = anywhere(*sizes[n])
+                if n in shown and rnd.random() < .7:    # one step
+                    x = max(0, min(304, shown[n][0] + rnd.choice((-4, 0, 4))))
+                    y = max(0, min(201 - sizes[n][1], shown[n][1] + rnd.choice((-3, 0, 3))))
+                self.call(self.PICTURE, n, image, mask, *sizes[n], 0, 0)
+                kind = 'move' if n in shown else 'place'
+                hits = self.call(self.MOVE if n in shown else self.PLACE, n, x + rnd.randrange(4), y)
+                self.assertEqual(hits, touching(x, y, *sizes[n], n), (turn, kind))
+                shown[n] = x, y, picture
+            kinds.add(kind)
+            page = self.page()
+            self.assertTrue(page == expected(), (turn, kind))
+            if rnd.random() < .5:
+                self.call(self.PRESENT)
+                self.assertTrue(self.display == page, (turn, kind))
+        self.assertEqual(kinds, {'ground', 'text', 'remove', 'place', 'move'})
+        self.call(self.PRESENT)
+        self.rectangles = 0
+        self.call(self.PRESENT)                         # nothing has changed
+        self.assertEqual(self.rectangles, 0)
+
+    def test_more_areas_than_the_list_holds(self):
+        image, mask, picture = self.picture(16, 2, 3)
+        page = bytearray(16000)
+        for n in range(40):
+            x, y = n % 8 * 40, n // 8 * 40
+            self.call(self.STAMP, x, y, image, mask, 2, 3)
+            self.stamp(page, x, y, picture)
+        self.call(self.PRESENT)
+        self.assertEqual(self.display, page)
+        self.assertLessEqual(self.rectangles, 16)
+        self.call(self.FILL, 2)
+        self.call(self.PRESENT)
+        self.assertEqual(self.display, b'\xaa' * 16000)
+
+    def test_wall_and_emerald_checks(self):
+        page = self.rnd.randbytes(16000)
+        self.cpu.mem_write(self.PAGE*16, page)
+        for _ in range(200):
+            x, y = self.rnd.randrange(320), self.rnd.randrange(200)
+            self.assertEqual(self.call(0x55c7, x, y), page[y*80 + x//4])
+        self.cpu.mem_write(self.DATA*16 + 0x4009, b'\xff' + bytes(150) + b'\xff')
+        for player in 1, 2:
+            self.poke(0x40a0, player)
+            self.assertEqual(self.call(0x59b5), 0)
+            for field in 0, 1, 74, 149:
+                for value in 1, 2:
+                    self.cpu.mem_write(self.DATA*16 + 0x400a + field, bytes([value]))
+                    self.assertEqual(self.call(0x59b5) != 0, value == player)
+                self.cpu.mem_write(self.DATA*16 + 0x400a + field, b'\0')
+
+    def test_steps_start_every_eighth_of_a_second(self):
+        step, poll = 1193182 // 8, 501
+        self.elapse(12345678)
+        starts = []
+        # The loop of an animation runs up to the point where the game goes on.
+        for work in (0, 0, 50000, step - 2000, step + 60000, 10000, 10000, 5*step, 10000, step + 100000, 0, 0):
+            self.elapse(work)
+            self.call(self.LOOP, stop=self.DRAW)
+            starts.append(self.clocks)
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        for gap, wanted in zip(gaps, (step, step, step, step + 60000, step - 60000, step, 5*step, step,
+                                      step + 100000, step - 100000, step)):
+            self.assertAlmostEqual(gap, wanted, delta=2*poll)
