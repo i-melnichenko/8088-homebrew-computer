@@ -32,4 +32,5 @@ PC_SECTOR equ 8300h
 %include "pc/sd.inc"
 %include "pc/disk.inc"
 %include "pc/disk_transport.inc"
+%include "pc/system.inc"
 %include "pc/boot.inc"

@@ -312,9 +312,10 @@ keys:
     cmp ax, 5500h
     je .poll
     ; The runtime uses ordinary keyboard calls at INPUT and at the
-    ; "Press any key" prompt, never the editor's 5500h service.
-    cmp ah, 1
-    ja .chain
+    ; "Press any key" prompt, never the editor's 5500h service. On an XT
+    ; with an enhanced keyboard these are AH=10h and 11h.
+    test ah, 0EEh                   ; 00h, 01h, 10h or 11h
+    jnz .chain
     cmp byte [cs:output_pending], 0
     je .chain
     push ax

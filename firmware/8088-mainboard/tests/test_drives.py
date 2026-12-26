@@ -231,8 +231,7 @@ class DrivesTest(unittest.TestCase):
     def test_bios_count_status_cache_and_write_isolation(self):
         image = floppy('''
             int 11h
-            and ax, 00c1h
-            cmp ax, 0041h
+            cmp ax, 0261h           ; two drives, 80x25 color, COM1
             jne fail
             mov dl, 1
             mov ah, 8
@@ -242,6 +241,8 @@ class DrivesTest(unittest.TestCase):
             jne fail
             cmp cx, 4f12h
             jne fail
+            push ds                 ; ES:DI is an output
+            pop es
             mov bx, 1000h
             mov cx, 4f11h
             mov dx, 0100h
@@ -324,6 +325,69 @@ class DrivesTest(unittest.TestCase):
         b.keys.append(13)
         b.run_until(b'~', limit=12)
         self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (8, 0)])
+
+    def test_verify_reads_the_card_without_a_buffer(self):
+        image = floppy('''
+            xor bx, bx              ; ES:BX is no valid buffer
+            mov cx, 4f11h
+            mov dx, 0101h
+            mov ax, 0402h
+            int 13h
+            jc fail
+            cmp ax, 2
+            jne fail
+            mov ax, 0403h           ; past the last sector
+            int 13h
+            jnc fail
+            cmp ax, 0400h
+            jne fail
+            mov ax, 0e3fh
+            int 10h
+            xor ah, ah
+            int 16h
+            xor bx, bx
+            mov cx, 1
+            mov dx, 1
+            mov ax, 0401h
+            int 13h
+            jnc fail
+            cmp ax, 8000h
+            jne fail
+        ''')
+        b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (1, b'TEST.IMG')])
+        b.keys.append(13)
+        b.run_until(b'?', limit=12)
+        vectors = b.cpu.mem_read(0, 0x40)
+        b.packed = False                # the module refuses the next read
+        b.keys.append(13)
+        b.run_until(b'~', limit=12)
+        self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (8, 2878), (8, 2879), (8, 0)])
+        self.assertEqual(b.cpu.mem_read(0, 0x40), vectors)
+
+    def test_disk_table_is_restored_by_int19(self):
+        image = floppy('''
+            mov ah, 8
+            int 13h
+            jc fail
+            cmp di, [78h]
+            jne fail
+            mov ax, es
+            cmp ax, [7ah]
+            jne fail
+            cmp word [es:di+3], 1202h ; 512 bytes, 18 sectors
+            jne fail
+            cmp byte [0500h], 0a5h
+            je rebooted
+            mov byte [0500h], 0a5h
+            mov word [78h], 0522h   ; DOS uses its own copy
+            mov word [7ah], 0
+            int 19h
+            jmp fail
+        rebooted:
+        ''')
+        b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (0, b'')])
+        b.keys.append(13)
+        b.run_until(b'~', limit=15)
 
     def test_int19_reloads_a_after_reading_b(self):
         image = floppy('''

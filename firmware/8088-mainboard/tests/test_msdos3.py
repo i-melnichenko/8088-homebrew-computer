@@ -109,6 +109,21 @@ class MSDOS3Test(unittest.TestCase):
         self.assertIn(b'SUBDIRECTORY', reboot.command('TYPE TESTDIR\\INNER.TXT'))
         self.assertIn(VERSION, reboot.command('VER'))
 
+    def test_verified_writes_and_missing_printer(self):
+        session = DOSSession(IMAGE.read_bytes(), writable=True)
+        session.boot()
+        session.wait_output(b'\r\nA>')
+        self.assertIn(b'1 File(s) copied', session.command('COPY HELLO.TXT ONE.TXT /V'))
+        session.command('VERIFY ON')
+        self.assertNotIn(b'error', session.command('ECHO CHECKED>TWO.TXT'))
+        self.assertIn(b'CHECKED', session.command('TYPE TWO.TXT'))
+        self.assertEqual(file_bytes(session.image, b'ONE     TXT'),
+                         file_bytes(session.image, b'HELLO   TXT'))
+        failure = session.command('COPY HELLO.TXT PRN', marker=b'Fail?')
+        self.assertIn(b'Not ready error writing device PRN', failure)
+        self.assertNotIn(b'copied', session.command('A'))
+        self.assertFalse(session.board.absent_accesses)
+
     def test_smart_io_memory_and_copy_to_b(self):
         class IRQCard(KeyboardIRQ, CardBoard):
             pass

@@ -67,6 +67,8 @@ api_initialize:
     mov word [es:11h * 4], pc_equipment
     mov word [es:12h * 4], pc_memory
     mov word [es:13h * 4], pc_disk
+    mov word [es:15h * 4], pc_system
+    mov word [es:17h * 4], pc_printer
     mov word [es:19h * 4], pc_boot_interrupt
     mov word [es:1Ah * 4], pc_time
     mov word [es:1Bh * 4], pc_null_interrupt

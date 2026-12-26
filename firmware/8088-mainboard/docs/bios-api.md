@@ -30,6 +30,8 @@ physical 04F0, zero before boot, with signature B105h at 04F2.
 | F800..FBFF | Monitor scratch, debugger frame and private stack after OS boot |
 | FC00..FFFF | BIOS stack reservation |
 
+F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/DD/YY.
+
 ## PC/XT interrupts
 
 | INT | Function |
@@ -40,14 +42,17 @@ physical 04F0, zero before boot, with signature B105h at 04F2.
 | 0Ch | IRQ4 UART receive |
 | 0Fh | Spurious IRQ7 |
 | [10h](#int-10h--text-console) | Text and graphics |
-| 11h | Equipment word, after boot 0041h with Smart IO or 0001h with UART |
+| 11h | Equipment word, after boot 0261h with Smart IO or 0221h with UART: drives, 80×25 color text, COM1. INT 12h reports the RAM |
 | 12h | AX=conventional RAM in KiB |
 | [13h](#int-13h--virtual-floppy) | Virtual floppy |
 | [14h](#int-14h--serialterminal) | UART |
+| [15h](#int-15h--system-configuration) | AH=C0h returns the ROM configuration table |
 | [16h](#int-16h--keyboard) | Keyboard |
+| 17h | There is no printer port. Returns AH=01h, timeout |
 | 19h | Boot drive A at 0000:7C00 with DL=0, DS=ES=SS=0, SP=7C00, IF=1 |
 | 1Ah | AH=00h reads CX:DX ticks since midnight and AL rollovers, then clears the rollovers. AH=01h sets CX:DX below 1800B0h |
 | 1Bh, 1Ch | Ctrl+Break and timer hooks |
+| 1Eh | Pointer to the diskette parameters of a 1.44 MB drive, set by INT 19h |
 | [60h](#int-60h--board-services) | Board services |
 
 There is no RTC. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz, BIOS
@@ -130,7 +135,8 @@ Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cyl
 | 01h | DL=drive | Last status for this drive |
 | 02h | DL=drive, AL=1..18, CH=cylinder, CL=sector, DH=head, ES:BX=buffer | Read sectors, AL=count on success |
 | 03h | Same inputs as read | Write sectors, CF=1 and AH=03h on a protected image |
-| 08h | DL=drive | CH=79, CL=18, DH=1, DL=installed drive count, BL=4 |
+| 04h | Inputs as for 02h without ES:BX | Verify that the sectors can be read, AL=count on success. Sectors in the BIOS cache are not read again |
+| 08h | DL=drive | CH=79, CL=18, DH=1, DL=installed drive count, BL=4, ES:DI=diskette parameters |
 | 15h | DL=drive | AH=2 floppy with a change line on Smart IO, AH=1 without one on UART |
 | 16h | DL=drive | Change line status |
 
@@ -144,7 +150,7 @@ Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cyl
 | 20h | Write failure |
 | 80h | Drive missing, empty or unavailable, timeout |
 
-Transfers work only after OS boot. There is no disk-parameter table at ES:DI.
+Transfers work only after OS boot. The BIOS does not use the diskette parameters.
 
 AH=16h follows the PC/AT:
 
@@ -187,6 +193,22 @@ DX is port 0. Only AX changes.
 AH bit 7 reports a timeout. In terminal mode output goes through a 64-byte queue and
 AH is 60h on success, 80h on timeout. Raw receive is unavailable in framed modes. In
 keyboard-only mode boardctl does not show output.
+
+## INT 15h — system configuration
+
+AH=C0h returns CF=0, AH=00h and ES:BX=F000:E6F5. AL is preserved. The table
+stays at this address across disk boots. All other functions return CF=1 and
+AH=86h with ES:BX unchanged.
+
+| Offset | Value | Meaning |
+| --- | --- | --- |
+| 00h | 0008h (word) | Number of bytes after this word |
+| 02h | FEh | PC/XT model, also at F000:FFFE |
+| 03h | 00h | Submodel |
+| 04h | 00h | Initial BIOS revision for this interface |
+| 05h..09h | All zero | No optional features advertised |
+
+Use INT 11h and INT 12h for installed equipment and conventional memory.
 
 ## INT 16h — keyboard
 

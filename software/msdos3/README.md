@@ -84,6 +84,7 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 | `FORMAT` | Not supported by the BIOS. Copy `data.img` instead |
 | `FDISK` | No hard disk |
 | `MODE` | Writes to PC video RAM |
+| `PRINT`, `PRN` | No printer port, DOS reports `Not ready` |
 | `GWBASIC` | Text only. Ctrl+Break works at `INPUT`, not in a running program. For graphics use [QuickBASIC](programs/quickbasic/README.md) |
 
 Other programs that write to PC video RAM need an adapter. DOS leaves 556.8 KiB for

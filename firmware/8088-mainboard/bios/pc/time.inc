@@ -9,6 +9,11 @@ pc_equipment:
     mov [ss:bp - 2], ax
     jmp api_return
 
+; No printer port. Report a timeout, so that DOS does not lose the output.
+pc_printer:
+    mov ah, 1
+    iret
+
 pc_memory:
     API_ENTER
     xor ax, ax

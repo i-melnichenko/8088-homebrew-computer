@@ -87,6 +87,10 @@ ram_detected:
 ; 8088 reset vector at physical FFFF0h = EEPROM offset 7FF0h.
 times 7FF0h - ($ - $$) db 0FFh
     jmp ROM_SEGMENT:0000h
+    db '12/26/26'                    ; BIOS date at F000:FFF5
+
+times 7FFEh - ($ - $$) db 0FFh
+    db PC_MODEL_XT                   ; same model as INT 15h/AH=C0h
 
 ; Complete 32 KiB image for the 28C256 EEPROM.
 times 8000h - ($ - $$) db 0FFh

@@ -351,6 +351,16 @@ class PCBootTest(unittest.TestCase):
             jnc failed
             cmp ah, 3
             jne failed
+            mov ax, 0401h           ; verify without a buffer
+            mov cx, 1
+            xor dx, dx
+            int 13h
+            jc failed
+            cmp ax, 1
+            jne failed
+            int 11h
+            cmp ax, 0221h           ; one drive, 80x25 color, COM1
+            jne failed
             mov ax, 0201h
             mov cx, 5001h
             xor dx, dx
@@ -388,6 +398,84 @@ class PCBootTest(unittest.TestCase):
         session.boot()
         session.until()
         self.assertIn(b'DISK CHECK PASS',session.command('run check'))
+
+
+class PCIdentityTest(unittest.TestCase):
+    def test_system_configuration_in_rom(self):
+        helper = fw.FirmwareTest()
+        helper.board = fw.Board()
+        result = helper.run_api('''
+            mov ax, 2000h
+            mov es, ax
+            mov bx, 1234h
+            mov ax, 0c05ah
+            std
+            stc
+            int 15h
+            pushf
+            pop word [results]
+            cld
+            mov [results+2], ax
+            mov [results+4], es
+            mov [results+6], bx
+            mov si, bx
+            mov di, results+8
+            mov cx, 5
+        read_table:
+            mov ax, [es:si]
+            mov [di], ax
+            add si, 2
+            add di, 2
+            loop read_table
+        ''')
+        flags, ax, es, bx = struct.unpack('<4H', result[:8])
+        self.assertEqual(flags & 0x601, 0x600)  # CF cleared, IF and DF preserved
+        self.assertEqual((ax, es, bx), (0x005a, 0xf000, 0xe6f5))
+        self.assertEqual(result[8:18], bytes.fromhex('08 00 FE 00 00 00 00 00 00 00'))
+        self.assertEqual(result[10], fw.BIOS.read_bytes()[0x7ffe])
+
+    def test_unsupported_system_service_preserves_pointer(self):
+        helper = fw.FirmwareTest()
+        helper.board = fw.Board()
+        result = helper.run_api('''
+            mov ax, 2000h
+            mov es, ax
+            mov bx, 1234h
+            mov ax, 0c15ah         ; no extended BIOS data area
+            clc
+            int 15h
+            pushf
+            pop word [results]
+            mov [results+2], ax
+            mov [results+4], es
+            mov [results+6], bx
+        ''')
+        flags, ax, es, bx = struct.unpack('<4H', result[:8])
+        self.assertTrue(flags & 1)
+        self.assertEqual((ax, es, bx), (0x865a, 0x2000, 0x1234))
+
+    def test_model_date_and_missing_printer(self):
+        rom = fw.BIOS.read_bytes()
+        self.assertEqual(rom[0x7ff0:0x7ff5], b'\xea\0\0\0\xf8')
+        self.assertRegex(rom[0x7ff5:0x7ffd], rb'^[01]\d/[0-3]\d/\d\d$')
+        self.assertEqual(rom[0x7ffe], 0xfe)
+        helper = fw.FirmwareTest()
+        helper.board = fw.Board()
+        result = helper.run_api('''
+            mov ax, 0041h
+            xor dx, dx
+            stc
+            int 17h
+            pushf
+            pop word [results]
+            mov [results+2], ax
+            mov ah, 2
+            int 17h
+            mov [results+4], ax
+        ''')
+        flags, printed, status = struct.unpack('<3H', result[:6])
+        self.assertTrue(flags & 1)      # as on the PC only AH changes
+        self.assertEqual((printed, status), (0x141, 0x141))
 
 
 class PCTimeTest(unittest.TestCase):

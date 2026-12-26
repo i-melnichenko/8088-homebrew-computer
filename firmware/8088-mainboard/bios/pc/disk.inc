@@ -1,5 +1,5 @@
-; Floppy INT 13h subset: reset, status, CHS read/write, parameters, type and
-; change line.
+; Floppy INT 13h subset: reset, status, CHS read/write/verify, parameters, type
+; and change line.
 pc_disk:
     API_ENTER
     test dl, dl
@@ -18,6 +18,8 @@ pc_disk:
     cmp ah, 2
     je .transfer
     cmp ah, 3
+    je .transfer
+    cmp ah, 4
     je .transfer
     cmp ah, 8
     je .parameters
@@ -54,6 +56,8 @@ pc_disk:
     mov ah, 1
     mov [ss:bp - 8], ax
     mov byte [ss:bp - 4], 4     ; 1.44-MiB floppy
+    mov word [ss:bp - 12], pc_disk_table
+    mov [ss:bp - 16], cs
     xor ax, ax
     jmp .save_status
 .type:
@@ -139,6 +143,8 @@ pc_disk:
     je .buffer
     or di, SD_B_TAG            ; remains disjoint across the validated span
 .buffer:
+    cmp byte [ss:bp - 1], 4
+    je .check_change            ; verify has no buffer
     mov ax, si
     mov dx, 512
     mul dx
@@ -186,6 +192,7 @@ pc_disk:
     ja .bad_dest
 .valid_dest:
     pop bx
+.check_change:
     ; As on the AT, the first transfer after a change fails once. DOS then
     ; checks the disk before it writes buffers that belong to the old one.
     mov dl, [ss:bp - 8]
@@ -197,6 +204,8 @@ pc_disk:
     je .write_sector
     call pc_read_sector
     jc .transfer_error
+    cmp byte [ss:bp - 1], 4
+    je .sector_done
     push ds
     push es
     push si
@@ -277,6 +286,15 @@ pc_disk:
     RUNTIME_LEAVE
     mov [ss:bp - 2], ax
     jmp api_board_ok
+
+; INT 1Eh and ES:DI of AH=08h: the parameters of a 1.44-MB drive. DOS copies them.
+pc_disk_table:
+    db 0DFh, 02h                ; step rate, head unload and load times
+    db 25h                      ; motor off delay in ticks
+    db 2, 18                    ; 512 bytes, sectors per track
+    db 1Bh, 0FFh, 6Ch           ; gap, data length, gap for formatting
+    db 0F6h                     ; fill byte
+    db 0Fh, 8                   ; head settle time, motor start time
 
 ; DL=installed drive. CF=1: AH=80h without a disk, or AH=06h once after a
 ; change. The change stays pending while the drive is empty. Clobbers AH.

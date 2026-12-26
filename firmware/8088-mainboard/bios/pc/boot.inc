@@ -39,7 +39,7 @@ pc_boot:
     call pc_text_clear
     RUNTIME_ENTER
     mov byte [es:PC_MODE], 1
-    mov bx, 0001h                  ; UART A only
+    mov bx, 0221h                  ; COM1, 80x25 color text, UART A only
     cmp byte [es:PC_SD], 0
     je .disk_ready
     or bl, 40h                     ; two microSD drives, even if B is empty
@@ -50,6 +50,8 @@ pc_boot:
     xor ax, ax
     mov ds, ax
     mov [0410h], bx
+    mov word [1Eh * 4], pc_disk_table ; DOS leaves its own copy here
+    mov [1Eh * 4 + 2], cs
     mov ax, cs
     mov ds, ax
     call runtime_enable
