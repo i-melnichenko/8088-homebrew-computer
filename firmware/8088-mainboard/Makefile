@@ -5,6 +5,8 @@ BIOS_VERSION ?= dev
 
 BUILD_DIR := build
 SOFTWARE_DIR := ../../software
+PRIVATE_DIR ?= ../../private
+ORIGINALS_DIR := $(PRIVATE_DIR)/originals
 PROGRAMS_DIR := $(SOFTWARE_DIR)/home8088/programs
 SMART_IO_DIR := $(PROGRAMS_DIR)/smart-io
 HOME8088_APPS := $(addprefix $(BUILD_DIR)/,city.com timer.com terminal.com video.com)
@@ -98,11 +100,12 @@ $(BUILD_DIR)/video.com: $(SMART_IO_DIR)/video.asm | $(BUILD_DIR)
 # The DOS system disk is independent of the optional disks for drive B.
 .PHONY: quickbasic test-quickbasic games digger pop zork test-dos-drives test-dos-games
 
-MSDOS3_DISK ?= disks/MSDOS331-1440K.json
+MSDOS3_DISK ?= $(ORIGINALS_DIR)/msdos331/MSDOS331-1440K.json
+MSDOS_BUILDER = python3 scripts/make-msdos-image.py --originals-dir "$(ORIGINALS_DIR)" --build-dir "$(BUILD_DIR)"
 SMARTIO_DIR := $(SOFTWARE_DIR)/msdos3/programs/smartio
 .PHONY: msdos3 test-msdos3
 msdos3: $(addprefix $(BUILD_DIR)/,msdos3-boot.bin doshello3.com smartio.com)
-	python3 scripts/make-msdos-image.py --msdos3 "$(MSDOS3_DISK)"
+	$(MSDOS_BUILDER) --msdos3 "$(MSDOS3_DISK)"
 
 $(BUILD_DIR)/msdos3-boot.bin: $(SOFTWARE_DIR)/msdos3/boot.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
@@ -115,12 +118,12 @@ test-msdos3: msdos3 test-emulator
 		-e PYTHONPATH=tests $(EMULATOR_IMAGE) python -m unittest -v test_msdos3 test_smartio
 
 quickbasic: $(BUILD_DIR)/msdos3-boot.bin
-	python3 scripts/make-msdos-image.py --quickbasic
+	$(MSDOS_BUILDER) --quickbasic
 
 games: digger pop zork
 
 digger pop zork: $(BUILD_DIR)/msdos3-boot.bin
-	python3 scripts/make-msdos-image.py --game $@
+	$(MSDOS_BUILDER) --game $@
 
 # The emulator writes to private copies of both disks in RAM.
 test-quickbasic: msdos3 quickbasic test-emulator
@@ -139,7 +142,7 @@ $(BUILD_DIR)/doshello3.com: $(SOFTWARE_DIR)/msdos3/programs/hello/main.asm | $(B
 	$(NASM) -f bin -o $@ $<
 
 # QNX is optional. Only the board adapter is built in the test container.
-QNX_IMAGE ?= disks/qnx221-original.img
+QNX_IMAGE ?= $(ORIGINALS_DIR)/qnx221/qnx221-original.img
 .PHONY: qnx test-qnx
 qnx: $(BUILD_DIR)/qnx-io.bin
 	python3 scripts/make-qnx-image.py "$(QNX_IMAGE)" $< $(BUILD_DIR)/qnx221.img

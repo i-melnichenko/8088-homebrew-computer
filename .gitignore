@@ -6,16 +6,11 @@
 */**/*_drc_violations.json
 firmware/*/*.bin
 firmware/8088-mainboard/build/
-firmware/8088-mainboard/disks/
-*/**/*_drc_violations.json
 /tools/boardctl/boardctl
 
 # Python emulator and disk-image builder caches
 __pycache__/
 *.pyc
 
-# Locally supplied DOS programs and games
-/software/msdos3/programs/nc/original/
-/software/msdos3/programs/quickbasic/original/
-/software/msdos3/programs/digger/original/
-/software/msdos3/programs/pop/original/
+# Original media, writable disks and backups
+/private/

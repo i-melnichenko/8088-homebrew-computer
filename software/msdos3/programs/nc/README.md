@@ -2,7 +2,7 @@
 
 ![Norton Commander on the emulated Smart IO TFT after copying HELLO.TXT from A to B](../../../../docs/renders/msdos-nc.png)
 
-Place the English `NC.EXE` (97,634 bytes) in `software/msdos3/programs/nc/original/` and
+Place the English `NC.EXE` (97,634 bytes) in `private/originals/nc/` and
 build the [system disk](../../README.md#build). The builder checks its SHA-256 and skips
 NC if the file is missing.
 

@@ -1,7 +1,7 @@
 # Prince of Persia 1.3
 
 Place `PRINCE.EXE` and the `.DAT` files of the DOS 1.3 release in
-`software/msdos3/programs/pop/original/`, then
+`private/originals/pop/`, then
 [build and mount](../../README.md#programs-on-b) `pop.img`. It needs the Smart IO TFT and a
 BLE keyboard for held keys.
 

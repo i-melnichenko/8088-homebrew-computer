@@ -6,7 +6,7 @@ CPU 8086
 ORG 100h
 
 %macro original_to 1
-    incbin "DIGGER.COM", ($-$$), (%1 - 100h - ($-$$))
+    incbin ORIGINAL, ($-$$), (%1 - 100h - ($-$$))
 %endmacro
 
 ; The picture is in conventional RAM, two bits per pixel. Unlike in a CGA

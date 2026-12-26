@@ -1,7 +1,7 @@
 # Digger
 
 Place `DIGGER.COM` (57,412 bytes) and `DIGGER.TXT` in
-`software/msdos3/programs/digger/original/`, then
+`private/originals/digger/`, then
 [build and mount](../../README.md#programs-on-b) `digger.img`. Start it with `DIGGER`.
 It needs the Smart IO TFT and a BLE keyboard for held keys.
 

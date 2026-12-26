@@ -14,7 +14,7 @@ driver_segment equ 0CC80h       ; in the load module
 lib equ $$ + header + driver_segment
 game equ $$ + header            ; segment of the game logic
 %macro original_to 1
-    incbin "PRINCE.EXE", ($-$$), (header + %1 - ($-$$))
+    incbin ORIGINAL, ($-$$), (header + %1 - ($-$$))
 %endmacro
 
 keys equ 299Eh                  ; make/break table, indexed by XT scan code
@@ -1100,7 +1100,7 @@ add_changed:
     push ax
     retf
 
-%include "../vga.inc"
+%include "vga.inc"
 %if ($-$$) > header+129DEh
     %error adapter overlaps the VGA driver
 %endif
@@ -1197,6 +1197,6 @@ choose_video:
     jmp short cga_allocate
 .switches: dw 3EEh, 3F3h, 3F7h, 3FBh, 3FFh, 403h, 407h, 0 ; mcga vga tga ega cga hga herc
 
-%include "../cga.inc"
+%include "cga.inc"
 
-incbin "PRINCE.EXE", ($-$$)
+incbin ORIGINAL, ($-$$)

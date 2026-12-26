@@ -1,7 +1,7 @@
 # Microsoft QuickBASIC 4.5
 
 Copy these files of the English 1988 release to
-`software/msdos3/programs/quickbasic/original/`, with uppercase names. The
+`private/originals/quickbasic/`, with uppercase names. The
 [builder](build.py) checks them against [SHA256SUMS](SHA256SUMS).
 
 ```text

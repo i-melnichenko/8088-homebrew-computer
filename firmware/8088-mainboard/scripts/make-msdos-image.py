@@ -22,17 +22,17 @@ def load_module(name, path):
 fat12 = load_module('fat12_image', ROOT/'scripts/make-os-image.py')
 
 
-def zork_files(build_dir):
+def zork_files(build_dir, _source):
     return load_module('msdos_zork', PROGRAMS/'zork/build.py').build_files(build_dir)
 
 
-def quickbasic_files(build_dir):
-    return load_module('msdos_quickbasic', PROGRAMS/'quickbasic/build.py').build_files(build_dir)
+def quickbasic_files(build_dir, source):
+    module = load_module('msdos_quickbasic', PROGRAMS/'quickbasic/build.py')
+    return module.build_files(build_dir, source)
 
 
-def commander_files(build_dir):
+def commander_files(build_dir, binary):
     source = PROGRAMS/'nc'
-    binary = source/'original/NC.EXE'
     if not binary.exists():
         return []
     original = binary.read_bytes()
@@ -45,30 +45,33 @@ def commander_files(build_dir):
             ('NC.INI', (source/'NC.INI').read_bytes())]
 
 
-def digger_files(build_dir):
-    source = PROGRAMS/'digger/original'
+def assemble_game(binary, target):
+    # INCBIN searches the working directory before -I. Pin it to the file we checked.
+    adapter = PROGRAMS/binary.parent.name
+    subprocess.run(['nasm', '-f', 'bin', '-D', f'ORIGINAL="{binary.resolve()}"',
+                    '-o', target.resolve(), 'smart.asm'], cwd=adapter, check=True)
+
+
+def digger_files(build_dir, source):
     binary = source/'DIGGER.COM'
     # smart.asm replaces hardware entry points at fixed offsets. Never
     # run a different edition's raw-sector routines on the DOS floppy.
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     if digest != 'f3b0dd041b737b4f19ad789b7c680a9881b94d3a273c7eeac4aafb0dc812de84':
         raise ValueError('unsupported DIGGER.COM revision for Smart IO')
-    target = build_dir.resolve()/'digger.com'
-    subprocess.run(['nasm', '-f', 'bin', '-o', str(target), '../smart.asm'],
-                   cwd=source, check=True)
+    target = build_dir/'digger.com'
+    assemble_game(binary, target)
     return [('DIGGER.COM', target.read_bytes()), ('DIGGER.TXT', (source/'DIGGER.TXT').read_bytes())]
 
 
-def prince_files(build_dir):
-    source = PROGRAMS/'pop/original'
+def prince_files(build_dir, source):
     binary = source/'PRINCE.EXE'
     original = binary.read_bytes()
     digest = hashlib.sha256(original).hexdigest()
     if digest != '1315bbf282c85a5d014ff4ef24b3a015f639a503044b43abe17fe0a33e55341d':
         raise ValueError('unsupported PRINCE.EXE revision for Smart IO (expected DOS 1.3)')
-    target = build_dir.resolve()/'prince.exe'
-    subprocess.run(['nasm', '-f', 'bin', '-o', str(target), '../smart.asm'],
-                   cwd=source, check=True)
+    target = build_dir/'prince.exe'
+    assemble_game(binary, target)
     patched = target.read_bytes()
     # DOS adds the load segment to each of these words at EXEC time.
     count, paragraphs = struct.unpack_from('<HH', original, 6)
@@ -164,6 +167,7 @@ def main():
     mode.add_argument('--msdos3', type=Path, metavar='DISK', help='MS-DOS 3.31 disk, raw or in PCjs JSON')
     mode.add_argument('--game', choices=GAMES, help='build only this game disk for B:')
     mode.add_argument('--quickbasic', action='store_true', help='build the QuickBASIC disk for B:')
+    parser.add_argument('--originals-dir', type=Path, default=ROOT.parents[1]/'private/originals')
     parser.add_argument('--build-dir', type=Path, default=ROOT/'build')
     args = parser.parse_args()
     build_dir = args.build_dir
@@ -175,7 +179,7 @@ def main():
             serial, label, get_files = GAMES[args.game]
         target = build_dir/((args.game or 'qb45') + '.img')
         try:
-            files = get_files(build_dir)
+            files = get_files(build_dir, args.originals_dir/(args.game or 'quickbasic'))
         except FileNotFoundError as error:
             parser.error(f'{target}: missing {error.filename}')
         except ValueError as error:
@@ -185,9 +189,10 @@ def main():
         return
 
     target = build_dir/'msdos331.img'
+    nc_exe = args.originals_dir/'nc/NC.EXE'
     try:
         hello = (build_dir/'doshello3.com').read_bytes()
-        utilities = commander_files(build_dir)
+        utilities = commander_files(build_dir, nc_exe)
         smartio = (build_dir/'smartio.com').read_bytes()
         image = build_msdos3(boot, args.msdos3, hello, smartio, utilities)
     except FileNotFoundError as error:
@@ -207,7 +212,7 @@ def main():
     if utilities:
         print('Included Norton Commander 2.00 for Smart IO (run NC)')
     else:
-        print(f'Skipping Norton Commander: no {PROGRAMS}/nc/original/NC.EXE')
+        print(f'Skipping Norton Commander: no {nc_exe}')
 
 
 if __name__ == '__main__':

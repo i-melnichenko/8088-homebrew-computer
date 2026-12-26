@@ -12,3 +12,27 @@ to its `build/` directory.
 All use the same BIOS and need a working PIC and PIT. Boot from
 [microSD](../firmware/smart-io-module/README.md#microsd) or with
 [boardctl](../tools/boardctl/README.md#boot-a-disk-image) over UART. Only MS-DOS uses drive B.
+
+## Private files
+
+Git ignores `private/` at the repository root. Create only the directories you use.
+HOME8088 and the standard emulator tests work without it.
+
+| Software | Directory under `private/originals/` | Files to supply |
+| --- | --- | --- |
+| [MS-DOS 3.31](msdos3/README.md#build) | `msdos331/` | `MSDOS331-1440K.json` |
+| [QNX 2.21](qnx/README.md#build) | `qnx221/` | `qnx221-original.img` |
+| [Norton Commander 2.00](msdos3/programs/nc/README.md) | `nc/` | Optional `NC.EXE` |
+| [QuickBASIC 4.5](msdos3/programs/quickbasic/README.md) | `quickbasic/` | 12 distribution files |
+| [Digger](msdos3/programs/digger/README.md) | `digger/` | `DIGGER.COM`, `DIGGER.TXT` |
+| [Prince of Persia 1.3](msdos3/programs/pop/README.md) | `pop/` | `PRINCE.EXE`, `*.DAT` |
+
+The builders only read the originals. To keep them outside the checkout, pass
+`PRIVATE_DIR=/absolute/path` to make, with `originals/` inside that directory.
+
+Keep writable images in `private/disks/`. A rebuild can replace images in
+`firmware/8088-mainboard/build/` and `make clean` removes that entire directory.
+
+Store backups in `private/backups/sd/`, `private/backups/eeprom/` or
+`private/backups/disks/`. Keep another copy of important files outside the checkout
+because `git clean -fdx` also removes ignored files.

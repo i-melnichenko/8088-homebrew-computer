@@ -24,14 +24,14 @@ def adapt_runtime(data, display):
     data[display] = 0xeb    # JNZ -> JMP
 
 
-def build_files(build_dir):
+def build_files(build_dir, source):
     target = build_dir/'qb.com'
     subprocess.run(['nasm', '-f', 'bin', '-I', str(HERE.parent) + '/',
                     '-o', target, HERE/'smart.asm'], check=True)
     files = [('QB.COM', target.read_bytes())]
     for line in (HERE/'SHA256SUMS').read_text().splitlines():
         digest, name = line.split()
-        path = HERE/'original'/name
+        path = source/name
         data = bytearray(path.read_bytes())
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f'{path}: expected English QuickBASIC 4.5 (1988)')

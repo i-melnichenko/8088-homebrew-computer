@@ -9,20 +9,27 @@ Supply the original 1993 **QNX 2.21 for AT and PS2**
 [builder](../../firmware/8088-mainboard/scripts/make-qnx-image.py) accepts only SHA-256
 `9855e70e5f3ada86ca01e1994890615da94e44bbde3612e4a7ed215811cb5591`.
 
-```sh
-make -C firmware/8088-mainboard bios qnx QNX_IMAGE=/absolute/path/to/qnx.img
-```
+Place the image at `private/originals/qnx221/qnx221-original.img` and build from the
+repository root. Use `QNX_IMAGE=/absolute/path/to/qnx.img` to select another location.
 
-The default path is `firmware/8088-mainboard/disks/qnx221-original.img`. The result is
-`build/qnx221.img`.
+```sh
+make -C firmware/8088-mainboard bios qnx
+```
 
 ## Boot
 
 [Boot the image](../README.md) and log in as `qnx`. Over UART the progress dots can take
 several minutes. `The system date is not defined` is expected without an RTC.
 
-QNX writes to the image. For UART use a copy under `firmware/8088-mainboard/disks/` or
-`--disk-readonly`.
+QNX writes to the image. For UART use `--disk-readonly` or create a working copy.
+`cp -n` keeps an existing copy when you rebuild.
+
+```sh
+mkdir -p private/disks
+cp -n firmware/8088-mainboard/build/qnx221.img private/disks/
+tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
+  --disk private/disks/qnx221.img --boot
+```
 
 ## Adapter and limits
 

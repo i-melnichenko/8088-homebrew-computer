@@ -8,8 +8,8 @@ The [PCjs disk](https://www.pcjs.org/software/pcx86/sys/dos/microsoft/3.31/) of 
 is not part of this repository. Download it and build from the repository root:
 
 ```sh
-mkdir -p firmware/8088-mainboard/disks
-curl -fo firmware/8088-mainboard/disks/MSDOS331-1440K.json \
+mkdir -p private/originals/msdos331
+curl -fo private/originals/msdos331/MSDOS331-1440K.json \
   https://diskettes.pcjs.org/pcx86/sys/dos/microsoft/3.31/MSDOS331-1440K.json
 make -C firmware/8088-mainboard bios msdos3
 ```
@@ -34,16 +34,17 @@ then choose **Boot**.
 **UART:** drive A only, from a working copy:
 
 ```sh
-cp -n firmware/8088-mainboard/build/msdos331.img firmware/8088-mainboard/disks/
+mkdir -p private/disks
+cp -n firmware/8088-mainboard/build/msdos331.img private/disks/
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
-  --disk firmware/8088-mainboard/disks/msdos331.img --boot
+  --disk private/disks/msdos331.img --boot
 ```
 
 ## Programs on B
 
 Build with `make -C firmware/8088-mainboard TARGET`, copy the image to the card, select it
 for **Drive B** and boot. Enter `B:`, then the command. Read/write access is needed to save.
-A build replaces its image, so back up your files first.
+Before replacing a writable image, [back it up](../README.md#private-files).
 
 | Program | Target | Image | Command |
 | --- | --- | --- | --- |

@@ -15,7 +15,8 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | `make msdos3`, `quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS](../../software/msdos3/README.md) and [QNX](../../software/qnx/README.md) images |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-`make clean` removes `build/`. Keep working disk images in `disks/`, which git ignores.
+`make clean` removes `build/`. Keep writable images in `private/disks/` at the repository
+root. See [Private files](../../software/README.md#private-files) for originals and backups.
 
 ## Hardware
 
