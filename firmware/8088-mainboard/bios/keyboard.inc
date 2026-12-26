@@ -78,6 +78,25 @@ keyboard_menu_step:
     call keyboard_take
     jc .nothing
     mov bl, [es:MENU_PAGE]
+    cmp bl, PAGE_POST
+    jne .normal
+    cmp byte [es:VIDEO_ACTIVE], 0
+    je .headless
+    cmp ax, 3C00h                   ; F2, PC extended key via Smart IO or UART
+    je .setup
+    cmp ax, 5300h                   ; Del
+    je .setup
+    cmp byte [es:POST_PASSED], 1
+    jne .nothing
+    jmp boot_drive_a
+.setup:
+    mov al, PAGE_MENU
+    jmp boot_page
+.headless:
+    ; Preserve normal UART/keyboard navigation without a local display.
+    mov byte [es:MENU_PAGE], PAGE_MENU
+    mov byte [es:MENU_DIRTY], 1
+.normal:
     cmp al, 0Dh
     je .enter
     cmp al, 1Bh

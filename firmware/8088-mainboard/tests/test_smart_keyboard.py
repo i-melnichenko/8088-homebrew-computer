@@ -195,10 +195,12 @@ class SmartTest(fw.FirmwareTest):
 
 class VideoBoard(SmartBoard):
     """Model the F5 extension with delayed U8 and independently decoded words."""
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, wait_for_menu=True, **kwargs):
         self.words = []
         self.pending = None
+        self.wait_for_menu = wait_for_menu
         super().__init__(*args, **kwargs)
+        self.wait_for_menu = False
 
     def output(self, cpu, port, size, value, user):
         if port != 0xc0 or not self.online:
@@ -215,6 +217,10 @@ class VideoBoard(SmartBoard):
             self.words.append((self.pending >> 4, (self.pending & 15)*16 + (value & 15)))
             self.pending, self.next_cmd = None, 0x60
             reply = 0xd5
+            # Menu fixtures press F2 after the complete POST frame, pass or fail.
+            if self.wait_for_menu and self.words[-1] == (14, 0x58) and 'F2 or DEL' in self.tft()[23]:
+                self.keys.append(0x13)
+                self.wait_for_menu = False
         elif self.mode == 'video' and value in (0x60, 0x61):
             assert self.pending is None and self.next_cmd == value
             self.next_cmd ^= 1
@@ -657,16 +663,19 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertTrue(page[0].startswith(' MEMORY TEST') and page[0].endswith(' RUNNING'))
         self.assertEqual(b.screen()[0], 'MEMORY TEST'.ljust(20))
         self.assertEqual(b.colors[38], 0x1e)
-        self.assertEqual(page[2].split(), ['Installed', 'RAM', '640', 'KiB'])
-        self.assertTrue(page[4].endswith('0,1,2,3,4'))
-        self.assertEqual(page[7], ' PROGRESS ' + '─'*29)
-        self.assertEqual(b.colors[7*40+1], 0x70)
-        self.assertEqual(b.colors[7*40+38], 0x78)
-        self.assertEqual(page[16], ' RESULTS ' + '─'*30)
-        self.assertEqual(page[9], ' ' + '░'*33 + '   0%')
-        self.assertEqual(page[11].split(), ['Pass','1','/','10','Write','00'])
-        self.assertRegex(page[13], r' Bank 0 +[0-9A-F]{4}0 - [0-9A-F]{4}F$')
-        self.assertEqual(page[18].split(), ['Checks','passed','0'])
+        self.assertEqual(page[2].split(), ['Pass','1','/','10','Write','00'])
+        self.assertRegex(page[4], r' Bank 0 +[0-9A-F]{4}0 - [0-9A-F]{4}F$')
+        self.assertEqual(page[7], ' RAM MAP ' + '─'*14 + ' 16 KiB per cell')
+        self.assertEqual(b.colors[7*40+9], 0x78)
+        self.assertEqual(b.colors[7*40+38], 0x70)
+        for bank in range(5):
+            row = 9 + 2*bank
+            self.assertEqual(page[row][:7], f' {bank*2}0000 ')
+            self.assertEqual(page[row][11:], ' ░░░'*7)
+            self.assertEqual(b.colors[row*40+8], 0x71)
+        self.assertIn('▒', page[9][8:11])
+        self.assertEqual(page[19].split(), ['RAM','640','KiB','░'*20,'0%'])
+        self.assertEqual(page[21].split(), ['Passed','0','Errors','0'])
         self.assertEqual(page[24].strip(), 'Esc Stop test')
         self.assertEqual(len(page[24]), 39)
         self.assertEqual(b.transact(fw.PING), b'\0')
@@ -684,17 +693,62 @@ class MonitorVideoTest(unittest.TestCase):
         b.cpu.mem_write(0x8698, struct.pack('<I', 2*2*131072))
         b.advance(380000)
         page = b.tft()
-        self.assertEqual(page[2].split(), ['Installed', 'RAM', '256', 'KiB'])
-        self.assertEqual(page[4].split(), ['Memory', 'banks', '0,1'])
-        self.assertEqual(page[9], ' ' + '█'*13 + '░'*20 + '  40%')
-        self.assertEqual(page[11].split(), ['Pass','5','/','10','Write','55'])
-        self.assertEqual(page[18].split(), ['Checks','passed','524,288'])
+        self.assertEqual(page[2].split(), ['Pass','5','/','10','Write','55'])
+        self.assertEqual(page[11], ' 20000 ' + ' ░░░'*8)
+        self.assertFalse(any(page[12:19]))
+        self.assertEqual(page[19].split(), ['RAM','256','KiB','█'*8+'░'*12,'40%'])
+        self.assertEqual(page[21].split(), ['Passed','524,288','Errors','0'])
         self.assertEqual(b.transact(fw.RAM_TEST, b'\2')[1], 3)
         b.advance(350000)
         page = b.tft()
         self.assertTrue(page[0].endswith(' STOPPED'))
-        self.assertTrue(page[9].endswith('40%'))
+        self.assertTrue(page[19].endswith('40%'))
+        self.assertIn('▒', page[9])
+        self.assertFalse(any(page[12:19]))
         self.assertEqual(page[24].strip(), 'Esc Back')
+
+    def test_memory_map_verification_and_fault_history(self):
+        b = VideoBoard()
+        b.transact(fw.RAM_TEST, b'\1\xa5')
+
+        def resume(phase, address):
+            b.cpu.mem_write(0x8680, struct.pack('<HB', address & 65535, phase))
+            b.cpu.mem_write(0x8762, bytes([address >> 16]))
+            b.cpu.mem_write(0x8768, struct.pack('<I', (phase*655360 + address)//16))
+
+        # In a verify pass only fully checked cells turn green.
+        b.cpu.mem_write(0x49000, b'\x55'*0x7000)
+        resume(5, 0x49000)
+        b.advance(500000)
+        page = b.tft()
+        self.assertIn('Verify 55', page[2])
+        self.assertEqual(page[13], ' 40000 ' + ' ███'*8)
+        self.assertEqual(b.colors[11*40+38], 0x72)
+        self.assertEqual(b.colors[13*40+8], 0x72)
+        self.assertEqual(b.colors[13*40+12], 0x72)
+        self.assertEqual(b.colors[13*40+36], 0x71)
+        self.assertEqual(b.colors[15*40+8], 0x71)
+
+        # Mismatches either side of a 16 KiB boundary survive the next write.
+        b.cpu.mem_write(0x53ff0, b'\x55'*15 + b'\xaa\xaa' + b'\x55'*0x8000)
+        resume(5, 0x53ff0)
+        b.advance(500000)
+        resume(6, 0)
+        b.advance(500000)
+        page = b.tft()
+        self.assertIn('Write AA', page[2])
+        self.assertEqual(page[13], ' 40000 ' + ' ░░░'*4 + ' █!█'*2 + ' ░░░'*2)
+        self.assertIn('53FFF: got AA, not 55', page[23])
+        self.assertEqual(b.colors[13*40+24], 0x74)
+        self.assertEqual(b.colors[13*40+28], 0x74)
+        self.assertEqual(b.colors[13*40+32], 0x71)
+        b.transact(fw.RAM_TEST, b'\2')
+        b.advance(400000)
+        self.assertEqual(b.tft()[13], page[13])
+        b.transact(fw.RAM_TEST, b'\1\xa5')
+        b.advance(500000)
+        self.assertEqual(b.tft()[13], ' 40000 ' + ' ░░░'*8)
+        self.assertFalse(b.tft()[23])
 
     def test_running_memory_error_stays_visible(self):
         b = VideoBoard()
@@ -707,8 +761,10 @@ class MonitorVideoTest(unittest.TestCase):
         b.advance(900000)
         page = b.tft()
         self.assertTrue(page[0].endswith(' RUNNING'))
-        self.assertEqual(page[22].split(), ['First', 'error', '20000:', 'got', '00,', 'not', 'FF'])
-        self.assertEqual((b.colors[20*40+38], b.colors[22*40+38]), (0x74, 0x74))
+        self.assertEqual(page[11][8:11], '█!█')
+        self.assertEqual(b.colors[11*40+8:11*40+11], bytes([0x74])*3)
+        self.assertEqual(page[23].split(), ['First', 'error', '20000:', 'got', '00,', 'not', 'FF'])
+        self.assertEqual((b.colors[21*40+38], b.colors[23*40+38]), (0x74, 0x74))
         b.keys.append(27)
         b.advance(400000)
         self.assertIn('► Boot', b.tft()[2])
@@ -731,18 +787,23 @@ class MonitorVideoTest(unittest.TestCase):
                 page = b.tft()
                 self.assertTrue(page[0].endswith(' FAIL' if fail else ' PASS'))
                 self.assertEqual(b.colors[33:40], b'\x1f' + bytes([0x4f if fail else 0x2f])*6)
-                self.assertNotIn('█', ''.join(page))
                 self.assertNotIn('Verify address pattern', ''.join(page))
-                self.assertEqual(page[9].split(), ['Checks','passed','3,276,798' if fail else '3,276,800'])
-                self.assertEqual(page[11].split(), ['Errors','2' if fail else '0'])
-                self.assertEqual(b.colors[11*40+38], 0x74 if fail else 0x71)
-                details = [line.split() for line in page[14:21:2]]
+                self.assertEqual(page[2].split(), ['Checks','passed','3,276,798' if fail else '3,276,800'])
+                self.assertEqual(page[4].split(), ['Errors','2' if fail else '0'])
+                self.assertEqual(b.colors[4*40+38], 0x74 if fail else 0x71)
+                self.assertTrue(page[19].endswith('█'*20 + ' 100%'))
+                for row in range(9, 18, 2):
+                    for col in range(8, 39, 4):
+                        bad = fail and (row, col) == (17, 36)
+                        self.assertEqual(page[row][col:col+3], '█!█' if bad else '███')
+                        pos = 40*row + col
+                        self.assertEqual(b.colors[pos:pos+3], bytes([0x74 if bad else 0x72])*3)
                 if fail:
-                    self.assertEqual(page[14], ' FIRST ERROR ' + '─'*26)
-                    self.assertEqual(details[1:], [['Address','9FFF4'], ['Expected','02'], ['Got','AB']])
-                    self.assertEqual(b.colors[20*40+38], 0x74)
+                    self.assertEqual(page[21], ' FIRST ERROR ' + '─'*26)
+                    self.assertEqual(page[23].split(), ['Address','9FFF4:', 'got','AB,','not','02'])
+                    self.assertEqual(b.colors[23*40+38], 0x74)
                 else:
-                    self.assertFalse(any(details))
+                    self.assertFalse(any(page[20:24]))
                 self.assertEqual(page[24].strip(), 'Esc Back')
 
     def test_irq_wait_and_delivery(self):

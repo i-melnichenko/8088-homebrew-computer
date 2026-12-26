@@ -8,12 +8,14 @@ VIDEO_40   equ 01h
 VIDEO_80   equ 03h
 UI_NEW     equ 1
 UI_UPDATE  equ 2
+UI_TERMINAL equ 3                    ; clear 40x25, black, show text as it arrives
 ;
 ; video_monitor_init / video_driver_poll: DS=ROM. Input is polled separately.
 ; Poll returns AL=1 if a display is ready, else 0. video_driver_boot sets CF
 ; on failure. Both may clobber AX/BX/CX/DX/SI. Menu bursts wait for ZF=1
-; from video_menu_ready. video_menu_begin takes AL=UI_NEW (clear) or
-; UI_UPDATE (retain). video_menu_end publishes the completed frame.
+; from video_menu_ready. video_menu_begin takes AL=UI_NEW (clear menu),
+; UI_UPDATE (retain) or UI_TERMINAL (clear to black and stream text).
+; video_menu_end publishes the completed frame.
 ; video_position (DH:DL), video_attr/literal/teletype (AL, BL=graphics ink),
 ; video_cursor (CH): DS arbitrary, preserve all except AX/flags.
 ; Position also preserves AX. Literal and teletype must preserve AL for UART.

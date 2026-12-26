@@ -162,6 +162,31 @@ class DrivesTest(unittest.TestCase):
             self.assertEqual(b.tft()[0], ' ' + heading)
         self.assertEqual(b.saved[0][1], b'OLD.IMG')
 
+    def test_menu_opens_without_drives_and_enter_retries(self):
+        b = CardBoard(saved=[(2, b'OLD.IMG'), (0, b'')], wait_for_menu=False)
+        b.corrupt = 5
+        b.navigate([0x13, 6], 900000)  # F2, then Down while the query runs
+        page = b.tft()
+        self.assertEqual(page[0], ' MAIN MENU')
+        self.assertIn('► Drive A', page[4])
+        self.assertEqual(page[2][21:], 'Smart IO not ready')
+        self.assertFalse(any(row[21:] for row in page[3:24]))
+        self.assertEqual(b.colors[2*40+21], 0x74)
+        # Every failure restarts the session. That must not start a new query.
+        self.assertEqual(b.requests, [(5, 0)]*2)
+        b.advance(1500000)
+        self.assertEqual(b.requests, [(5, 0)]*2)
+        self.assertEqual(b.tft(), page)
+        b.navigate([6, 6, 13])         # nothing else depends on the drives
+        self.assertEqual(b.tft()[0], ' DIAGNOSTICS')
+        b.navigate([27, 5, 5])
+        b.corrupt = 0
+        b.navigate([13])
+        self.assertEqual(b.tft()[0], ' DRIVE A')
+        b.navigate([27, 5])
+        self.assertIn('► Boot', b.tft()[2])
+        self.assertEqual(b.tft()[3][21:], 'OLD.IMG')
+
     def test_restarted_module_refreshes_the_menu_once(self):
         b = CardBoard(saved=[(2, b'OLD.IMG'), (1, b'TEST.IMG')])
         page = b.tft()
@@ -183,6 +208,25 @@ class DrivesTest(unittest.TestCase):
         b.advance(600000)
         self.assertEqual(b.tft(), page)
         self.assertEqual(b.requests, [(5, 0)]*3)
+
+    def test_link_lost_during_the_menu_query(self):
+        class Unplugged(CardBoard):
+            armed = True
+
+            def output(self, cpu, port, size, value, user):
+                super().output(cpu, port, size, value, user)
+                if port == 0xc0 and value == 0xf6 and self.armed:
+                    self.armed = self.online = False
+
+        b = Unplugged(saved=[(2, b'OLD.IMG'), (0, b'')], wait_for_menu=False)
+        b.navigate([0x13], 900000)
+        self.assertFalse(b.online)
+        self.assertEqual(b.transact(fw.PING), b'\0')
+        self.assertEqual(b.screen()[2].strip(), 'WAITING FOR SMART IO')
+        b.online = True
+        b.advance(900000)
+        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[3][21:], 'OLD.IMG')
 
     def test_bios_count_status_cache_and_write_isolation(self):
         image = floppy('''

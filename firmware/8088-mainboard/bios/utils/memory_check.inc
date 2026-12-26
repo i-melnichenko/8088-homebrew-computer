@@ -6,24 +6,28 @@
 ; Count every byte verification (five per address), continue after failures,
 ; and retain the first mismatch for the log. Counters are 32-bit.
 memory_start:
-    mov byte [es:RAM_TEST_REMOTE], 0
+    xor ax, ax
+    mov [es:RAM_TEST_REMOTE], al
     mov byte [es:RAM_TEST_STATE], 1
-    mov word [es:RAM_TEST_UNITS], 0
-    mov word [es:RAM_TEST_UNITS + 2], 0
-    mov word [es:MEM_ADDR], 0
-    mov byte [es:MEM_ADDR_HI], 0
-    mov word [es:MEM_BLOCK], 0
-    mov byte [es:MEM_BLOCK_HI], 0
-    mov byte [es:MEM_FAIL_HI], 0
-    mov word [es:MEM_FAIL_ADDR], 0
-    mov byte [es:MEM_EXPECTED], 0
-    mov byte [es:MEM_ACTUAL], 0
-    mov byte [es:MEM_PHASE], 0
-    mov byte [es:MEM_ERROR], 0
-    mov word [es:MEM_OK], 0
-    mov word [es:MEM_OK + 2], 0
-    mov word [es:MEM_BAD], 0
-    mov word [es:MEM_BAD + 2], 0
+    mov [es:RAM_TEST_UNITS], ax
+    mov [es:RAM_TEST_UNITS + 2], ax
+    mov [es:MEM_ADDR], ax
+    mov [es:MEM_ADDR_HI], al
+    mov [es:MEM_BLOCK], ax
+    mov [es:MEM_BLOCK_HI], al
+    mov [es:MEM_FAIL_HI], al
+    mov [es:MEM_FAIL_ADDR], ax
+    mov [es:MEM_EXPECTED], al
+    mov [es:MEM_ACTUAL], al
+    mov [es:MEM_PHASE], al
+    mov [es:MEM_ERROR], al
+    mov [es:MEM_OK], ax
+    mov [es:MEM_OK + 2], ax
+    mov [es:MEM_BAD], ax
+    mov [es:MEM_BAD + 2], ax
+    mov [es:MEM_BAD_CELLS], ax
+    mov [es:MEM_BAD_CELLS + 2], ax
+    mov [es:MEM_BAD_CELLS + 4], al
     mov byte [es:MENU_PAGE], PAGE_TEST
     ret
 
@@ -153,6 +157,26 @@ memory_step:
 .failed:
     add word [ss:BIOS_STATE_BASE + MEM_BAD], 1
     adc word [ss:BIOS_STATE_BASE + MEM_BAD + 2], 0
+    ; Keep every failed tile marked across all later passes. ES still
+    ; addresses the tested segment, SS addresses the protected state.
+    push ax
+    push bx
+    push cx
+    mov ah, [ss:BIOS_STATE_BASE + MEM_ADDR_HI]
+    mov al, bh
+    mov cl, 6
+    shr ax, cl                      ; 20-bit address >> 14
+    mov bx, ax
+    and al, 7
+    mov cl, 3
+    shr bx, cl
+    mov cl, al
+    mov al, 1
+    shl al, cl
+    or [ss:BIOS_STATE_BASE + MEM_BAD_CELLS + bx], al
+    pop cx
+    pop bx
+    pop ax
     cmp byte [ss:BIOS_STATE_BASE + MEM_ERROR], 0
     jne .next
     mov [ss:BIOS_STATE_BASE + MEM_FAIL_ADDR], bx

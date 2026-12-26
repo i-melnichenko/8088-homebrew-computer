@@ -1,13 +1,46 @@
 ; Monitor diagnostics. DS=ROM, ES=monitor state. ui_compose supplies AL=page,
 ; BL=row, DI=UI_LINE (blank), and handles the title and keyboard strip.
-; Fields are two rows apart. A caption has two blank rows above, one below.
+UI_RAM_TOP    equ 9
+UI_BAR_WIDTH  equ UI_BODY_WIDTH - 18   ; capacity, gap, bar and percentage
+UI_RAM_POS    equ UI_HELP_PTR          ; no help pane on full-width pages
+UI_VERIFIED   equ 72h                  ; same green as EEPROM readback
 
-UI_BAR_WIDTH  equ UI_BODY_WIDTH - 5    ; one space and a right-aligned 100%
-
-; Progress updates every 128 slices. 128 KiB / 16 * 10 / 128 = 640 per bank.
+; One row per 128 KiB bank, eight 16 KiB tiles per row. Snapshot the next
+; address in 256-byte units, separately from progress across all ten passes.
 ui_ram_schedule:
+    ; Let an in-flight frame finish. Always include a page change, a bank
+    ; boundary (also a pass change), and the first mismatch.
+    cmp byte [es:UI_PENDING], 0
+    je .draw
+    cmp byte [es:UI_RAM_PERCENT], 0FFh
+    je .draw
+    mov al, [es:MEM_PHASE]
+    cmp al, [es:UI_RAM_PHASE]
+    jne .draw
+    test word [es:MEM_ADDR], 3FFFh  ; keep completed cells visible
+    jz .draw
+    mov al, [es:MEM_ERROR]
+    cmp al, [es:UI_RAM_ERROR]
+    je .done
+.draw:
+    mov al, [es:MEM_ADDR+1]
+    mov ah, [es:MEM_ADDR_HI]
+    mov [es:UI_RAM_POS], ax
+    mov al, [es:MEM_PHASE]
+    cmp al, [es:UI_RAM_PHASE]
+    jne .all
+    mov al, [es:MEM_BLOCK_HI]         ; mark the bank just processed
+    and al, 0FEh
+    add al, UI_RAM_TOP
+    call ui_mark
+    jmp short .progress
+.all:
+    or word [es:UI_ROWS+1], 002AAh    ; 9, 11, 13, 15, 17
+    or byte [es:UI_ROWS], 1 << 2      ; pass and pattern
+.progress:
+    or byte [es:UI_ROWS], 1 << 4      ; current bank and address
     call ram_bank_count
-    mov bx, 640
+    mov bx, 640                      ; 128 KiB / 16 * 10 / 128 per bank
     mul bx
     mov bx, ax
     mov ax, [es:RAM_TEST_UNITS]
@@ -18,106 +51,94 @@ ui_ram_schedule:
     mul cx
     div bx
     mov ah, [es:MEM_PHASE]
-    cmp ah, 10                       ; the completed test retains pass 10
-    jb .phase
-    dec ah
-.phase:
     cmp ax, [es:UI_RAM_PERCENT]       ; percent and phase are consecutive
     je .same
     mov [es:UI_RAM_PERCENT], ax
-    or byte [es:UI_ROWS+1], 00001010b ; 9, 11: progress and pass
-    jmp short .counts                ; include the final block of the previous pass
+    or byte [es:UI_ROWS+2], 1 << 3    ; 19: overall progress
+    jmp short .counts
 .same:
     test ah, 1
-    jz .block                        ; write-only slices leave both counters alone
+    jz .done
 .counts:
-    or byte [es:UI_ROWS+2], 1 << 2    ; 18: successful byte checks
+    or byte [es:UI_ROWS+2], 1 << 5    ; 21: counters
     mov al, [es:MEM_ERROR]
-    test al, al
-    jz .block
-    or byte [es:UI_ROWS+2], 1 << 4    ; 20: errors
     cmp al, [es:UI_RAM_ERROR]
-    je .block
+    je .done
     mov [es:UI_RAM_ERROR], al
-    or byte [es:UI_ROWS+2], 1 << 6    ; 22: first mismatch
-.block:
-    or byte [es:UI_ROWS+1], 1 << 5    ; 13: current bank and address
+    or byte [es:UI_ROWS+2], 1 << 7    ; 23: first mismatch
+.done:
     ret
 
 ui_memory:
-    cmp bl, 2
-    je .capacity
-    cmp bl, 4
-    je .banks
-    mov si, ui_results
-    ; A completed test has no active pass or current block.
-    cmp al, PAGE_RESULT
-    jne .active
     cmp bl, 7
-    je ui_caption
-    cmp bl, 9
-    je .passed
-    cmp bl, 11
-    je .errors
+    je .caption
+    cmp bl, UI_RAM_TOP
+    jb .top
+    cmp bl, 17
+    jbe ui_ram_grid
+    cmp bl, 19
+    je .bar
+    cmp al, PAGE_RESULT
+    jne .live
     cmp byte [es:UI_RAM_ERROR], 0
     je .skip
     mov si, ui_first_error
-    cmp bl, 14
+    cmp bl, 21
     je ui_caption
-    cmp bl, 16
-    je .address
-    cmp bl, 18
-    je .expected
-    cmp bl, 20
-    je .got
+    mov si, ui_address
+    cmp bl, 23
+    je .mismatch
+    ret
+.live:
+    cmp bl, 21
+    je .counts
+    cmp bl, 23
+    jne .skip
+    mov si, ui_first
+    cmp byte [es:UI_RAM_ERROR], 0
+    jne .mismatch
 .skip:
     ret
-.active:
-    cmp bl, 16
-    je ui_caption
-    mov si, ui_progress
-    cmp bl, 7
-    je ui_caption
-    cmp bl, 9
-    je .bar
-    cmp bl, 11
-    je .pass
-    cmp bl, 13
-    je .block
-    cmp bl, 18
+.top:
+    cmp al, PAGE_RESULT
+    jne .active
+    mov si, ui_passed
+    cmp bl, 2
     je .passed
-    cmp bl, 20
-    je .errors
-    cmp bl, 22
+    mov si, ui_errors
+    cmp bl, 4
     jne .skip
-    cmp byte [es:UI_RAM_ERROR], 0
-    je .skip
-    jmp .mismatch
-
-; Reuse the installed RAM and bank list from Info, without the labels.
-.capacity:
-    mov si, info_ram
-    call info_line
-    mov dx, ui_installed
-    mov si, UI_LINE + 4              ; past "RAM:"
-    jmp short .align
-.banks:
-    mov si, info_banks
-    call info_line
-    mov dx, ui_banks
-    mov si, UI_LINE + 6              ; past "Banks:"
-.align:
-    mov bx, UI_LINE + MENU_FIELD
+    call ui_copy
+    jmp .errors
+.passed:
+    call ui_copy
     mov di, UI_LINE + UI_BODY_WIDTH
-    call ui_right_field
-    push di
-    mov di, UI_LINE
-    mov si, dx
-    call menu_line
-    pop di
+    mov bx, MEM_OK
+    call .number
     mov al, UI_VALUE
     jmp ui_value
+.active:
+    cmp bl, 2
+    je .pass
+    cmp bl, 4
+    je .block
+    ret
+.caption:
+    mov si, ui_ram_map
+    call ui_caption
+    mov di, UI_LINE + UI_BODY_WIDTH
+    mov si, ui_ram_scale
+    call ui_right
+    mov byte [es:di], UI_TOGGLE
+    mov byte [es:UI_INK_XOR], UI_RULE ^ UI_TEXT
+    mov al, UI_TEXT
+    ret
 .bar:
+    mov si, info_ram
+    call info_line
+    mov byte [es:UI_LINE+3], UI_TOGGLE
+    mov byte [es:UI_INK_XOR], UI_TEXT ^ UI_VALUE
+    mov di, UI_LINE + 13
     mov al, [es:UI_RAM_PERCENT]
     mov cl, UI_BAR_WIDTH
     mul cl
@@ -136,16 +157,25 @@ ui_memory:
     mov di, UI_LINE + UI_BODY_WIDTH - 2
     mov al, [es:UI_RAM_PERCENT]
     call ui_decimal
-    mov al, UI_VALUE
+    mov al, UI_TEXT
     jmp ui_body
 .pass:
     mov si, ui_pass
+    call ui_copy
     xor bx, bx
     mov bl, [es:UI_RAM_PHASE]
-    shl bx, 1
-    mov bx, [ui_patterns+bx]
+    and bl, 0FEh                    ; two passes share each pattern
+    mov si, [ui_patterns+bx]
+    mov di, UI_LINE + UI_BODY_WIDTH
+    call ui_right
+    mov si, ui_write
+    test byte [es:UI_RAM_PHASE], 1
+    jz .verb
+    mov si, ui_verify
+.verb:
+    call ui_right
     mov al, UI_VALUE
-    call ui_pair
+    call ui_value
     mov di, UI_LINE + 6
     mov al, [es:UI_RAM_PHASE]
     inc al
@@ -173,29 +203,36 @@ ui_memory:
     mov di, UI_LINE + UI_BODY_WIDTH - 13
     mov al, UI_VALUE
     jmp ui_value
-.passed:
-    mov si, ui_passed
+.counts:
+    mov si, ui_counts
+    call ui_copy
+    mov di, UI_LINE + 18
     mov bx, MEM_OK
-    mov ah, UI_VALUE
-    jmp short .count
-.errors:
-    mov si, ui_errors
-    mov bx, MEM_BAD
-    mov ah, UI_VALUE
+    call .number
     cmp byte [es:UI_RAM_ERROR], 0
-    je .count
-    mov ah, UI_ERROR
-.count:
-    ; Make room for two group separators by expanding the digits backwards.
-    call menu_line
-    mov di, UI_LINE + UI_BODY_WIDTH - 9
-    push ax
+    jne .errors
+    mov byte [es:di-1], UI_TOGGLE
+    mov byte [es:UI_LINE+18], UI_TOGGLE
+.errors:
+    mov di, UI_LINE + UI_BODY_WIDTH
+    mov bx, MEM_BAD
+    call .number
+    mov al, UI_VALUE
+    cmp byte [es:UI_RAM_ERROR], 0
+    je ui_value
+    mov al, UI_ERROR
+    jmp ui_value
+
+; ES:BX=counter. Write up to seven digits and two separators before ES:DI.
+.number:
+    push di
+    sub di, 9
     mov ax, [es:bx]
     mov dx, [es:bx+2]
     call menu_decimal7
     lea bx, [di-1]
-    pop ax
-    mov di, UI_LINE + UI_BODY_WIDTH - 1
+    pop di
+    dec di
     mov cx, 7
 .digit:
     mov al, [es:bx]
@@ -211,51 +248,20 @@ ui_memory:
     dec di
 .next:
     loop .digit
+    mov cx, 8
 .zero:
     inc di
-    cmp di, UI_LINE + UI_BODY_WIDTH - 1
-    je .number
     cmp byte [es:di], '0'
     je .pad
     cmp byte [es:di], ','
-    jne .number
+    jne .ready
 .pad:
     mov byte [es:di], ' '
-    jmp short .zero
-.number:
-    mov al, ah
-    jmp ui_value
-.address:
-    mov si, ui_address
-    call ui_copy
-    mov di, UI_LINE + UI_BODY_WIDTH - 5
-    push di
-    call .fail_address
-    mov ah, UI_VALUE
-    jmp short .hex
-.expected:
-    mov si, ui_expected
-    mov al, [es:MEM_EXPECTED]
-    mov ah, UI_VALUE
-    jmp short .byte
-.got:
-    mov si, ui_got
-    mov al, [es:MEM_ACTUAL]
-    mov ah, UI_ERROR
-.byte:
-    push ax
-    call ui_copy
-    pop ax
-    mov di, UI_LINE + UI_BODY_WIDTH - 2
-    push di
-    call menu_hex8
-.hex:
-    pop di
-    mov al, ah
-    jmp ui_value
-; While the test runs the first mismatch takes one line below the counters.
+    loop .zero
+    inc di
+.ready:
+    ret
 .mismatch:
-    mov si, ui_first
     mov bx, ui_mismatch
     mov al, UI_ERROR
     call ui_pair
@@ -274,6 +280,102 @@ ui_memory:
     mov dl, [es:MEM_FAIL_HI]
     mov ax, [es:MEM_FAIL_ADDR]
     jmp menu_hex20
+
+; BL=screen row. As on BIOS Update, a tile is three glyphs preceded by
+; a color-switching gap. Never show banks beyond the first missing chip.
+ui_ram_grid:
+    sub bl, UI_RAM_TOP
+    test bl, 1
+    jnz .skip
+    cmp bl, [es:RAM_BLOCKS]
+    jb .present
+.skip:
+    ret
+.present:
+    mov dl, bl
+    xor ax, ax
+    call menu_hex20
+    inc di
+    xor bh, bh
+    mov ah, bl
+    xor al, al
+    mov bp, [es:UI_RAM_POS]
+    sub bp, ax                       ; signed distance to the end of progress
+    shr bx, 1
+    mov ch, [es:MEM_BAD_CELLS+bx]
+    mov cl, 8
+    mov dl, UI_VALUE
+    mov bh, [es:UI_RAM_PHASE]
+    cmp bh, 10
+    jne .phase
+    mov bp, 512                      ; completed test, including the final bank
+    dec bh
+.phase:
+    and bh, 1                        ; 0=write, 1=verify
+    mov al, UI_VERIFIED
+    test ch, ch
+    jz .colors
+    ; A row with faults reserves its second color for red. Show progress
+    ; with shaded and solid cells in the current pass color.
+    mov al, UI_ERROR
+    add dl, bh                       ; blue on write, green on verify
+    xor bh, bh
+.colors:
+    xor al, dl
+    mov [es:UI_INK_XOR], al
+    mov si, dx                       ; starting attribute, also the base tile ink
+.cell:
+    mov ax, si
+    mov dh, al
+    mov ax, 0B0B0h
+    mov bl, al
+    test ch, 1
+    jz .normal
+    mov dh, UI_ERROR
+    mov ax, ('!' << 8) | 0DBh
+    mov bl, al
+    jmp short .emit
+.normal:
+    test bh, bh
+    jz .write
+    cmp bp, 64
+    jl .full
+    mov dh, UI_VERIFIED
+    jmp short .full
+.write:
+    cmp bp, 64
+    jl .partial
+.full:
+    mov ax, 0DBDBh
+    mov bl, al
+    jmp short .emit
+.partial:
+    test bp, bp
+    jle .emit
+    mov al, 0B1h
+    cmp bp, 22
+    jb .emit
+    mov ax, 0B1DBh
+    cmp bp, 43
+    jb .emit
+    mov ah, 0DBh
+    mov bl, 0B1h
+.emit:
+    cmp dl, dh
+    je .gap
+    mov byte [es:di], UI_TOGGLE
+    mov dl, dh
+.gap:
+    inc di
+    stosw
+    mov al, bl
+    stosb
+    sub bp, 64
+    shr ch, 1
+    dec cl
+    jnz .cell
+    mov ax, si
+    jmp ui_body
 
 ; Only display a count for a test that actually ran. The hardware rows
 ; identify missing prerequisites. No display traffic during the IRQ wait loop.
@@ -359,34 +461,26 @@ ui_irq:
     mov dl, 1
     ret
 
-ui_progress: db 'PROGRESS',0
-ui_results: db 'RESULTS',0
-ui_installed: db 'Installed RAM',0
-ui_banks: db 'Memory banks',0
+ui_ram_map: db 'RAM MAP',0
+ui_ram_scale: db ' 16 KiB per cell',0
+ui_passed: db 'Checks passed',0
+ui_address: db 'Address',0
 ui_pass: db 'Pass    / 10',0
 ui_bank: db 'Bank',0
-ui_passed: db 'Checks passed',0
+ui_counts: db 'Passed              '
 ui_errors: db 'Errors',0
 ui_first: db 'First error',0
 ui_mismatch: db '00000: got 00, not 00',0
 ui_first_error: db 'FIRST ERROR',0
-ui_address: db 'Address',0
-ui_expected: db 'Expected',0
-ui_got: db 'Got',0
 
-ui_patterns: dw ui_write00, ui_verify00, ui_writeff, ui_verifyff
-             dw ui_write55, ui_verify55, ui_writeaa, ui_verifyaa
-             dw ui_write_addr, ui_verify_addr
-ui_write00:     db 'Write 00',0
-ui_verify00:    db 'Verify 00',0
-ui_writeff:     db 'Write FF',0
-ui_verifyff:    db 'Verify FF',0
-ui_write55:     db 'Write 55',0
-ui_verify55:    db 'Verify 55',0
-ui_writeaa:     db 'Write AA',0
-ui_verifyaa:    db 'Verify AA',0
-ui_write_addr:  db 'Write address pattern',0
-ui_verify_addr: db 'Verify address pattern',0
+ui_patterns: dw ui_00, ui_ff, ui_55, ui_aa, ui_address_pattern
+ui_00: db '00',0
+ui_ff: db 'FF',0
+ui_55: db '55',0
+ui_aa: db 'AA',0
+ui_address_pattern: db 'address pattern',0
+ui_write: db 'Write ',0
+ui_verify: db 'Verify ',0
 
 ui_route: db 'Signal path',0
 ui_signal: db 'PIT ',1Ah,' PIC ',1Ah,' CPU',0

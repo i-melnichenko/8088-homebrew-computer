@@ -198,6 +198,13 @@ class DebugTest(fw.FirmwareTest):
         self.assertEqual([s[28] & 0x44 for s in b.snapshots],
                          [0, 4,0, 4,0x44,4,0, 4,0x44,0, 4,0x44])
         self.assertEqual(b.transact(fw.PING),b'\0')
+        # Restart re-enters the reset vector. This session has two banks,
+        # so the first missing bank requires acknowledgement on each boot.
+        self.assertIn('Power-On Self Test', b.tft()[9])
+        self.assertTrue(b.tft()[15].endswith('256 KiB'))
+        self.assertIn('F2 or DEL', b.tft()[23])
+        b.keys.append(0x13)
+        b.advance(300000)
         self.assertIn('► Boot','\n'.join(b.tft()))
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')

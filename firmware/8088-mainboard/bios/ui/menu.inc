@@ -50,6 +50,10 @@ ui_schedule:
     je .update
     mov [es:UI_PAGE], al
     mov byte [es:UI_BEGIN], UI_NEW
+    cmp al, PAGE_POST
+    jne .setup
+    mov byte [es:UI_BEGIN], UI_TERMINAL
+.setup:
     mov byte [es:UI_LENGTH], 0
     mov word [es:UI_ROWS], 0FFFFh
     mov word [es:UI_ROWS+2], (1 << (VIDEO_ROWS - 16)) - 1
@@ -64,6 +68,8 @@ ui_schedule:
     mov di, [si+UI_PAGE_MENU]
     test di, di
     jnz .menu
+    cmp al, PAGE_POST
+    je .done
     cmp al, PAGE_CANCELLED
     jbe .ram
     cmp al, PAGE_IMAGES
@@ -126,6 +132,7 @@ ui_step:
     je .return
     call video_menu_ready
     jnz .return
+.ready:
     mov al, [es:UI_BEGIN]
     test al, al
     je .line
@@ -183,6 +190,8 @@ ui_step:
 ui_compose:
     call ui_blank
     mov al, [es:UI_PAGE]
+    cmp al, PAGE_POST
+    je ui_post
     call ui_page
     test bl, bl
     jz ui_title
@@ -523,7 +532,7 @@ UI_PAGE_ENTER equ 4
 UI_PAGE_ESC   equ 6
 ui_pages:
     dw ui_main,          ui_menu_root,   0,          0          ; PAGE_MENU
-    dw 0, 0, 0, 0
+    dw 0, 0, 0, 0                                               ; PAGE_POST (terminal)
     dw ui_erase,         ui_menu_erase,  0,          ui_cancel  ; PAGE_CONFIRM
     dw memory_title,     0,              0,          ui_stop    ; PAGE_TEST
     dw memory_title,     0,              0,          ui_back    ; PAGE_RESULT
@@ -661,4 +670,5 @@ ui_erase_hint:
     UI_HINT 'The test writes to', 'all RAM. Stopping', 'it will not bring', 'the data back.'
 
 %include "ui/diagnostics.inc"
+%include "ui/post.inc"
 %include "ui/list.inc"

@@ -31,11 +31,12 @@ UI_INK_XOR            equ 018Ah       ; attribute change at each UI_TOGGLE cell
 UI_HELP_ROW           equ 018Bh       ; next right-column row, zero when done
 UI_HELP_PTR           equ 018Ch       ; next hint line in ROM, or UI_PANE_* for a live pane
 UI_HELP_END           equ 018Eh       ; exclusive bottom of pane to repaint
-UI_RAM_PERCENT        equ 018Fh       ; video memory check, based on installed banks
+UI_RAM_PERCENT        equ 018Fh       ; total progress across all RAM passes
 UI_RAM_PHASE          equ 0190h       ; pass displayed alongside progress
 UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
 DIAG_ITEM             equ 0192h       ; selection in Diagnostics
 RAM_RETURN_PAGE       equ 0193h       ; Diagnostics for local tests, main menu for UART
+POST_PASSED           equ 0194h       ; all RAM and IRQ paths verified
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
 MEM_OK                equ 0198h       ; uint32 successful byte verifications
@@ -103,7 +104,8 @@ PIT_PRESENT           equ 02F7h       ; 8254 read-back status check
 PIT_RUNNING           equ 02F8h       ; counter 0 decreased during POST
 IRQ_TEST_RESULT       equ 02F9h
 IRQ_TEST_VALID        equ 02FAh
-MEM_STATE_END         equ 02FBh
+MEM_BAD_CELLS         equ 02FBh       ; one bit per 16 KiB, one byte per 128 KiB bank
+MEM_STATE_END         equ MEM_BAD_CELLS + 5
 RAM_TEST_HEARTBEAT_TICKS equ 32768     ; software budget, not wall-clock time
 
 %if MEM_STATE_END > STATE_END_OFFSET || IRQ_TEST_SEQUENCE >= BIOS_STATE_SIZE
@@ -111,6 +113,7 @@ RAM_TEST_HEARTBEAT_TICKS equ 32768     ; software budget, not wall-clock time
 %endif
 
 PAGE_MENU equ 0
+PAGE_POST equ 1
 PAGE_CONFIRM equ 2
 PAGE_TEST equ 3
 PAGE_RESULT equ 4

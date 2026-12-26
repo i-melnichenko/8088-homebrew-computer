@@ -27,6 +27,15 @@ video_text_start:
     ret
 
 video_menu_begin:
+%ifndef RAM_FLASHER
+    cmp al, UI_TERMINAL
+    jne .menu
+    mov al, TFT_40
+    call tft_control
+    mov al, TFT_HIDE
+    jmp tft_control
+.menu:
+%endif
     cmp al, UI_UPDATE
     mov al, TFT_HOLD
     je tft_control
