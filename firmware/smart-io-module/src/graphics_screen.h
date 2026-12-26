@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "rect_link.h"
 #include "text_screen.h"
 #include "fps_overlay.h"
 
@@ -176,6 +177,37 @@ public:
             return;
         }
         resetBurst();
+    }
+
+    bool rectReady(uint8_t cmd) const {
+        return active && phase == Idle && RectPacket::isStart(cmd);
+    }
+
+    void writeRect(const RectPacket &rect, uint32_t now) {
+        lastInput = now;
+        const uint8_t *source = rect.pixels();
+        const unsigned pitch = vga ? RectPacket::vgaPitch : RectPacket::cgaPitch;
+        const unsigned cell = pitch / 40; // bytes in eight pixels
+        for (unsigned r = 0; r < rect.rows; ++r, source += rect.width) {
+            const unsigned start = rect.address + r * pitch, y = start / pitch, x = start % pitch;
+            if (y >= 200 || x + rect.width > pitch) { // the palette or two lines
+                for (unsigned i = start; i < start + rect.width; ++i) {
+                    if (vga) writeVga(i, source[i - start]);
+                    else store(offset(i / pitch) + i % pitch, source[i - start]);
+                }
+                continue;
+            }
+            uint8_t *dest = page + (vga ? start : offset(y) + x);
+            unsigned first = 0, last = rect.width;
+            while (first < last && dest[first] == source[first]) ++first;
+            if (first == last) continue;
+            while (dest[last-1] == source[last-1]) --last;
+            memcpy(dest + first, source + first, last - first);
+            fps.changed = true;
+            const unsigned row = (20 + y) / 8;
+            dirty(row, (x + first) / cell);
+            dirty(row, (x + last - 1) / cell);
+        }
     }
 
     void invalidate() {

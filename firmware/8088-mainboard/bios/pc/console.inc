@@ -19,6 +19,8 @@ pc_is_booted:
 pc_video:
     cmp ah, 80h
     je pc_graphics_span
+    cmp ah, 81h
+    je pc_graphics_rect
     cmp ah, 0Bh
     je pc_graphics_palette
     cmp ah, 0Ch

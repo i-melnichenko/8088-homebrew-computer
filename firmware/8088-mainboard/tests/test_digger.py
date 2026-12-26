@@ -2,7 +2,10 @@
 import unittest
 from unittest.mock import patch
 
-from test_sd_boot import CardBoard, IMAGE, VideoBoard, fw, pc
+from unicorn.x86_const import UC_X86_REG_EFLAGS
+
+from test_msdos import IMAGE
+from test_sd_boot import CardBoard, VideoBoard, fw, pc
 
 DIGGER = IMAGE.with_name('digger.img')
 
@@ -11,9 +14,19 @@ class Graphics:
     """Track only confirmed graphics words, leaving text and SD to their models."""
     page = None
     held = frames = 0
-    fast = False
-    packet = None
-    bursts = 0
+    fast = False                        # rectangles, and bursts in mode 13h
+    packet = rect = None
+    bursts = rects = rejects = 0
+    reaction = None                     # samples of U8 since a rejection
+
+    def __init__(self, *args, **kwargs):
+        self.reactions = []
+        super().__init__(*args, **kwargs)
+
+    def input(self, cpu, port, size, user):
+        if port == 0xc0 and self.reaction is not None:
+            self.reaction += 1
+        return super().input(cpu, port, size, user)
 
     def burst(self, value):
         if self.packet is None:
@@ -47,9 +60,73 @@ class Graphics:
             self.next_cmd = 0x60
         return value
 
+    def rectangle(self, cpu, value):
+        """Bytes between the start and EFh arrive without waiting for a reply."""
+        if self.rect is None:
+            assert value != self.commands[-1] and self.next_cmd == 0x60
+            self.commands.append(value)
+            self.rect = [value]
+            self.previous, self.stale, self.reply = self.reply, 3, 0x7f
+            if self.reaction is not None:
+                self.reactions.append(self.reaction)
+                self.reaction = None
+            return
+        assert not self.stale, 'data before the receiver was ready'
+        assert not cpu.reg_read(UC_X86_REG_EFLAGS) & 0x200, 'interruptible packet'
+        self.rect.append(value)
+        start, *body = self.rect
+        if len(body) < 5:
+            return
+        crc = 0
+        for byte in [start] + body[:4]:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc << 1 ^ (crc >> 7) * 0x107) & 0xff
+        assert body.pop(4) == crc
+        dest, width, rows = body[0] << 8 | body[1], (start & 1) << 8 | body[2], body[3]
+        size = width * rows
+        pitch, end = (80, 16000) if len(self.page) == 16384 else (320, len(self.page))
+        assert 0 < size <= (320 if rows == 1 else 256) and width <= pitch
+        assert dest + (rows-1)*pitch + width <= end
+        if len(body) < size + 7:
+            return
+        total = dest + width + rows*256
+        for y in range(rows):
+            row = body[4+y*width:4+(y+1)*width]
+            if width & 1:               # a single byte, then words
+                total += row.pop(0)
+            total += sum(row[::2]) + sum(row[1::2])*256
+        assert body[-3:] == [total & 255, total >> 8 & 255, 0xef]
+        self.rect = None
+        self.commands.append(value)
+        self.previous, self.stale, self.reply = 0x7f, 3, 0xa5
+        if self.rejects:
+            self.rejects -= 1
+            self.reply = 0x5a
+            self.reaction = 0
+            return
+        for y in range(rows):
+            row = bytes(body[4+y*width:4+(y+1)*width])
+            if pitch == 320:
+                self.page[dest+y*320:dest+y*320+width] = row
+                continue
+            for at, pixels in enumerate(row, dest + y*80):  # the page is interlaced
+                line, x = divmod(at, 80)
+                self.page[(line & 1)*8192 + (line >> 1)*80 + x] = pixels
+        self.rects += 1
+
     def output(self, cpu, port, size, value, user):
+        if port == 0xc0 and value == 0xf0 and (self.rect is None or not self.online):
+            self.page = self.packet = self.rect = None   # a new session
+            self.fast = False
+        if (self.fast and port == 0xc0 and self.mode == 'video' and self.online
+                and (self.rect is not None or self.packet is None and value & 0xfc == 0x10)):
+            self.rectangle(cpu, value)
+            return
+        if port == 0xc0 and self.page is not None and self.commands and value == self.commands[-1]:
+            return                                      # U4 holds a level, so the module sees no change
         if (self.fast and port == 0xc0 and self.mode == 'video'
-                and (self.packet is not None or value >> 4 == 11)):
+                and (self.packet is not None or value >> 4 == 11 and len(self.page) == 0xfd00)):
             self.commands.append(value)
             self.previous, self.stale = self.reply, 3
             self.reply = self.burst(value)
@@ -60,7 +137,7 @@ class Graphics:
             return
         op, data = self.words[-1]
         if op == 14 and data in (0x4c, 0x4e):
-            self.fast = data == 0x4e
+            self.fast = True
             self.page = bytearray(16384 if data == 0x4c else 0xfd00)
             self.address = 0
         elif self.page is not None:
@@ -71,6 +148,10 @@ class Graphics:
             elif (op, data) == (14, 0x4d):
                 self.reply = 0xa0 | self.held
                 self.frames += 1
+            elif op == 14 and data >> 5 == 3:           # one pixel in mode 4, bit 4 for XOR
+                shift = 6 - 2*(data >> 2 & 3)
+                old = self.page[self.address] & (255 if data & 16 else 255 ^ 3 << shift)
+                self.page[self.address] = old ^ (data & 3) << shift
             elif op == 14 and data >> 6 == 2:
                 self.address = (data & 63) << 8
             elif op == 8 and len(self.page) == 0xfd00:
@@ -267,8 +348,8 @@ class GraphicsTest(unittest.TestCase):
         pixels: db 055h,0aah
         """)
         start = b.words.index((14, 0x4c))
-        self.assertEqual(b.words[start:start+10], [
-            (14, 0x4c), (14, 0xd0), (14, 0xbf), (10, 0x3f), (14, 0x7f),
+        self.assertEqual(b.words[start:start+11], [
+            (14, 0x4c), (14, 0x49), (14, 0xd0), (14, 0xbf), (10, 0x3f), (14, 0x7f),
             (14, 0xbf), (10, 0xfe), (12, 0x55), (12, 0xaa), (14, 0x54)])
         self.assertIsNone(b.page)
 
@@ -368,6 +449,218 @@ class GraphicsTest(unittest.TestCase):
         start = b.commands.index(0x9e) + 1
         self.assertIn(bytes([0xbf, 0x60, 0xc0] + [42, 0xde]*8 + [0xef]),
                       bytes(b.commands[start:]))
+
+    def run_rectangles(self, code, rejects=0, mode=0x13):
+        class Board(GraphicsBoard):
+            pass
+        Board.rejects = rejects
+        return self.run_program(Board, f"""
+            mov ax,{mode}
+            int 10h
+            jc .failed
+        %macro rect 5                   ; source, stride, width, rows, destination
+            mov ax,8100h
+            mov si,%1
+            mov di,%2
+            mov cx,%3
+            mov bx,%4
+            mov dx,%5
+            int 10h
+        %endmacro
+        """ + code + """
+            mov ax,0e21h
+            int 10h
+        .failed:
+            ret
+        colors:
+        %assign i 0
+        %rep 1024
+            db (i + i/256) & 255
+        %assign i i+1
+        %endrep
+        """)
+
+    def test_rectangles(self):
+        b = self.run_rectangles("""
+            rect colors, 256, 256, 4, 1234h     ; four packets
+            jc .failed
+            cmp cx,256
+            jne .failed
+            cmp di,256
+            jne .failed
+            rect colors, 100, 17, 9, 320*150+303 ; clipped source, last columns
+            jc .failed
+            rect colors, 1, 1, 200, 7
+            jc .failed
+            rect colors, 0, 320, 3, 320*197     ; one source row three times
+            jc .failed
+            rect colors, 0, 256, 1, 0fc00h      ; palette, ends at the limit
+            jc .failed
+        """)
+        colors = bytes((i + i//256) & 255 for i in range(1024))
+        page = bytearray(0xfd00)
+        for y in range(4):
+            page[0x1234+y*320:0x1234+y*320+256] = colors[y*256:(y+1)*256]
+        for y in range(9):
+            page[320*150+303+y*320:320*151+y*320] = colors[y*100:y*100+17]
+        for y in range(200):
+            page[7+y*320] = colors[y]
+        for y in range(197, 200):
+            page[y*320:(y+1)*320] = colors[:320]
+        page[0xfc00:] = colors[:256]
+        self.assertEqual(b.last_page, page)
+        self.assertEqual(b.rects, 4 + 1 + 1 + 3 + 1)
+
+    def test_rectangle_bounds(self):
+        b = self.run_rectangles("""
+        %macro bad 5
+            rect %1, %2, %3, %4, %5
+            jnc .failed
+            cmp ah,86h
+            jne .failed
+        %endmacro
+            bad colors, 320, 0, 1, 0
+            bad colors, 320, 321, 1, 0
+            bad colors, 320, 1, 0, 0
+            bad colors, 320, 1, 201, 0
+            bad colors, 320, 2, 1, 0fcffh
+            bad colors, 320, 320, 200, 0301h    ; ends one byte past the palette
+            bad colors, 320, 1, 2, 0ffffh
+            bad 0ffffh, 320, 2, 1, 0            ; source wraps in the segment
+            bad 0ff00h, 256, 1, 2, 0
+            bad 0, 0ffffh, 1, 3, 0
+            push ds
+            xor ax,ax
+            mov ds,ax
+            bad 04ffh, 320, 1, 1, 0             ; vectors and BDA
+            mov ax,0a000h
+            mov ds,ax
+            bad 0, 320, 1, 1, 0
+            pop ds
+            mov ax,3
+            int 10h
+            bad colors, 320, 1, 1, 0            ; text mode
+        """)
+        self.assertEqual(b.rects, 0)
+        self.assertEqual(b.last_page, bytes(0xfd00))
+
+    def test_rectangles_in_mode_4(self):
+        b = self.run_rectangles("""
+            rect colors, 80, 80, 12, 80*21      ; four packets
+            jc .failed
+            cmp cx,80
+            jne .failed
+            cmp di,80
+            jne .failed
+            rect colors+3, 100, 17, 9, 80*150+63 ; clipped source, last columns
+            jc .failed
+            rect colors, 1, 1, 200, 7
+            jc .failed
+            rect colors, 0, 80, 2, 80*198       ; ends at the limit
+            jc .failed
+            mov ax,0c02h                        ; other calls still work between them
+            mov cx,2
+            xor dx,dx
+            int 10h
+            jc .failed
+            mov ah,80h
+            mov si,colors+1
+            mov cx,2
+            mov dx,2000h+80*50+10               ; an offset in the interlaced page
+            int 10h
+            jc .failed
+            rect colors+9, 3, 3, 1, 80*101+14
+            jc .failed
+        """, mode=4)
+        colors = bytes((i + i//256) & 255 for i in range(1024))
+        lines = [bytearray(80) for _ in range(200)]
+        for y in range(12):
+            lines[21+y][:] = colors[y*80:(y+1)*80]
+        for y in range(9):
+            lines[150+y][63:] = colors[3+y*100:3+y*100+17]
+        for y in range(200):
+            lines[y][7] = colors[y]
+        for y in 198, 199:
+            lines[y][:] = colors[:80]
+        lines[0][0] = 2 << 2
+        lines[101][10:12] = colors[1:3]
+        lines[101][14:17] = colors[9:12]
+        page = bytearray(16384)
+        for y, line in enumerate(lines):
+            page[(y & 1)*8192 + (y >> 1)*80:(y & 1)*8192 + (y >> 1)*80 + 80] = line
+        self.assertEqual(b.last_page, page)
+        self.assertEqual(b.rects, 4 + 1 + 1 + 1 + 1)
+
+    def test_background_after_a_rectangle(self):
+        """The words for colors 30h..3Fh start with EFh, the end of a rectangle."""
+        b = self.run_rectangles("""
+            rect colors, 80, 80, 2, 0
+            jc .failed
+            mov ax,0b00h
+            mov bx,001ch                        ; background 12 with bright colors
+            int 10h
+            jc .failed
+            mov ax,0b00h
+            mov bx,0010h
+            int 10h
+            jc .failed
+            rect colors, 80, 80, 1, 80*5
+            jc .failed
+            mov ax,0b00h
+            mov bx,0010h
+            int 10h
+            jc .failed
+            mov ah,0fh
+            int 10h
+            cmp al,4                            ; the link and the picture are still there
+            jne .failed
+        """, mode=4)
+        self.assertEqual([w for w in b.words if w[0] == 14 and w[1] >= 0xc0][-3:],
+                         [(14, 0xfc), (14, 0xf0), (14, 0xf0)])
+        self.assertEqual(b.rects, 2)
+
+    def test_rectangle_bounds_in_mode_4(self):
+        b = self.run_rectangles("""
+        %macro bad 5
+            rect %1, %2, %3, %4, %5
+            jnc .failed
+            cmp ah,86h
+            jne .failed
+        %endmacro
+            bad colors, 80, 0, 1, 0
+            bad colors, 80, 81, 1, 0
+            bad colors, 80, 320, 1, 0
+            bad colors, 80, 1, 0, 0
+            bad colors, 80, 1, 201, 0
+            bad colors, 80, 1, 1, 80*200        ; past the last scan line
+            bad colors, 80, 80, 3, 80*197+1
+            bad colors, 80, 80, 200, 1
+            bad colors, 80, 1, 2, 0ffffh
+            bad 0ffffh, 80, 2, 1, 0             ; source wraps in the segment
+        """, mode=4)
+        self.assertEqual(b.rects, 0)
+        self.assertEqual(b.last_page, bytes(16384))
+
+    def test_rectangle_retries_and_lost_link(self):
+        b = self.run_rectangles("""
+            rect colors, 256, 256, 2, 0
+            jc .failed
+        """, rejects=3)
+        self.assertEqual(b.rects, 2)
+        starts = [c for c in b.commands if c & 0xfc == 0x10]
+        self.assertEqual(starts, [0x11, 0x13, 0x11, 0x13, 0x11])
+        # Each retry follows the rejection at once, not after a timeout.
+        self.assertEqual(len(b.reactions), 3)
+        self.assertLess(max(b.reactions), 12)
+        b = self.run_rectangles("""
+            rect colors, 256, 256, 2, 0
+            jnc .failed
+            mov ah,0fh
+            int 10h
+            cmp al,13h
+            je .failed
+        """, rejects=4)
+        self.assertEqual(b.rects, 0)
 
 
 @unittest.skipUnless(IMAGE.exists() and DIGGER.exists(), 'build with make msdos digger')

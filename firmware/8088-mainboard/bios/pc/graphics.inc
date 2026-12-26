@@ -78,21 +78,89 @@ pc_graphics_span:
 .limit:
     cmp ax, bx
     jae api_error
-    mov cl, 4
-    mov ax, si
-    shr ax, cl
-    add ax, [ss:bp-14]
-    jc api_error
-    cmp ax, 50h
-    jb api_error
     mov ax, si
     add ax, di
     jc api_error
+    call pc_graphics_source
+    jc api_error
+    jmp video_span
+
+; Rectangle: DS:SI source, CX=bytes per row, BX=1..200 rows, DI=distance
+; between source rows, DX=destination of the first row. Destination rows are
+; 320 bytes apart in mode 13h and end at or before FD00h. Mode 4 has 80 bytes
+; and 3E80h. It numbers the scan lines from the top, without the interlace.
+pc_graphics_rect:
+    cmp byte [es:VIDEO_GRAPHICS], 0
+    je api_error
+    test cx, cx
+    jz api_error
+    call pc_graphics_pitch
+    cmp cx, ax
+    ja api_error
+    dec bx                          ; last row
+    cmp bx, 200
+    jae api_error
+    push dx
+    mul bx                          ; at most 63680
+    pop dx
+    add ax, dx
+    jc api_error
+    add ax, cx
+    jc api_error
+    cmp byte [es:VIDEO_GRAPHICS], 4
+    jne .limit
+    cmp ax, 80*200
+    ja api_error
+.limit:
+    cmp ax, 0FD00h
+    ja api_error
+    push dx
+    mov ax, di
+    mul bx
+    test dx, dx
+    pop dx
+    jnz api_error
+    add ax, si
+    jc api_error
+    add ax, cx                      ; exclusive end, 0000h is the limit
+    jnc .end
+    jnz api_error
+.end:
+    dec ax
+    inc bx
+    push bx
+    push cx
+    call pc_graphics_source
+    pop cx
+    pop bx
+    jc api_error
+    jmp video_rect
+
+; AX=bytes per scan line of the graphics page.
+pc_graphics_pitch:
+    mov ax, 320
+    cmp byte [es:VIDEO_GRAPHICS], 4
+    jne .done
+    mov ax, 80
+.done:
+    ret
+
+; SI=first and AX=last offset in the caller's DS. CF=1 unless both lie in
+; conventional RAM between the BDA and BIOS state. Clobbers AX, BX, CL.
+pc_graphics_source:
+    mov cl, 4
     shr ax, cl
     add ax, [ss:bp-14]
-    jc api_error
+    jc .done
     mov bx, es
     sub bx, RAM_SEGMENT - 0800h
     cmp ax, bx
-    jae api_error
-    jmp video_span
+    cmc
+    jc .done
+    mov ax, si
+    shr ax, cl
+    add ax, [ss:bp-14]
+    jc .done
+    cmp ax, 50h
+.done:
+    ret

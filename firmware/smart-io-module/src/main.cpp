@@ -1,7 +1,9 @@
 // Smart I/O Rev 1.x. BLE keyboard, OTA and write-only TFT. SD MISO only on J2.
 #include <Arduino.h>
+#include "driver/dedic_gpio.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "hal/cpu_ll.h"
 #include "soc/gpio_reg.h"
 #include "ota.h"
 #include "keyboard.h"
@@ -50,7 +52,7 @@ void holdLow(gpio_num_t pin) {
     configure(bitOf(pin), GPIO_MODE_OUTPUT);
 }
 
-uint8_t readU4() {
+inline __attribute__((always_inline)) uint8_t readU4() {
     // Sample all eight U7 outputs in one read. D0..3 = IO4..7, D4..7 = IO15..18.
     const uint32_t pins = REG_READ(GPIO_IN_REG);
     return ((pins >> 4) & 0x0F) | ((pins >> 11) & 0xF0);
@@ -109,6 +111,47 @@ bool loadU8(uint8_t reply) {
     }
     ESP_ERROR_CHECK(gpio_set_direction(sharedMiso, GPIO_MODE_INPUT));
     return ready;
+}
+
+// WR# is low for about 360 ns on a 4.77 MHz host. Dedicated GPIO reads it
+// and CS# together in one CPU cycle, unlike the GPIO registers on the APB.
+struct FastBus {
+    static constexpr uint32_t startLimit = 5000 * (F_CPU / 1000000);
+    static constexpr uint32_t gapLimit = 100 * (F_CPU / 1000000);
+    const uint32_t lines;
+    inline __attribute__((always_inline)) bool strobe() const {
+        return !(cpu_ll_read_dedic_gpio_in() & lines);
+    }
+    inline __attribute__((always_inline)) uint8_t data() const { return readU4(); }
+    inline __attribute__((always_inline)) uint32_t clock() const { return cpu_ll_get_cycle_count(); }
+};
+uint32_t strobeLines;
+
+// The inputs belong to the core that creates them, here the one of loop().
+void beginStrobes() {
+    const int pins[] = {writeN, selectN};
+    dedic_gpio_bundle_config_t c = {};
+    c.gpio_array = pins;
+    c.array_size = 2;
+    c.flags.in_en = 1;
+    dedic_gpio_bundle_handle_t bundle;
+    ESP_ERROR_CHECK(dedic_gpio_new_bundle(&c, &bundle));
+    ESP_ERROR_CHECK(dedic_gpio_get_in_mask(bundle, &strobeLines));
+}
+
+enum class Rect { Busy, Rejected, Received };
+
+// Up to 1.4 ms at 4.77 MHz with interrupts off on this core. The radio
+// and its tasks run on the other one.
+IRAM_ATTR __attribute__((noinline)) Rect receiveRect(RectPacket &rect, uint8_t start, bool vga) {
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    FastBus bus = {strobeLines};
+    Rect result = Rect::Busy;
+    portENTER_CRITICAL(&lock);
+    if (loadU8(RectPacket::started))
+        result = rect.receive(bus, start, vga) ? Rect::Received : Rect::Rejected;
+    portEXIT_CRITICAL(&lock);
+    return result;
 }
 
 // The updater keeps F6 status alive without a keyboard or a video session.
@@ -178,6 +221,20 @@ void pollMailbox() {
             }
             return;
         }
+    }
+    if (armed && video && !debugger.active && cmd != previous && tft::graphics.rectReady(cmd)) {
+        static RectPacket rect;
+        const Rect result = receiveRect(rect, cmd, tft::graphics.vga);
+        if (result == Rect::Busy) return;
+        const bool ok = result == Rect::Received;
+        // The next keyboard poll is 60h, as after EFh of a burst. Sample U4
+        // before the reply, which lets the host start the next packet.
+        previous = ok ? RectPacket::commit : readU4();
+        while (!loadU8(ok ? RectPacket::accepted : RectPacket::rejected))
+            if (inhibited()) return;
+        lastPoll = millis();
+        if (ok) tft::graphics.writeRect(rect, lastPoll);
+        return;
     }
     // Burst payloads can look like keyboard or video strobes.
     // A held U4 byte must never be decoded twice, including after EFh.
@@ -276,6 +333,7 @@ void setup() {
     configure(bitOf(reset) | bitOf(hlda) | bitOf(writeN) | bitOf(readN) | bitOf(selectN),
               GPIO_MODE_INPUT, true);
     configure((0xFULL << 4) | (0xFULL << 15), GPIO_MODE_INPUT);
+    beginStrobes();
     for (auto pin : outputPins) {
         if (pin == sharedMiso) configure(bitOf(pin), GPIO_MODE_INPUT);
         else holdLow(pin);

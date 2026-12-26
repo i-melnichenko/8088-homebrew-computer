@@ -4,6 +4,10 @@
 TFT_TEXT    equ 80h
 TFT_ATTR    equ 0A0h
 TFT_LITERAL equ 0C0h
+TFT_RECT    equ 10h                 ; start of a rectangle packet, 10h..13h
+TFT_COMMIT  equ 0EFh
+TFT_ACCEPTED equ 0A5h
+TFT_REJECTED equ 5Ah
 TFT_40      equ 46h                 ; clear and select 40x25
 TFT_HIDE    equ 47h
 TFT_FILL    equ 4Bh                 ; fill text cells with spaces in the current attribute

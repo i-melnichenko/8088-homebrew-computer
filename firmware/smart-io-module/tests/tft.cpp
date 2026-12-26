@@ -664,9 +664,53 @@ int main() {
     packet(run);
     g.burstLatched(0xC0, millis()); // 257th index
     assert(!g.receiving() && g.burstReply(0xB0, ack));
+    // Rectangles repaint only the changed cells and may reach the palette.
+    while (g.nextSpan(millis()+5, first, length, 40)) {}
+    static RectPacket rect;
+    auto fill = [&](unsigned address, unsigned width, unsigned rows, uint8_t v) {
+        rect.address = address;
+        rect.width = width;
+        rect.rows = rows;
+        memset(rect.bytes, v, sizeof rect.bytes);
+        g.writeRect(rect, millis());
+    };
+    assert(g.rectReady(0x10) && g.rectReady(0x13) && !g.rectReady(0x14));
+    fill(320 * 11 + 30, 20, 3, 2);  // rows 11..13, screen lines 31..33
+    assert(g.pixel(30,30,tft::palette) == g.pixel(0,60,tft::palette));
+    fill(64000 + 2 * 3, 3, 1, 0x7F); // index 2 becomes white
+    assert(g.pixel(30,31,tft::palette) == 0xFFFF && g.pixel(49,33,tft::palette) == 0xFFFF);
+    assert(g.pixel(29,31,tft::palette) != 0xFFFF && g.pixel(50,33,tft::palette) != 0xFFFF);
+    while (g.nextSpan(millis()+5, first, length, 40)) {}
+    fill(320 * 11 + 30, 20, 3, 2);
+    assert(!g.nextSpan(millis()+5, first, length, 40)); // nothing changed
+    rect.bytes[RectPacket::header + 25] = 1; // second row, column 35
+    g.writeRect(rect, millis());
+    assert(g.nextSpan(millis()+5, first, length, 40) && first == 4 * 40 + 4 && length == 1);
+    assert(!g.nextSpan(millis()+5, first, length, 40));
+    g.burstLatched(0xB0, millis());
+    assert(!g.rectReady(0x10)); // payload of a span
+    g.resetBurst();
     video(0xE0, 0x4C);
-    assert(!g.burstReply(0xB0, ack));
+    assert(!g.burstReply(0xB0, ack) && g.rectReady(0x10));
     assert(!g.vga && !g.color(319,219));
+    // Mode 04h rectangles count lines from the top and store them interlaced.
+    while (g.nextSpan(millis()+5, first, length, 40)) {}
+    fill(80 * 11 + 6, 3, 3, 0x1B);  // rows 11..13, screen lines 31..33
+    for (unsigned y = 30; y < 35; ++y)
+        for (unsigned x = 0; x < 320; ++x) {
+            const bool inside = y > 30 && y < 34 && x >= 24 && x < 36;
+            assert(g.color(x, y) == (inside && x % 4 ? 9 + 2 * (x % 4) : 0));
+        }
+    assert(g.nextSpan(millis()+5, first, length, 40) && first == 3 * 40 + 3 && length == 2);
+    assert(g.nextSpan(millis()+5, first, length, 40) && first == 4 * 40 + 3 && length == 2);
+    fill(80 * 11 + 6, 3, 3, 0x1B);
+    assert(!g.nextSpan(millis()+5, first, length, 40)); // nothing changed
+    fill(80 * 198 + 78, 4, 1, 0xFF); // the end of a line and the start of the next
+    assert(g.color(319, 218) == 15 && g.color(0, 219) == 15 && g.color(7, 219) == 15 && !g.color(8, 219));
+    assert(g.color(311, 218) == 0 && g.color(312, 218) == 15);
+    assert(g.nextSpan(millis()+5, first, length, 40) && first == 27 * 40 && length == 40);
+    video(0xE0, 0x4C);
+    assert(!g.color(24 + 1, 31));
     video(0xE0, 0x54);
     assert(!g.active && screen.cols == 80);
     video(0xE0, 0x4C);
