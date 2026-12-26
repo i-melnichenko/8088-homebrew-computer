@@ -270,6 +270,125 @@ static void checkGraphicsBanner() {
     }
 }
 
+// Only a change of the video mode shows its name, for 3 seconds.
+static void checkModeBadge() {
+    auto &screen = tft::screen;
+    auto &g = tft::graphics;
+    uint32_t now = 0xFFFFF000; // cross the millis() wrap while a badge is visible
+    int first, len;
+    auto word = [&](uint8_t op, uint8_t v) { tft::accept(op | (v >> 4), 0x90 | (v & 15), now); };
+    auto paint = [&](uint32_t at) {
+        if (g.active) while (g.nextSpan(at, first, len, 40)) {}
+        else while (screen.nextSpan(at, first, len)) {}
+    };
+    auto text = [&](const char *name) { // the badge or the cells of the page
+        const int width = name ? strlen(name) : 0;
+        for (int x = screen.cols - 20; x < screen.cols; ++x) {
+            const int i = x - (screen.cols - width);
+            const uint8_t ch = i >= 0 ? name[i] : screen.page[x].ch;
+            assert(screen.color(x) == (i >= 0 ? 0x1F : screen.page[x].attr));
+            for (int line = 0; line < 8; ++line)
+                assert(screen.glyph(x, line) == (screen.cols == 80 ? narrowGlyph(ch, line) : font8x8[ch][line]));
+        }
+    };
+    auto border = [&](const char *name) {
+        const unsigned left = 40 - (name ? strlen(name) : 0);
+        for (unsigned y = 0; y < 20; ++y) for (unsigned x = 0; x < 320; ++x) {
+            const bool badge = y < 8 && x/8 >= left;
+            const bool ink = badge && (font8x8[uint8_t(name[x/8-left])][y] & (128 >> (x%8)));
+            assert(g.pixel(x, y, tft::palette) == (badge ? tft::palette[ink ? 15 : 1] : 0));
+        }
+    };
+
+    word(0xE0, 0x54);
+    word(0xE0, 0x46);
+    now += 5000;
+    paint(now);
+    paint(now + 100);
+    text(nullptr);
+    word(0xE0, 0x46); // the menu clears the page without a change of the mode
+    paint(now + 200);
+    text(nullptr);
+
+    word(0xE0, 0x54);
+    word(0xE0, 0x47);
+    paint(now + 300);
+    text(" 80x25 TEXT ");
+    screen.label(66, 0, 0x4E, "Program title");
+    assert(screen.page[70].ch == 'r' && screen.page[70].attr == 0x4E);
+    const uint32_t changed = now;
+    now += 2000;
+    word(0xE0, 0x54); // the same mode does not extend the notice
+    word(0xE0, 0x47);
+    screen.label(66, 0, 0x4E, "Program title");
+    paint(changed + 2980); // text frames are at least 12 ms apart
+    text(" 80x25 TEXT ");
+    paint(changed + 3000);
+    text(nullptr);
+    assert(screen.color(70) == 0x4E);
+
+    // Neither a pairing prompt nor the keyboard badge loses its place.
+    now = changed + 5000;
+    word(0xE0, 0x46);
+    screen.banner({"BLE  Test", "Type 001234 and press Enter", now, 60000, 0});
+    paint(now + 100);
+    text(" 40x25 TEXT ");
+    assert(screen.color(22*40) == 0x1F && screen.color(23*40) == 0x1E);
+    screen.banner(keyboard::Banner::success("Keyboard connected", now + 200, 1800));
+    paint(now + 200);
+    for (int x = 20; x < 40; ++x) assert(screen.color(x) == 0x2F);
+    paint(now + 2000);
+    text(" 40x25 TEXT ");
+    paint(now + 3000);
+    text(nullptr);
+
+    for (bool vga : {false, true}) {
+        const char *name = vga ? " 320x200 VGA " : " 320x200 CGA ";
+        now += 5000;
+        word(0xE0, vga ? 0x4E : 0x4C);
+        paint(now + 100);
+        border(name);
+        const uint32_t start = now;
+        now += 1000;
+        word(0xE0, vga ? 0x4E : 0x4C); // clears the page again
+        paint(start + 2999);
+        border(name);
+        assert(g.nextSpan(start + 3000, first, len, 40) && first == 27 && len == 13);
+        assert(!g.nextSpan(start + 3000, first, len, 40));
+        border(nullptr);
+    }
+    now += 5000;
+    word(0xE0, 0x4C);
+    g.toggleFps();
+    g.banner({"BLE  Test", "Type 001234 and press Enter", now, 60000, 0});
+    paint(now + 100);
+    assert(g.pixel(319, 0, tft::palette) == tft::palette[1]);
+    assert(g.pixel(319, 239, tft::palette) == tft::palette[1]); // prompt
+    unsigned green = 0;
+    for (unsigned y = 8; y < 16; ++y) for (unsigned x = 248; x < 312; ++x)
+        green += g.pixel(x, y, tft::palette) == 0x07E0;
+    assert(green); // FPS counter below the badge
+    g.banner(keyboard::Banner::success("Keyboard connected", now + 200, 1800));
+    assert(g.pixel(160, 0, tft::palette) == tft::palette[2]);
+    paint(now + 2000);
+    assert(g.pixel(160, 0, tft::palette) == 0 && g.pixel(319, 0, tft::palette) == tft::palette[1]);
+    paint(now + 3000);
+    assert(g.pixel(319, 0, tft::palette) == 0);
+
+    // RESET leaves graphics without a video word. The menu announces 40x25.
+    now += 5000;
+    tft::closeGraphics();
+    paint(now);
+    text(nullptr);
+    word(0xE0, 0x54);
+    word(0xE0, 0x46);
+    paint(now + 100);
+    text(" 40x25 TEXT ");
+    now += 5000;
+    paint(now);
+    text(nullptr);
+}
+
 // Teletype keeps the color of its cells. A new row takes the one at the cursor.
 static void checkTeletype(bool wide) {
     TextScreen s;
@@ -716,6 +835,7 @@ int main() {
     video(0xE0, 0x4C);
     video(0xE0, 0x46);
     assert(!g.active && screen.cols == 40 && screen.page[0].ch == ' ');
+    checkModeBadge();
     // An IRQ survives every latch update in a complete TFT transfer.
     assert(!irqEdges && !nmiEdges);
     tft::pulseNmi();

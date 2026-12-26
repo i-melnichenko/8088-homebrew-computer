@@ -23,15 +23,19 @@ class GraphicsScreen {
     unsigned used = 0;
     FpsOverlay fps;
     keyboard::Banner notice{};
+    ModeBadge mode;
+
+    void redrawBadge(int width) {
+        dirty(0, 40 - width);
+        dirty(0, 39);
+    }
 
     // Both graphics modes have 20 unused scanlines above and below the game.
-    // Keep the badge above the FPS counter and pairing prompts below the game.
+    // Keep the badges above the FPS counter and pairing prompts below the game.
     void redrawNotice() {
         if (!active) return; // Mode entry repaints both borders.
-        if (notice.badgeWidth) {
-            dirty(0, 40 - notice.badgeWidth);
-            dirty(0, 39);
-        } else {
+        if (notice.badgeWidth) redrawBadge(notice.badgeWidth);
+        else {
             dirty(28, 0); dirty(28, 39);
             dirty(29, 0); dirty(29, 39);
         }
@@ -111,6 +115,10 @@ public:
         if (notice.duration) redrawNotice();
         notice = b;
         if (notice.duration) redrawNotice();
+    }
+    void showMode(const char *name, uint32_t now) {
+        mode.show(name, now);
+        redrawBadge(mode.width);
     }
     void resetFps() { fps.reset(); }
     void toggleFps() {
@@ -277,6 +285,8 @@ public:
     bool nextSpan(uint32_t now, int &first, int &length, unsigned limit) {
         if (fps.expire(now)) redrawFps();
         if (notice.expire(now)) redrawNotice();
+        const int badge = mode.width;
+        if (mode.expire(now)) redrawBadge(badge);
         if (now - lastInput < 2 && now - lastPaint < 24) return false;
         for (unsigned n = 0; n < 30; ++n) {
             unsigned r = scan;
@@ -295,8 +305,8 @@ public:
 
     uint16_t pixel(unsigned col, unsigned row, const uint16_t *palette) const {
         if (row < 20 || row >= 220) {
+            const unsigned x = col / 8, y = row / 8;
             if (notice.duration) {
-                const unsigned x = col / 8, y = row / 8;
                 const unsigned start = 40 - notice.badgeWidth;
                 if (y == 0 && x >= start) {
                     uint8_t ch = notice.message[x-start];
@@ -306,6 +316,11 @@ public:
                     uint8_t ch = y == 28 ? notice.title[x] : notice.message[x];
                     return palette[font8x8[ch][row%8] & (128 >> (col%8)) ? (y == 28 ? 15 : 14) : 1];
                 }
+            }
+            const unsigned start = 40 - mode.width;
+            if (y == 0 && x >= start) {
+                const bool ink = font8x8[mode[x-start]][row%8] & (128 >> (col%8));
+                return palette[ink ? ModeBadge::attr & 15 : ModeBadge::attr >> 4];
             }
             return fps.pixel(col, row);
         }

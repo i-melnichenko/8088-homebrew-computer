@@ -4,6 +4,7 @@
 #include "font8x8.h"
 #include "font4x8.h"
 #include "keyboard.h"
+#include "mode_badge.h"
 
 // One page of CP437 cells. No heap allocation, accessed only by loop().
 class TextScreen {
@@ -55,6 +56,11 @@ public:
     // writes to the covered rows remain visible when the message expires.
     void banner(const keyboard::Banner &b) {
         notice = b;
+        changed = true;
+    }
+
+    void showMode(const char *name, uint32_t now) {
+        mode.show(name, now);
         changed = true;
     }
 
@@ -118,6 +124,7 @@ public:
     // producer can keep writing to page while SPI sends the snapshot.
     bool nextSpan(uint32_t now, int &first, int &length, int limit = 40) {
         if (notice.expire(now)) changed = true;
+        if (mode.expire(now)) changed = true;
         if (scan == count) {
             // Finish any SPI snapshot already in flight, then keep it on
             // the panel through the clear and all eight-cell BIOS bursts.
@@ -125,6 +132,7 @@ public:
             int nextCaret = cursor && ((now / 500) & 1) == 0 ? y*cols+x : -1;
             if (notice.duration && (!notice.badgeWidth || (y == 0 && x >= cols - notice.badgeWidth)))
                 nextCaret = -1;
+            if (y == 0 && x >= cols - mode.width) nextCaret = -1;
             if (!changed && nextCaret == caret) return false;
             if (painted && now - lastPaint < 12) return false;
             // A wrap or LF at the bottom moves the whole page. Collect
@@ -138,12 +146,14 @@ public:
             changed = false;
             caret = nextCaret;
             memcpy(frame, page, sizeof frame);
+            for (int i = 0; i < mode.width; ++i)
+                frame[cols-mode.width+i] = {mode[i], ModeBadge::attr};
             if (notice.duration && notice.badgeWidth) {
                 // On cursorless screens keep existing text at the top visible.
                 int first = cols - notice.badgeWidth;
                 if (!cursor) {
                     for (int i = first; i < cols; ++i) {
-                        if (frame[i].ch == ' ') continue;
+                        if (page[i].ch == ' ') continue;
                         first += (rows - 2)*cols;
                         break;
                     }
@@ -225,6 +235,7 @@ private:
     uint32_t sent[maxCells] = {};
     Cell frame[maxCells];
     keyboard::Banner notice{};
+    ModeBadge mode;
     int scan = count, caret = -1;
     uint32_t lastPaint = 0;
     bool painted = false, changed = true;

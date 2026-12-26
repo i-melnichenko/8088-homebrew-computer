@@ -37,11 +37,26 @@ inline void closeGraphics() {
     }
 }
 
+// The BIOS menu selects 40x25 again for each page. Announce changes only.
+inline void announceMode(uint32_t now) {
+    static const char *const names[] = {
+        " 40x25 TEXT ", " 80x25 TEXT ", " 320x200 CGA ", " 320x200 VGA "
+    };
+    static int current = 0; // the start screen uses 40x25
+    const int mode = graphics.active ? (graphics.vga ? 3 : 2) : (screen.cols == 80 ? 1 : 0);
+    if (mode == current) return;
+    current = mode;
+    if (graphics.active) graphics.showMode(names[mode], now);
+    else screen.showMode(names[mode], now);
+}
+
 inline void accept(uint8_t high, uint8_t low, uint32_t now) {
     const bool wasActive = graphics.active;
-    if (graphics.accept(high, low, now)) return;
-    if (wasActive) screen.invalidate();
-    screen.accept(high, low, now);
+    if (!graphics.accept(high, low, now)) {
+        if (wasActive) screen.invalidate();
+        screen.accept(high, low, now);
+    }
+    announceMode(now);
 }
 
 static RowSPI spi;
