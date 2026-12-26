@@ -128,4 +128,37 @@ int main() {
     assert(keys.controls() == 32);
     report(0, 0, 0);
     assert(!keys.controls());
+
+    // The last key pressed repeats until its release or another press.
+    codes.clear();
+    auto repeat = [&] { keys.repeat(emit); };
+    report(0,4,0);
+    repeat();
+    report(0,4,5);
+    repeat();
+    report(0,4,0);      // b is released, a does not take over
+    assert(!keys.repeating());
+    repeat();
+    report(0,4,6);
+    report(shift,4,6);  // neither does a modifier
+    repeat();
+    report(shift,4,7);
+    report(0,4,7);      // releasing Shift changes the character
+    repeat();
+    expect({0x1E61,0x1E61,0x3062,0x3062,0x2E63,0x2044,0x2064});
+    report(0,1,1);
+    assert(keys.repeating() == 7);
+    keys.release();
+    assert(!keys.repeating());
+    report(0,57,0);     // Caps Lock toggles once
+    repeat();
+    assert(keys.flags() == 0x4040);
+    report(0,0,0);
+    report(0,57,0);
+    report(0,73,0);     // and so does Insert
+    repeat();
+    report(ctrl,0,0);
+    report(ctrl,72,0);  // Ctrl+Break
+    repeat();
+    expect({0x52E0,0x0000});
 }

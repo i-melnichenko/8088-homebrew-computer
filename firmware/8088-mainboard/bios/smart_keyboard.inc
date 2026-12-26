@@ -292,7 +292,8 @@ smart_keyboard_step:
 
 ; AL = seven-bit payload. Deliver PC-style keys through the same BDA
 ; ring as UART input. 00..04 are statuses/reserved, never keystrokes.
-; A record carries 16 bits: any other key, or the modifiers.
+; A record carries 16 bits: any other key, or the modifiers. Bit 4 of its
+; first payload marks a repeat of a held key.
 smart_key_enqueue:
     cmp al, 1Fh                      ; F12, including boards without D4
     je debug_request
@@ -307,6 +308,7 @@ smart_key_enqueue:
     mov bx, [es:SMART_VALUE]
     mov cl, 6
     shl bx, cl
+    sbb ch, ch                       ; the third payload moves the mark into CF
     or bl, ah
     mov [es:SMART_VALUE], bx
     dec dx
@@ -321,7 +323,18 @@ smart_key_enqueue:
     js smart_modifiers
     test ax, ax
     jz smart_break
+    test ch, ch
+    jz .key
+    ; Drop a repeat while the program has not read the key before it.
+    ; Nothing is then left to process after the release.
+    mov si, ax
+    call keyboard_peek
+    mov ax, si
+    jnc .dropped
+.key:
     jmp keyboard_event
+.dropped:
+    ret
 .single:
     mov dl, 3
     cmp al, SMART_KEY_RECORD

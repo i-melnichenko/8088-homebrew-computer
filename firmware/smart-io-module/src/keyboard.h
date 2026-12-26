@@ -13,6 +13,7 @@ void capture(bool on);
 bool takeBreak();
 bool takeFpsToggle();
 uint8_t controls(bool shiftAction);
+void repeat(uint32_t now, bool osRunning, bool graphics);
 void debugInput(bool on);
 uint8_t peek();
 void consume(uint8_t reply);

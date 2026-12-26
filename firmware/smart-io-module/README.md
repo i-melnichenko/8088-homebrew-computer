@@ -31,9 +31,11 @@ Requires a BLE HID keyboard with passkey entry and eight-byte reports or Boot mo
 The saved keyboard reconnects at any time. To pair again, power-cycle the board.
 
 - US layout. **Alt** with keypad digits enters a CP437 code, **Ctrl+Pause** or
-  **Ctrl+Scroll Lock** is Ctrl+Break. Held keys do not repeat.
+  **Ctrl+Scroll Lock** is Ctrl+Break.
 - **Ctrl+Alt+Del** [reboots from drive A](../8088-mainboard/docs/bios-api.md#warm-boot)
   after OS boot. Either Delete key works, including keypad Del with Num Lock on.
+- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs,
+  not in the BIOS menu and not in games that read held keys.
 - **F11** toggles the [frame counter](#frame-counter), **F12** opens the
   [debugger](../8088-mainboard/README.md#f12-debugger). With Ctrl or Alt they go to the
   program.

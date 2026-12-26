@@ -280,7 +280,7 @@ Use INT 11h and INT 12h for installed equipment and conventional memory.
 | 10h | As 00h with all codes of an enhanced keyboard |
 | 11h | As 01h with all codes of an enhanced keyboard |
 | 12h | AL as in 02h, AH=left and right Ctrl/Alt and held toggle keys |
-| 80h | Graphics only. AX bits 0..4 report Right, Left, Down, Up and F1 held on the BLE keyboard. In mode 13h either Shift key also sets bit 4. CF=0 on success. Leaves queued presses intact |
+| 80h | Graphics only. AX bits 0..4 report Right, Left, Down, Up and F1 held on the BLE keyboard. In mode 13h either Shift key also sets bit 4. CF=0 on success. Leaves queued presses intact. Held keys then stop repeating until the mode changes to text |
 
 - Only AH=01h and 11h change ZF.
 - AH=00h and 01h return the codes of an 83-key keyboard. They skip other keys, such as
@@ -303,9 +303,12 @@ have no modifiers.
 
 - **Ctrl+Break** empties the queue, sets bit 7 of BDA 0471h, calls INT 1Bh and stores a
   zero word, at the next keyboard call.
+- **Key repeat:** after OS boot, a held key repeats after 500 ms, up to ten times
+  a second. The BIOS drops a repeat while the queue holds an unread key, so a slow
+  program stops soon after the release. UART keys repeat as on the host.
 - **Ctrl+Alt+Del** requests a [warm boot](#warm-boot). The chord is ignored in
   setup. INT 16h/AH=05h can only enqueue a key.
-- **Not supported:** key repeat, Pause, Print Screen, SysRq, INT 15h/AH=4Fh,
+- **Not supported:** Pause, Print Screen, SysRq, INT 15h/AH=4Fh,
   scan codes at port 60h, setting the lock state through 0417h.
 - **Queue:** the BDA ring holds fifteen keys from UART and Smart IO. 0480h and 0482h give
   its limits.
@@ -329,7 +332,8 @@ one payload. 00h..04h are statuses.
 | 1Fh | F12 |
 
 A 16-bit value takes three payloads: 20h plus bits 15..12, 11..6 and 5..0. Any payload
-outside 20h..5Fh ends an incomplete record. Key 0000h is Ctrl+Break. Key 53FFh
+outside 20h..5Fh ends an incomplete record. A repeat of a held key is always a 1Ch
+record with bit 4 set in the first of the three. Key 0000h is Ctrl+Break. Key 53FFh
 is Ctrl+Alt+Del, captured at key press and never repeated. The modifier value
 is BDA 0417h in the low byte and 0418h in the high byte, with right Ctrl and right Alt
 in bits 2 and 3. A session starts with all modifiers off. Modifier changes go ahead of

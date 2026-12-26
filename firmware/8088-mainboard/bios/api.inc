@@ -434,8 +434,24 @@ api_key_poll:
     je .raw
     call host_poll
 .smart:
+    ; A program may look only once per frame. While it has nothing to read,
+    ; finish a key record at once. Modifiers (bit 7) keep their pace, they
+    ; must not overtake the keys any further.
+    mov di, 64
+.step:
+    push di
     call smart_keyboard_step
-    jmp keyboard_peek
+    pop di
+    call keyboard_peek
+    jnc .done
+    cmp byte [es:SMART_RECORD], 0
+    jle .empty
+    dec di
+    jnz .step
+.empty:
+    stc
+.done:
+    ret
 .raw:
     call keyboard_peek
     jnc .smart                       ; leave raw UART bytes queued during a peek

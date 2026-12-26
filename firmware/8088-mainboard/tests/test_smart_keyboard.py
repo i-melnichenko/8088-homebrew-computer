@@ -16,6 +16,13 @@ def key_record(code):
     return bytes((0x1c, 0x20 + (code >> 12), 0x20 + (code >> 6 & 63), 0x20 + (code & 63)))
 
 
+def repeat_record(code):
+    """The same for a held key."""
+    record = bytearray(key_record(code))
+    record[1] |= 0x10
+    return bytes(record)
+
+
 def modifiers(low, high=0):
     """AL and AH of INT 16h/AH=12h, without the toggle keys held in AH."""
     return b'\x1a' + key_record(high << 8 | low)[1:]
@@ -254,6 +261,52 @@ class SmartTest(fw.FirmwareTest):
                     """, data=f'codes: {"dw " + stored if stored else ""}\ncodes_end:')
                     got = struct.unpack(f'<{len(expected)}H', result[:2*len(expected)])
                     self.assertEqual([hex(k) for k in got], [hex(k) for k in expected])
+
+    def test_repeats_never_pile_up_behind_an_unread_key(self):
+        self.board = SmartBoard()
+        program = '''
+            mov cx, 200
+        .collect:                        ; polls the module, reads no key
+            mov ah, 11h
+            int 16h
+            loop .collect
+            mov di, results
+        .get:
+            mov ah, 11h
+            int 16h
+            jz .done
+            mov ah, 10h
+            int 16h
+            stosw
+            jmp .get
+        .done:
+        '''
+        # Pressing the same key twice is not a repeat.
+        self.board.keys.extend(b'x' + repeat_record(0x2d78) + b'x' + repeat_record(0x8d00) +
+                               repeat_record(0x48e0) + key_record(0x2e03) + b'q')
+        self.assertEqual(self.run_api(program)[:10], b'x\x2dx\x2d\x03\x2eq\x10\0\0')
+        for code in (0x2d78, 0x8d00, 0x48e0):
+            self.board.keys.extend(repeat_record(code) * 3)
+            self.assertEqual(self.run_api(program)[:4], struct.pack('<HH', code, 0))
+
+    def test_a_record_needs_no_more_calls_than_a_short_key(self):
+        for key in (b'a', key_record(0x7800), repeat_record(0x1e61)):
+            with self.subTest(key=key):
+                self.board = SmartBoard()
+                self.board.keys.extend(key)
+                result = self.run_api('''
+                    xor cx, cx
+                .peek:
+                    inc cx
+                    mov ah, 11h
+                    int 16h
+                    jz .peek
+                    mov [results], cx
+                    mov [results+2], ax
+                ''')
+                calls, code = struct.unpack_from('<HH', result)
+                self.assertEqual(code, 0x7800 if key == key_record(0x7800) else 0x1e61)
+                self.assertLess(calls, 16)
 
     def test_modifiers_overtake_waiting_keys(self):
         self.board = SmartBoard()

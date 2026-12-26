@@ -146,7 +146,7 @@ void hid(void *, esp_event_base_t, int32_t event, void *data) {
     } else if (event == ESP_HIDH_INPUT_EVENT && link == Link::Open &&
                auth == Auth::Accepted && p.input.usage == ESP_HID_USAGE_KEYBOARD) {
         Guard guard;
-        if (input.report(p.input.data, p.input.length)) received = true;
+        if (input.report(p.input.data, p.input.length, millis())) received = true;
     }
 }
 
@@ -300,6 +300,10 @@ bool takeFpsToggle() {
 }
 
 uint8_t controls(bool shiftAction) { Guard guard; return input.controls(shiftAction); }
+void repeat(uint32_t now, bool osRunning, bool graphics) {
+    Guard guard;
+    input.repeat(now, osRunning, graphics);
+}
 void debugInput(bool on) { Guard guard; input.debugInput(on); }
 void capture(bool on) { Guard guard; input.capture(on); }
 uint8_t peek() { Guard guard; return input.peek(); }
