@@ -15,7 +15,11 @@ jmp eeprom_start
 %include "range.inc"
 %include "read.inc"
 %include "write.inc"
+%define RAM_FLASHER 1
+%include "video.inc"
+%include "ui/rows.inc"
 %include "screen.inc"
+%include "page.inc"
 
 eeprom_iret:
     iret
@@ -41,6 +45,7 @@ eeprom_start:
     mov dx, UART_IER
     xor al, al
     out dx, al
+    mov byte [es:VIDEO_ACTIVE], 0   ; discard any unfinished monitor frame
     mov byte [es:SCREEN_POSITION], 80
     mov bx, eeprom_screen_ready
     xor dx, dx
@@ -53,7 +58,8 @@ eeprom_loop:
     jc .screen
     call eeprom_dispatch
 .screen:
-    call eeprom_screen_step
+    call eeprom_lcd_step
+    call eeprom_video_step
     jmp eeprom_loop
 
 eeprom_dispatch:
@@ -93,7 +99,7 @@ eeprom_reset:
     call monitor_wait_tx_empty
     jmp ROM_SEGMENT:0000h
 .blocked:
-    mov bx, eeprom_screen_bad_request
+    mov bx, eeprom_screen_reset_blocked
     xor dx, dx
     call eeprom_screen_update
     mov al, 18

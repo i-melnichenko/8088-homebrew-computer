@@ -94,6 +94,7 @@ eeprom_write:
     pop ds
     pop cx
     pop si
+    mov [eeprom_failed_at], bx      ; exact byte, even across a map cell boundary
     mov byte [eeprom_last_status], 19
     mov bx, eeprom_screen_write_failed
     mov dx, 1
@@ -129,6 +130,7 @@ eeprom_started: db 0
 eeprom_last_valid: db 0
 eeprom_last_sequence: db 0
 eeprom_last_status: db 0
+eeprom_failed_at: dw 0
 eeprom_last_address: dw 0
 eeprom_last_length: dw 0
 eeprom_last_data: times 124 db 0

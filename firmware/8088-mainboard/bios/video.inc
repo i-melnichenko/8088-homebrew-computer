@@ -21,6 +21,12 @@ UI_TERMINAL equ 3                    ; clear 40x25, black, show text as it arriv
 ; Position also preserves AX. Literal and teletype must preserve AL for UART.
 ; These operations are inert when the driver has no live output.
 ; Graphics entry points and validation are described in pc/graphics.inc.
+; The updater builds the same text operations into its SRAM image.
+; Its driver opens the display with video_text_start (CF=unavailable)
+; and clears VIDEO_ACTIVE on a failed transfer. No ROM or IRQ dependencies.
+%ifdef RAM_FLASHER
+%include "video/smart_flasher.inc"
+%else
 %include "video/smart_io.inc"
 %include "video/smart_graphics.inc"
 
@@ -103,3 +109,4 @@ video_text_bda:
 .done:
     pop ds
     ret
+%endif

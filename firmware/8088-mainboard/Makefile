@@ -23,7 +23,9 @@ BIOS_INCLUDES := $(wildcard bios/*.inc bios/debugger/*.inc bios/video/*.inc bios
 # leave an old image behind. Examples retain normal incremental builds.
 FORCE:
 
-$(BUILD_DIR)/flasher.bin: bios/programs/flasher/main.asm bios/programs/flasher/read.inc bios/programs/flasher/write.inc bios/programs/flasher/range.inc bios/programs/flasher/screen.inc bios/state.inc bios/uart/constants.inc bios/uart/framing.inc lib/memory.inc lib/uart16550.inc FORCE | $(BUILD_DIR)
+FLASHER_INCLUDES := $(wildcard bios/programs/flasher/*.inc) bios/state.inc bios/uart/constants.inc bios/uart/framing.inc \
+                    bios/video.inc bios/smart_link.inc bios/video/smart_text.inc bios/video/smart_flasher.inc bios/ui/rows.inc
+$(BUILD_DIR)/flasher.bin: bios/programs/flasher/main.asm $(FLASHER_INCLUDES) lib/memory.inc lib/uart16550.inc FORCE | $(BUILD_DIR)
 	$(NASM) -f bin -I lib/ -I bios/ -I bios/programs/flasher/ -o $@ $<
 
 $(BUILD_DIR)/bios.bin: bios/main.asm $(BIOS_INCLUDES) $(BUILD_DIR)/flasher.bin lib/lcd.inc lib/memory.inc lib/uart16550.inc lib/bios_api.inc scripts/rom-size.awk FORCE | $(BUILD_DIR)
