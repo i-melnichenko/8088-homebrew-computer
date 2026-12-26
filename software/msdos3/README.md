@@ -47,6 +47,7 @@ A build replaces its image, so back up your files first.
 
 | Program | Target | Image | Command |
 | --- | --- | --- | --- |
+| [QuickBASIC 4.5](programs/quickbasic/README.md) | `quickbasic` | `qb45.img` | `QB` |
 | [Digger](programs/digger/README.md) | `digger` | `digger.img` | `DIGGER` |
 | [Zork I](programs/zork/README.md) | `zork` | `zork.img` | `ZORK1` |
 
@@ -81,10 +82,10 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 | `FORMAT` | Not supported by the BIOS. Copy `data.img` instead |
 | `FDISK` | No hard disk |
 | `MODE` | Writes to PC video RAM |
-| `GWBASIC` | Text only. Ctrl+Break works at `INPUT`, not in a running program. |
+| `GWBASIC` | Text only. Ctrl+Break works at `INPUT`, not in a running program. For graphics use [QuickBASIC](programs/quickbasic/README.md) |
 
 Other programs that write to PC video RAM need an adapter. DOS leaves 556.8 KiB for
 programs. The system files must keep their positions on the disk.
 
 `make -C firmware/8088-mainboard test-msdos3` tests boot, disks, SMARTIO, GW-BASIC and
-Norton Commander in the emulator, `test-dos-games` the programs on B.
+Norton Commander in the emulator, `test-quickbasic` and `test-dos-games` the programs on B.

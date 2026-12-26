@@ -26,6 +26,10 @@ def zork_files(build_dir):
     return load_module('msdos_zork', PROGRAMS/'zork/build.py').build_files(build_dir)
 
 
+def quickbasic_files(build_dir):
+    return load_module('msdos_quickbasic', PROGRAMS/'quickbasic/build.py').build_files(build_dir)
+
+
 def commander_files(build_dir):
     source = PROGRAMS/'nc'
     binary = source/'original/NC.EXE'
@@ -127,13 +131,17 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--msdos3', type=Path, metavar='DISK', help='MS-DOS 3.31 disk, raw or in PCjs JSON')
     mode.add_argument('--game', choices=GAMES, help='build only this game disk for B:')
+    mode.add_argument('--quickbasic', action='store_true', help='build the QuickBASIC disk for B:')
     parser.add_argument('--build-dir', type=Path, default=ROOT/'build')
     args = parser.parse_args()
     build_dir = args.build_dir
     boot = (build_dir/'msdos3-boot.bin').read_bytes()
-    if args.game:
-        serial, label, get_files = GAMES[args.game]
-        target = build_dir/(args.game + '.img')
+    if args.game or args.quickbasic:
+        if args.quickbasic:
+            serial, label, get_files = 0x80880006, b'QUICKBASIC', quickbasic_files
+        else:
+            serial, label, get_files = GAMES[args.game]
+        target = build_dir/((args.game or 'qb45') + '.img')
         try:
             files = get_files(build_dir)
         except FileNotFoundError as error:
