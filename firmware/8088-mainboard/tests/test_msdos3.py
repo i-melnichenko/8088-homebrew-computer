@@ -50,6 +50,21 @@ class LoaderTest(unittest.TestCase):
 
 @unittest.skipUnless(IMAGE.exists(), 'build MS-DOS 3.31 with make msdos3')
 class MSDOS3Test(unittest.TestCase):
+    def test_ctrl_alt_del_reloads_dos_and_keeps_drive_b(self):
+        board = CardBoard(image=IMAGE.read_bytes(), saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')])
+        board.image_b[:] = pc.image_builder.build_fat12(board.image[:512], [])
+        board.keys.append(13)
+        board.run_until(b'\r\nA>', 220)
+        board.command('ECHO KEEP>B:KEEP.TXT', b'\r\nA>')
+        board.command('B:')
+        board.tx.clear()
+        board.keys.extend(key_record(0x53ff))
+        board.run_until(b'\r\nA>', 220)
+        self.assertIn(VERSION, board.tx)
+        self.assertNotIn(b'RAM POST', board.tx)
+        self.assertIn(b'KEEP\r\n', board.command('TYPE B:KEEP.TXT', b'\r\nA>'))
+        self.assertEqual(board.image, IMAGE.read_bytes())
+
     def test_uart_boot_and_program(self):
         session = DOSSession(IMAGE.read_bytes())
         session.boot()

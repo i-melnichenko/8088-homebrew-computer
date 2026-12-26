@@ -15,19 +15,9 @@ RT_UART equ 2
 RT_HZ equ 18                    ; integer hint; exact period is 65536 PIT clocks
 RT_DIVISOR equ 0                  ; PIT encodes divisor 65536 as zero
 
-; All routines below preserve registers unless explicitly documented.
-runtime_initialize:
-    RUNTIME_ENTER
-    push ax
-    push cx
-    push di
-    mov di, RT_FLAGS
-    xor ax, ax
-    mov cx, (RT_END - RT_FLAGS) / 2
-    rep stosw
-    mov byte [es:RT_PAUSED], 1
-    cmp byte [es:BIOS_STATE_BASE + PIC_PRESENT], 1
-    jne .done
+; Restore the BIOS IRQ handlers without touching disk or UART state. IF=0.
+; Clobbers AX. All other routines preserve registers unless documented.
+runtime_vectors:
     push es
     xor ax, ax
     mov es, ax
@@ -45,6 +35,21 @@ runtime_initialize:
     mov [es:(PIC_VECTOR_BASE + 6) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 7) * 4 + 2], ax
     pop es
+    ret
+
+runtime_initialize:
+    RUNTIME_ENTER
+    push ax
+    push cx
+    push di
+    mov di, RT_FLAGS
+    xor ax, ax
+    mov cx, (RT_END - RT_FLAGS) / 2
+    rep stosw
+    mov byte [es:RT_PAUSED], 1
+    cmp byte [es:BIOS_STATE_BASE + PIC_PRESENT], 1
+    jne .done
+    call runtime_vectors
     cmp byte [es:BIOS_STATE_BASE + PIT_PRESENT], 1
     jne .uart
     cmp byte [es:BIOS_STATE_BASE + PIT_RUNNING], 1

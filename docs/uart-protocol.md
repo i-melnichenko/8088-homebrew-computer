@@ -122,6 +122,10 @@ range is checked first.
   output and retry state, the same mode keeps them. Reset selects 0.
 - A key is ASCII plus a PC scan code, with ASCII 0 for extended keys. The queue holds
   fifteen. There are no modifier or release events.
+- KEYBOARD_EVENT reserves `FF 53` for [Ctrl+Alt+Del](../firmware/8088-mainboard/docs/bios-api.md#warm-boot).
+  It bypasses the key queue. The BIOS acknowledges it before restarting and
+  accepts an immediate retry with the same sequence without restarting twice.
+  The monitor ignores the chord. A warm boot keeps the mode and disk mount.
 - TERMINAL_POLL requires mode 2 and returns up to 64 output bytes unchanged.
 - Detaching does not stop the OS.
 

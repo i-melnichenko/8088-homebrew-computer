@@ -45,6 +45,16 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
 %endmacro
 
 api_initialize:
+    call api_vectors
+    LOAD_STATE ax
+    mov es, ax
+    mov byte [es:API_HOST_MODE], 0
+    mov byte [es:OS_RUNNING], 0
+    mov byte [es:API_HOST_VALID], 0
+    jmp api_console_reset
+
+; Cold and warm starts enter with SS=0, IF=DF=0. Leaves ES=0, preserves BX.
+api_vectors:
     mov ax, ss
     mov es, ax
     xor di, di
@@ -80,12 +90,6 @@ api_initialize:
     ; Clearing the BDA initialized BIOS_BANK_POINTER to RAM0.
     mov word [es:BIOS_BANK_SIGNATURE], 0B105h
     mov word [es:0460h], 2000h
-    LOAD_STATE ax
-    mov es, ax
-    mov byte [es:API_HOST_MODE], 0
-    mov byte [es:OS_RUNNING], 0
-    mov byte [es:API_HOST_VALID], 0
-    call api_console_reset
     ret
 
 ; Called at reset and before launching a program; no hardware writes.
@@ -122,6 +126,10 @@ api_board_ok:
     and word [ss:bp + 6], 0FFFEh
 api_return:
     cli                              ; restore caller IF atomically via IRET
+    cmp byte [es:WARM_PENDING], 0
+    je .debug
+    call pc_warm_check
+.debug:
     cmp byte [es:DBG_PENDING], 0
     je api_restore
     xor al, al
@@ -342,6 +350,10 @@ api_keyboard:
     or word [ss:bp + 6], 40h         ; ZF=1; leave AX unchanged
     jmp api_return
 .get:
+    cmp byte [es:WARM_PENDING], 0
+    je .debug
+    call pc_warm_check
+.debug:
     cmp byte [es:DBG_PENDING], 0
     je .poll
     cli
@@ -426,7 +438,7 @@ api_key_poll:
     jmp keyboard_peek
 .raw:
     call keyboard_peek
-    jnc .done
+    jnc .smart                       ; leave raw UART bytes queued during a peek
     call uart_try_getc
     jc .smart
     ; Raw keyboard input is ASCII. NUL has no accompanying scan code.
@@ -435,9 +447,7 @@ api_key_poll:
     jle .smart
     call api_key_scan
     call keyboard_enqueue
-    jmp keyboard_peek
-.done:
-    ret
+    jmp short .smart
 
 ; Convert ASCII to a PC-style AX key, scan code zero if unknown.
 api_key_scan:

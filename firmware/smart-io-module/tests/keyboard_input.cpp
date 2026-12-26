@@ -92,6 +92,21 @@ int main() {
     report(0,0);
     assert(drain() == noFlags);
 
+    // Both Delete keys, either side of Ctrl/Alt, even if released before
+    // the next poll. Holding the chord must never repeat the reset.
+    for (uint8_t del : {76, 99}) {
+        for (uint8_t mods : {5, 65, 20, 80}) {
+            report(mods, del);
+            report(mods, del);
+            report(0, 0);
+            assert(drain() == (Payloads{0x1C,0x25,0x2F,0x5F}));
+        }
+    }
+    report(5,76);
+    assert(drain() == (Payloads{0x1A,0x20,0x2C,0x2C,0x1C,0x25,0x2F,0x5F}));
+    report(0,0);
+    assert(drain() == noFlags);
+
     // The modifiers overtake waiting keys but never split a record.
     report(0,30);
     report(2,30);

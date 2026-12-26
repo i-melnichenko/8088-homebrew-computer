@@ -2,6 +2,18 @@
 ; The BDA ring at 0040:001E..003D holds up to fifteen AX keys.
 KEYBOARD_BEGIN equ 001Eh
 KEYBOARD_END equ 003Eh
+WARM_BOOT_KEY equ 53FFh               ; reserved Smart IO / framed UART event
+
+; Only input devices can request a restart. INT 16h/AH=05h just stores AX.
+keyboard_event:
+    cmp ax, WARM_BOOT_KEY
+    jne keyboard_enqueue
+    cmp byte [es:OS_RUNNING], 1
+    jne .ignore
+    mov byte [es:WARM_PENDING], 1
+.ignore:
+    clc
+    ret
 
 ; AX=ASCII:scan (AL=ASCII, AH=scan). CF=1 if the ring is full.
 keyboard_enqueue:

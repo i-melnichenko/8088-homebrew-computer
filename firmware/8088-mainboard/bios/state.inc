@@ -37,6 +37,7 @@ UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
 DIAG_ITEM             equ 0192h       ; selection in Diagnostics
 RAM_RETURN_PAGE       equ 0193h       ; Diagnostics for local tests, main menu for UART
 POST_PASSED           equ 0194h       ; all RAM and IRQ paths verified
+WARM_PENDING          equ 0195h       ; restart at a safe foreground boundary
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
 MEM_OK                equ 0198h       ; uint32 successful byte verifications

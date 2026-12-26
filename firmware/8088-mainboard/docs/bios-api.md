@@ -58,6 +58,27 @@ F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/D
 There is no RTC. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz, BIOS
 timeouts follow it.
 
+## Warm boot
+
+After disk boot, **Ctrl+Alt+Del** reloads sector zero of drive A without the
+RAM test or setup prompt. Both microSD selections, access modes, the UART disk
+session and the BIOS clock survive. The BIOS rebuilds the interrupt vectors,
+clears the keyboard queue and resets the PIC, PIT and text display. Unsaved
+work is lost.
+
+The BIOS must poll the keyboard or the framed UART to receive the request.
+INT 16h/AH=01h and 11h keep polling Smart IO even when the program leaves a
+key unread or the keyboard queue is full. The BIOS finishes the current call,
+including any disk transfer, or restarts while waiting in INT 16h. At
+`BOOT FAILED`, **Ctrl+Alt+Del** retries drive A. A program that never returns
+to these services can still require the physical Reset button.
+
+Software can set the [BIOS warm boot flag](https://stanislavs.org/helppc/bios_data_area.html)
+by writing 1234h to 0040:0072 and then jump to FFFF:0000. The ROM checks
+for a relocated BIOS with a mounted boot drive and consumes the flag. Without
+a valid session the reset vector runs POST. INT 19h still reloads drive A
+without rebuilding the interrupt vectors.
+
 ## INT 10h — text console
 
 | AL on entry to AH=00h | Page | AX returned by AH=0Fh | Bytes in BDA 044Ch |
@@ -252,7 +273,9 @@ have no modifiers.
 
 - **Ctrl+Break** empties the queue, sets bit 7 of BDA 0471h, calls INT 1Bh and stores a
   zero word, at the next keyboard call.
-- **Not supported:** key repeat, Pause, Print Screen, SysRq, Ctrl+Alt+Del, INT 15h/AH=4Fh,
+- **Ctrl+Alt+Del** requests a [warm boot](#warm-boot). The chord is ignored in
+  setup. INT 16h/AH=05h can only enqueue a key.
+- **Not supported:** key repeat, Pause, Print Screen, SysRq, INT 15h/AH=4Fh,
   scan codes at port 60h, setting the lock state through 0417h.
 - **Queue:** the BDA ring holds fifteen keys from UART and Smart IO. 0480h and 0482h give
   its limits.
@@ -276,7 +299,8 @@ one payload. 00h..04h are statuses.
 | 1Fh | F12 |
 
 A 16-bit value takes three payloads: 20h plus bits 15..12, 11..6 and 5..0. Any payload
-outside 20h..5Fh ends an incomplete record. Key 0000h is Ctrl+Break. The modifier value
+outside 20h..5Fh ends an incomplete record. Key 0000h is Ctrl+Break. Key 53FFh
+is Ctrl+Alt+Del, captured at key press and never repeated. The modifier value
 is BDA 0417h in the low byte and 0418h in the high byte, with right Ctrl and right Alt
 in bits 2 and 3. A session starts with all modifiers off. Modifier changes go ahead of
 waiting keys.

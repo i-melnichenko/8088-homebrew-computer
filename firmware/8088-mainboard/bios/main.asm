@@ -34,6 +34,10 @@ start:
     cld
     mov ax, cs
     mov ds, ax
+    xor ax, ax
+    mov es, ax
+    cmp word [es:0472h], PC_WARM_FLAG
+    je pc_warm_start
     jmp ram_detect
 
 %include "utils/ram_detect.inc"

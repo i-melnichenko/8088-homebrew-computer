@@ -72,7 +72,7 @@ class HidKeys {
         if (gray) {
             if (scan == 0x1C) return 0xA600;
             if (scan == 0x35) return 0xA400;
-            return scan == 0x53 && !(modifiers & Ctrl) ? 0xA300 : none;
+            return scan == 0x53 ? 0xA300 : none;
         }
         if (scan < 0x3A) return key(scan, 0xF0);
         return scan >= 0x3B && scan <= 0x44 ? key(scan + 0x2D, 0) : none;
@@ -128,6 +128,12 @@ class HidKeys {
         const uint8_t code = scanCode(usage), scan = code & 0x7F;
         const bool gray = code & 0x80;
         if (!code || (modifiers & Gui)) return none;
+        // Modifier updates can overtake queued keys. Send the chord as one
+        // record, once per press, for both Delete and keypad Del.
+        if (scan == 0x53 && (modifiers & Ctrl) && (modifiers & Alt)) {
+            altCode = 0;
+            return warmBoot;
+        }
         // Keypad 0 is only Insert while it does not type a digit.
         const uint8_t toggle = toggleOf(code);
         const bool insert = !(modifiers & Alt) && (gray || !!(modifiers & Shift) == !!(toggles & Num));
@@ -145,6 +151,8 @@ class HidKeys {
     }
 
 public:
+    static constexpr uint16_t warmBoot = 0x53FF;
+
     // Low byte as in 0040:0017. High byte: left Ctrl, left Alt, right Ctrl,
     // right Alt, then Scroll Lock, Num Lock, Caps Lock and Insert held down.
     uint16_t flags() const {

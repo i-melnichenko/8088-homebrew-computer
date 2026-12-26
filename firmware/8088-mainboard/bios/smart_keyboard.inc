@@ -35,7 +35,7 @@ smart_irq_reset:
 
 smart_keyboard_drain:
     mov byte [es:SMART_DRAIN], 1
-    call smart_poll_link
+    call smart_keyboard_step
     mov byte [es:SMART_DRAIN], 0
     ret
 
@@ -46,7 +46,7 @@ smart_keyboard_sync:
     mov di, 64
 .step:
     push di
-    call smart_poll_link
+    call smart_keyboard_step
     pop di
     cmp byte [es:SMART_SESSION], 0
     je .done
@@ -61,18 +61,19 @@ smart_keyboard_sync:
 ; another request. Keyboard-only sessions never wait for the renderer.
 smart_keyboard_monitor:
     cmp byte [es:SMART_SESSION], SMART_DISPLAY
-    jne smart_keyboard_step
+    jne .check
     cmp byte [es:UI_PENDING], 0
-    je smart_keyboard_step
+    je .check
     cmp byte [es:SMART_PHASE], SMART_READY
     jne smart_keyboard_drain
-smart_keyboard_step:
-    call keyboard_peek               ; keep a pending AX key stable for AH=01
-    jnc .return
-    jmp short smart_poll_link
-.return:
+.check:
+    call keyboard_peek               ; let the menu handle its pending key first
+    jc smart_keyboard_step
     ret
-smart_poll_link:
+
+; A guest can peek at the same key indefinitely. Advance the link even
+; with a full BDA ring so Ctrl+Alt+Del can reach keyboard_event.
+smart_keyboard_step:
     cmp byte [es:SMART_SETTLE], 0
     je .sample
     dec byte [es:SMART_SETTLE]
@@ -320,7 +321,7 @@ smart_key_enqueue:
     js smart_modifiers
     test ax, ax
     jz smart_break
-    jmp keyboard_enqueue
+    jmp keyboard_event
 .single:
     mov dl, 3
     cmp al, SMART_KEY_RECORD
