@@ -50,7 +50,7 @@ endif
 	$(GO) -C ../../tools/boardctl run ./cmd -port $(SERIAL_PORT) keyboard
 
 # One ROM image serves boards with and without the optional LCD module.
-test-images: $(BUILD_DIR)/qnx-io.bin
+test-images: $(BUILD_DIR)/qnx-io.bin $(BUILD_DIR)/msdos3-boot.bin
 	$(MAKE) bios os
 
 .PHONY: test-emulator
@@ -59,6 +59,17 @@ test-emulator:
 
 test: test-emulator
 	docker run --rm $(EMULATOR_IMAGE)
+
+# Capture the assembled ROM in Unicorn and use the same rasterizer as the TFT.
+.PHONY: renders
+ifeq ($(shell uname -s),Darwin)
+renders: CXXFLAGS += -isysroot $(shell xcrun --sdk macosx --show-sdk-path)
+endif
+renders: test-emulator | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -std=c++17 -I../smart-io-module/src scripts/render-tft.cpp \
+		$$(pkg-config --cflags --libs libpng) -o $(BUILD_DIR)/render-tft
+	docker run --rm -e PYTHONPATH=tests $(EMULATOR_IMAGE) python scripts/capture-tft.py > $(BUILD_DIR)/ui-screens.bin
+	$(BUILD_DIR)/render-tft $(addprefix ../../docs/renders/bios-,post.png drives.png diagnostics.png debugger.png update.png) < $(BUILD_DIR)/ui-screens.bin
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -84,19 +95,36 @@ $(BUILD_DIR)/city.com: $(PROGRAMS_DIR)/citylights/main.asm lib/bios_api.inc | $(
 $(BUILD_DIR)/video.com: $(SMART_IO_DIR)/video.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
 
-# DOS includes Zork I and adapts local Digger and Prince of Persia files.
-# MSDOS_SOURCE_DIR overrides the Microsoft download.
-.PHONY: msdos
-msdos: $(BUILD_DIR)/msdos-boot.bin $(BUILD_DIR)/msdos-io.bin $(BUILD_DIR)/doshello.com
-	python3 scripts/make-msdos-image.py $(if $(MSDOS_SOURCE_DIR),--source "$(MSDOS_SOURCE_DIR)",)
+# The DOS system disk is independent of the optional disks for drive B.
+.PHONY: games digger zork test-dos-drives test-dos-games
 
-$(BUILD_DIR)/msdos-boot.bin: $(SOFTWARE_DIR)/msdos/boot.asm | $(BUILD_DIR)
+MSDOS3_DISK ?= disks/MSDOS331-1440K.json
+.PHONY: msdos3 test-msdos3
+msdos3: $(addprefix $(BUILD_DIR)/,msdos3-boot.bin doshello3.com)
+	python3 scripts/make-msdos-image.py --msdos3 "$(MSDOS3_DISK)"
+
+$(BUILD_DIR)/msdos3-boot.bin: $(SOFTWARE_DIR)/msdos3/boot.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
 
-$(BUILD_DIR)/msdos-io.bin: $(SOFTWARE_DIR)/msdos/io.asm | $(BUILD_DIR)
-	$(NASM) -f bin -l $(BUILD_DIR)/msdos-io.lst -o $@ $<
+test-msdos3: msdos3 test-emulator
+	docker run --rm -v "$(abspath $(BUILD_DIR)/msdos331.img):/work/firmware/8088-mainboard/build/msdos331.img:ro" \
+		-e PYTHONPATH=tests $(EMULATOR_IMAGE) python -m unittest -v test_msdos3
 
-$(BUILD_DIR)/doshello.com: $(SOFTWARE_DIR)/msdos/programs/hello/main.asm | $(BUILD_DIR)
+games: digger zork
+
+digger zork: $(BUILD_DIR)/msdos3-boot.bin
+	python3 scripts/make-msdos-image.py --game $@
+
+# The emulator writes to private copies of both disks in RAM.
+test-dos-drives: msdos3 test-emulator
+	docker run --rm -v "$(abspath $(BUILD_DIR)/msdos331.img):/work/firmware/8088-mainboard/build/msdos331.img:ro" \
+		$(EMULATOR_IMAGE) python -m unittest discover -s tests -p test_dos_drives.py -v
+
+test-dos-games: msdos3 games test-emulator
+	docker run --rm $(foreach disk,msdos331 digger zork,-v "$(abspath $(BUILD_DIR)/$(disk).img):/work/firmware/8088-mainboard/build/$(disk).img:ro") \
+		$(EMULATOR_IMAGE) python -m unittest discover -s tests -v -k DiggerTest -k ZorkTest
+
+$(BUILD_DIR)/doshello3.com: $(SOFTWARE_DIR)/msdos3/programs/hello/main.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
 
 # QNX is optional. Only the board adapter is built in the test container.

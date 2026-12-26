@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from unicorn.x86_const import UC_X86_REG_EFLAGS
 
-from test_msdos import IMAGE
+from test_msdos3 import IMAGE, VERSION
 from test_sd_boot import CardBoard, VideoBoard, fw, pc
 
 DIGGER = IMAGE.with_name('digger.img')
@@ -663,7 +663,7 @@ class GraphicsTest(unittest.TestCase):
         self.assertEqual(b.rects, 0)
 
 
-@unittest.skipUnless(IMAGE.exists() and DIGGER.exists(), 'build with make msdos digger')
+@unittest.skipUnless(IMAGE.exists() and DIGGER.exists(), 'build with make msdos3 digger')
 class DiggerTest(unittest.TestCase):
     def test_score_io_uses_dos_file(self):
         # Exercise both hooked entry points without playing to a high score.
@@ -686,14 +686,14 @@ class DiggerTest(unittest.TestCase):
             int 21h
         """)[0x8181-0x100:]
         image[offset:offset+len(caller)] = caller
-        b = CardBoard.boot_game(image, writable=True)
+        b = CardBoard.boot_game(image, writable=True, system=IMAGE)
         self.assertIn(b'!', b.command('digger'))
         self.assertIn(b'DIGGER  SCO', b.image_b[pc.ROOT])
         self.assertEqual(b.image, IMAGE.read_bytes())
         self.assertNotIn((7, 39 * 36), b.requests)
 
     def test_digger_from_sd_and_exit(self):
-        board = GraphicsCard.boot_game(DIGGER.read_bytes())
+        board = GraphicsCard.boot_game(DIGGER.read_bytes(), system=IMAGE)
         vectors = [board.cpu.mem_read(n*4, 4) for n in (8, 9, 0x60)]
         board.command('digger', b'Press any key ...')
         self.assertEqual(board.cpu.mem_read(0x449, 1), b'\x04')
@@ -738,4 +738,4 @@ class DiggerTest(unittest.TestCase):
         self.assertFalse(any(op in (4, 7) for op, _ in board.requests))
         board.tx.clear()
         board.keys.extend(b'ver\r')
-        board.run_until(b'MS-DOS Version  2.00')
+        board.run_until(VERSION)

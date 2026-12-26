@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import test_bios as fw
 import test_pc as pc
-from test_msdos import DOSSession, IMAGE
+from dos_session import DOSSession, IMAGE, VERSION
 
 
 def key_record(code):
@@ -375,10 +375,10 @@ class SmartTest(fw.FirmwareTest):
     def test_msdos_ver(self):
         session = DOSSession(IMAGE.read_bytes())
         session.boot()
-        session.wait_output(b'MS-DOS Version  2.00\r\n\r\nA>')
+        session.wait_output(b'\r\nA>')
         start = len(session.output)
         session.board.keys.extend(b'ver\r')
-        self.assertIn(b'MS-DOS Version  2.00', session.wait_output(b'A>', start))
+        self.assertIn(VERSION, session.wait_output(b'A>', start))
         self.assertFalse(session.board.absent_accesses)
 
 
@@ -1761,8 +1761,8 @@ class VideoTest(unittest.TestCase):
     def test_dos_video(self):
         s = DOSSession(IMAGE.read_bytes())
         s.boot()
-        s.wait_output(b'MS-DOS Version  2.00\r\n\r\nA>')
-        self.assertIn(b'MS-DOS Version  2.00', s.board.text())
+        s.wait_output(b'\r\nA>')
+        self.assertIn(VERSION, s.board.text())
         s.board.keys.extend(b'ver\r')
         s.wait_output(b'A>', len(s.output))
-        self.assertGreaterEqual(s.board.text().count(b'MS-DOS Version  2.00'), 2)
+        self.assertGreaterEqual(s.board.text().count(VERSION), 2)

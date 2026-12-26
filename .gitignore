@@ -14,6 +14,7 @@ firmware/8088-mainboard/disks/
 __pycache__/
 *.pyc
 
-# Locally supplied DOS games
-/software/msdos/digger/original/
+# Locally supplied DOS programs and games
+/software/msdos3/programs/nc/original/
+/software/msdos3/programs/digger/original/
 /software/msdos/pop1_4/original/

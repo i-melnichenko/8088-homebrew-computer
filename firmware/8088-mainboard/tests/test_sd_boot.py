@@ -2,7 +2,7 @@
 import binascii
 import unittest
 import test_pc as pc
-from test_msdos import IMAGE
+from dos_session import IMAGE, VERSION
 from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw
 
 
@@ -637,7 +637,7 @@ class SDTest(unittest.TestCase):
             b = CardBoard(image=image)
             b.choose()
             b.keys.append(13)
-            b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
+            b.run_until(b'\r\nA>', 220)
             b.tx.clear()
             b.keys.extend(command)
             b.run_until(b'\r\nA>', 220)
@@ -655,7 +655,7 @@ class SDTest(unittest.TestCase):
         b = IRQCard(image=IMAGE.read_bytes(), irq_mask=0x40, initial_ram=b'X' * 655360)
         b.choose()
         b.type_keys(b'\r')
-        prompt = b'MS-DOS Version  2.00\r\n\r\nA>'
+        prompt = b'\r\nA>'
         b.run_until(prompt, 220)
         # CP437 superscript n and black square seen after A> on the TFT.
         b.rx.extend(b'\xfc\xfe')
@@ -672,15 +672,15 @@ class SDTest(unittest.TestCase):
             self.assertEqual(b.tx, b'\r\r\nA>')
             self.assertEqual(b.text()[start:], b.tx)
         b.rx.extend(b'ver\r')
-        b.run_until(b'MS-DOS Version  2.00')
+        b.run_until(VERSION)
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_no_host(self):
         b = CardBoard(image=IMAGE.read_bytes())
         b.choose()
         b.keys.append(13)
-        b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
+        b.run_until(b'\r\nA>', 220)
         b.tx.clear()
         b.keys.extend(b'ver\r')
-        b.run_until(b'MS-DOS Version  2.00')
-        self.assertIn(b'MS-DOS Version  2.00',b.text())
+        b.run_until(VERSION)
+        self.assertIn(VERSION,b.text())

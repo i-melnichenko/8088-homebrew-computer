@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import test_bios as fw
 import test_pc as pc
-from test_msdos import DOSSession, IMAGE
+from dos_session import DOSSession, IMAGE, VERSION
 from test_smart_keyboard import KeyboardIRQ, SmartBoard, VideoBoard
 
 
@@ -212,11 +212,11 @@ class DebugTest(fw.FirmwareTest):
         with patch.object(fw,'Board',DebugBoard):
             session = DOSSession(IMAGE.read_bytes())
         session.boot()
-        session.wait_output(b'MS-DOS Version  2.00\r\n\r\nA>')
+        session.wait_output(b'\r\nA>')
         b = session.board
         b.debug_keys.append(0x16)
         b.keys.extend(b'\x1fver\r')
-        self.assertIn(b'MS-DOS Version  2.00', session.wait_output(b'A>',len(session.output)))
+        self.assertIn(VERSION, session.wait_output(b'A>',len(session.output)))
         self.assertEqual(len(b.snapshots),1)
         self.assertFalse(b.absent_accesses)
 
