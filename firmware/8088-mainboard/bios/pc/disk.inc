@@ -1,4 +1,5 @@
-; Floppy INT 13h subset: reset, status, CHS read/write, parameters, type.
+; Floppy INT 13h subset: reset, status, CHS read/write, parameters, type and
+; change line.
 pc_disk:
     API_ENTER
     test dl, dl
@@ -22,6 +23,8 @@ pc_disk:
     je .parameters
     cmp ah, 15h
     je .type
+    cmp ah, 16h
+    je .change
     mov ah, 1
     jmp .error
 .reset:
@@ -54,13 +57,24 @@ pc_disk:
     xor ax, ax
     jmp .save_status
 .type:
-    mov ah, 1                  ; floppy without change-line support
+    RUNTIME_ENTER
+    mov ah, [es:PC_SD]          ; the UART disk stays the same until Reset
+    RUNTIME_LEAVE
+    inc ah                      ; 1=floppy, 2=floppy with a change line
+    jmp .success
+.change:
+    call pc_disk_changed
+    jc .error
+    xor ah, ah
     jmp .success
 .protected:
     mov ah, 3
     jmp .error
 .not_installed:
+    cmp ah, 16h
     mov ah, 80h
+    jne .return_error
+    mov ah, 1                   ; an invalid drive number, not an open door
     jmp .return_error
 .not_ready:
     mov ah, 80h
@@ -172,6 +186,11 @@ pc_disk:
     ja .bad_dest
 .valid_dest:
     pop bx
+    ; As on the AT, the first transfer after a change fails once. DOS then
+    ; checks the disk before it writes buffers that belong to the old one.
+    mov dl, [ss:bp - 8]
+    call pc_disk_changed
+    jc .error
 .next:
     mov ax, di
     cmp byte [ss:bp - 1], 3
@@ -258,6 +277,45 @@ pc_disk:
     RUNTIME_LEAVE
     mov [ss:bp - 2], ax
     jmp api_board_ok
+
+; DL=installed drive. CF=1: AH=80h without a disk, or AH=06h once after a
+; change. The change stays pending while the drive is empty. Clobbers AH.
+pc_disk_changed:
+    push bx
+    push es
+    push ax
+    LOAD_BANK ax
+    mov es, ax
+    pop ax
+    mov ah, 80h
+    cmp byte [es:PC_MOUNTED], 1
+    jne .report
+    xor bx, bx
+    test dl, dl
+    jz .slot
+    mov bl, SD_RECORD
+.slot:
+    cmp byte [es:PC_SD], 0
+    je .same                        ; UART cannot change its disk
+    mov bl, [es:SD_DRIVES+bx]
+    dec bl
+    cmp bl, SD_RW                   ; ready: read only or read/write
+    jae .report
+    mov bl, dl
+    xor bh, bh
+    mov ah, 6
+    cmp byte [es:PC_CHANGED+bx], 0
+    mov byte [es:PC_CHANGED+bx], 0
+    jne .report
+.same:
+    clc
+    jmp short .done
+.report:
+    stc
+.done:
+    pop es
+    pop bx
+    ret
 
 ; AX=LBA. Host supplies chunks while normal keyboard/terminal frames continue.
 pc_read_sector:

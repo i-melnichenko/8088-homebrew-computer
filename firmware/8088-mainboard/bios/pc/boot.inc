@@ -44,6 +44,7 @@ pc_boot:
     or bl, 40h                     ; two microSD drives, even if B is empty
     call sd_invalidate
 .disk_ready:
+    mov word [es:PC_CHANGED], 0    ; the OS has not seen any disk yet
     RUNTIME_LEAVE
     xor ax, ax
     mov ds, ax

@@ -328,6 +328,23 @@ class PCBootTest(unittest.TestCase):
 
     def test_disk_bounds_readonly_status_and_native_com_return(self):
         program = com('''
+            mov ax, 1500h           ; no change line over UART
+            xor dx, dx
+            int 13h
+            jc failed
+            cmp ah, 1
+            jne failed
+            mov ax, 1600h
+            int 13h
+            jc failed
+            cmp ah, 0
+            jne failed
+            mov ax, 1600h
+            inc dx                  ; and no drive B
+            int 13h
+            jnc failed
+            cmp ah, 1
+            jne failed
             mov ax, 0301h
             xor dx, dx
             int 13h

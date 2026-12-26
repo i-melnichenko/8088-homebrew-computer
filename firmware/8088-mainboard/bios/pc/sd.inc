@@ -329,7 +329,8 @@ sd_exchange:
     ret
 
 ; ES=bank. Check both records of an SD_CONFIG reply before publishing either.
-; CF=1 if malformed. Clobbers AX/BX/CX/SI/DI.
+; Another image, or a drive that gained or lost its image, is a disk change.
+; A new access mode is not. CF=1 if malformed. Clobbers AX/BX/CX/SI/DI.
 sd_publish:
     mov si, PC_SECTOR
     call .validate
@@ -342,10 +343,39 @@ sd_publish:
     pop ds
     mov si, PC_SECTOR
     mov di, SD_DRIVES
+    xor bx, bx
+.record:
+    lodsb
+    call .ready
+    mov ah, al
+    mov al, [di]
+    inc di
+    call .ready
+    cmp al, ah
+    mov cx, SD_NAME
+    jne .changed
+    repe cmpsb
+    je .same
+.changed:
+    mov byte [PC_CHANGED+bx], 1
+.same:
+    add si, cx                       ; past the rest of both names
+    add di, cx
+    inc bx
+    cmp bl, 2
+    jb .record
+    mov si, PC_SECTOR
+    mov di, SD_DRIVES
     mov cx, SD_RECORD                ; words, so both records
     rep movsw
     pop ds
+    clc
 .done:
+    ret
+.ready:                              ; AL=mode -> FFh if readable, else 0
+    dec al
+    cmp al, SD_RW
+    sbb al, al
     ret
 .validate:
     cmp byte [es:si], SD_MISSING

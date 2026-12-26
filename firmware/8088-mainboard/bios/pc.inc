@@ -11,6 +11,7 @@ PC_WRITABLE equ 8019h
 PC_SD equ 801Ah                 ; 1=Smart IO image
 PC_SD_BOOT equ 801Bh            ; PC_SECTOR already holds verified boot sector
 PC_LAST equ 801Ch               ; last INT 13h status by DL, two bytes
+PC_CHANGED equ 801Eh            ; unreported disk change by DL, two bytes
 PC_CACHE_VALID equ 8020h
 PC_CACHE_LENGTH equ 8021h
 PC_BOOT_SEQUENCE equ 8023h

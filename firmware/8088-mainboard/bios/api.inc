@@ -405,7 +405,7 @@ api_scan_pairs_end:
 
 ; INT 60h board extension: AH=00 capabilities, 01 clear, 02 padded line,
 ; 03 glyph, 04 raw cell, 05 console ASCIZ, 06 runtime, 07 ticks,
-; 08 cooperative delay, 09 UART block, 0A console info.
+; 08 cooperative delay, 09 UART block, 0A console info, 0B Smart IO.
 api_board:
     API_ENTER
     cmp ah, 00h
@@ -430,6 +430,8 @@ api_board:
     je .uart_block
     cmp ah, 0Ah
     je .console_info
+    cmp ah, 0Bh
+    je api_smart
     jmp api_error
 .console_info:
     xor ax, ax
@@ -636,6 +638,96 @@ api_board:
     call api_console_putc
     pop si
     jmp .string_byte
+
+; One Smart IO record through the mailbox shared with keyboard, video and
+; disks. AL=operation, BX=drive action, ES:DI=buffer. Sectors stay with INT 13h,
+; which keeps the cache and the write permissions consistent.
+api_smart:
+    call sd_record_size
+    jc api_error
+    mov dx, cx                       ; the last byte must not wrap the segment
+    dec dx
+    add dx, di
+    jc api_error
+    cmp al, SD_CONFIG
+    je .drives
+    xor bx, bx
+    cmp al, SD_LIST
+    je .start
+    mov bx, NET_MARKER
+    jmp short .start
+.drives:
+    ; Zero reads both assignments. The OS runs from A, so only B may change.
+    test bx, bx
+    jz .start
+    cmp bh, 1
+    jne api_error
+.start:
+    push cx
+    push ax
+    LOAD_BANK dx
+    mov es, dx
+    cmp al, NET_COMMAND
+    jne .invalidate
+    mov ds, [ss:bp - 16]
+    mov si, di
+    mov di, PC_SECTOR
+    rep movsb
+    push cs
+    pop ds
+.invalidate:
+    cmp al, SD_CONFIG
+    jne .request
+    call sd_invalidate               ; B can change even if its reply is lost
+    mov al, SD_CONFIG
+.request:
+    call sd_exchange
+    pop dx                           ; DL=operation, CF still from the transfer
+    pop cx
+    sbb ah, ah
+    cmp dl, NET_COMMAND
+    jne .reply
+    call net_wipe
+.reply:
+    test ah, ah
+    jnz .failed
+    cmp dl, NET_COMMAND
+    je .ok
+    cmp dl, SD_CONFIG
+    jne .copy
+    push cx
+    call sd_publish
+    pop cx
+    mov al, 0
+    jc .failed
+.copy:
+    push es
+    pop ds
+    mov si, PC_SECTOR
+    mov di, [ss:bp - 12]
+    mov es, [ss:bp - 16]
+    rep movsb
+.ok:
+    and word [ss:bp + 6], 0FFFEh
+    jmp short .leave
+.failed:
+    test al, al
+    jnz .status
+    mov al, 80h                      ; no answer or a damaged reply
+    cmp dl, SD_CONFIG
+    jne .status
+    cmp word [ss:bp - 4], 0
+    je .status
+    mov byte [es:PC_CHANGED + 1], 1  ; B may already hold another image
+.status:
+    mov [ss:bp - 1], al
+    or word [ss:bp + 6], 1
+.leave:
+    push cs
+    pop ds
+    LOAD_STATE ax
+    mov es, ax
+    jmp api_return
 
 ; DX = row:column. CF=1 outside the physical LCD.
 api_valid_position:
