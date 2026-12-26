@@ -96,7 +96,7 @@ $(BUILD_DIR)/video.com: $(SMART_IO_DIR)/video.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<
 
 # The DOS system disk is independent of the optional disks for drive B.
-.PHONY: quickbasic test-quickbasic games digger zork test-dos-drives test-dos-games
+.PHONY: quickbasic test-quickbasic games digger pop zork test-dos-drives test-dos-games
 
 MSDOS3_DISK ?= disks/MSDOS331-1440K.json
 SMARTIO_DIR := $(SOFTWARE_DIR)/msdos3/programs/smartio
@@ -117,9 +117,9 @@ test-msdos3: msdos3 test-emulator
 quickbasic: $(BUILD_DIR)/msdos3-boot.bin
 	python3 scripts/make-msdos-image.py --quickbasic
 
-games: digger zork
+games: digger pop zork
 
-digger zork: $(BUILD_DIR)/msdos3-boot.bin
+digger pop zork: $(BUILD_DIR)/msdos3-boot.bin
 	python3 scripts/make-msdos-image.py --game $@
 
 # The emulator writes to private copies of both disks in RAM.
@@ -132,8 +132,8 @@ test-dos-drives: msdos3 test-emulator
 		$(EMULATOR_IMAGE) python -m unittest discover -s tests -p test_dos_drives.py -v
 
 test-dos-games: msdos3 games test-emulator
-	docker run --rm $(foreach disk,msdos331 digger zork,-v "$(abspath $(BUILD_DIR)/$(disk).img):/work/firmware/8088-mainboard/build/$(disk).img:ro") \
-		$(EMULATOR_IMAGE) python -m unittest discover -s tests -v -k DiggerTest -k ZorkTest
+	docker run --rm $(foreach disk,msdos331 digger pop zork,-v "$(abspath $(BUILD_DIR)/$(disk).img):/work/firmware/8088-mainboard/build/$(disk).img:ro") \
+		$(EMULATOR_IMAGE) python -m unittest discover -s tests -v -k DiggerTest -k PrinceTest -k ZorkTest
 
 $(BUILD_DIR)/doshello3.com: $(SOFTWARE_DIR)/msdos3/programs/hello/main.asm | $(BUILD_DIR)
 	$(NASM) -f bin -o $@ $<

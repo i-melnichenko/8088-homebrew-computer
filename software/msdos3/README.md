@@ -49,9 +49,10 @@ A build replaces its image, so back up your files first.
 | --- | --- | --- | --- |
 | [QuickBASIC 4.5](programs/quickbasic/README.md) | `quickbasic` | `qb45.img` | `QB` |
 | [Digger](programs/digger/README.md) | `digger` | `digger.img` | `DIGGER` |
+| [Prince of Persia 1.3](programs/pop/README.md) | `pop` | `pop.img` | `PRINCE` |
 | [Zork I](programs/zork/README.md) | `zork` | `zork.img` | `ZORK1` |
 
-`make games` builds both games. All but Zork need local original files.
+`make games` builds all three games. All but Zork need local original files.
 
 ## Smart IO utility
 

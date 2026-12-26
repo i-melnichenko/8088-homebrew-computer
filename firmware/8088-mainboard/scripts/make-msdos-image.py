@@ -59,6 +59,37 @@ def digger_files(build_dir):
     return [('DIGGER.COM', target.read_bytes()), ('DIGGER.TXT', (source/'DIGGER.TXT').read_bytes())]
 
 
+def prince_files(build_dir):
+    source = PROGRAMS/'pop/original'
+    binary = source/'PRINCE.EXE'
+    original = binary.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    if digest != '1315bbf282c85a5d014ff4ef24b3a015f639a503044b43abe17fe0a33e55341d':
+        raise ValueError('unsupported PRINCE.EXE revision for Smart IO (expected DOS 1.3)')
+    target = build_dir.resolve()/'prince.exe'
+    subprocess.run(['nasm', '-f', 'bin', '-o', str(target), '../smart.asm'],
+                   cwd=source, check=True)
+    patched = target.read_bytes()
+    # DOS adds the load segment to each of these words at EXEC time.
+    count, paragraphs = struct.unpack_from('<HH', original, 6)
+    table = struct.unpack_from('<H', original, 24)[0]
+    header = paragraphs * 16
+    if len(patched) != len(original) or patched[:header] != original[:header]:
+        raise ValueError('PRINCE.EXE size or MZ header changed')
+    for offset, segment in struct.iter_unpack('<HH', original[table:table+4*count]):
+        pos = header + segment * 16 + offset
+        if original[pos:pos+2] != patched[pos:pos+2]:
+            raise ValueError('Smart IO code overlaps a PRINCE.EXE relocation')
+    # DOS 1.3 reads a 27-byte CONFIG.DAT. Video driver 5 is VGA, sound is off.
+    resources = ('CDUNGEON CPALACE FAT GUARD GUARD1 GUARD2 IBM_SND1 IBM_SND2 KID LEVELS '
+                 'PRINCE PV SHADOW SKEL TITLE VDUNGEON VIZIER VPALACE').split()
+    files = [('PRINCE.EXE', patched), ('CONFIG.DAT', struct.pack('<H25x', 5))]
+    for stem in resources:
+        name = stem + '.DAT'
+        files.append((name, (source/name).read_bytes()))
+    return files
+
+
 # Microsoft MS-DOS 3.31 of June 1989 on one 1.44 MB disk, as a raw image.
 MSDOS331_SHA256 = 'fa60c0d328c2df8636fd54b7c051f2016cec7159fbb9211a604ae1e33cf04398'
 # Tools for the ports, CMOS and ROM of the 286 that this disk was made for.
@@ -122,6 +153,7 @@ def data_image(boot, serial, label, files):
 
 GAMES = {
     'digger': (0x80880003, b'DIGGER', digger_files),
+    'pop': (0x80880004, b'PRINCE', prince_files),
     'zork': (0x80880005, b'ZORK I', zork_files),
 }
 
