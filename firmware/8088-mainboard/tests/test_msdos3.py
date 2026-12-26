@@ -54,6 +54,11 @@ class MSDOS3Test(unittest.TestCase):
         session = DOSSession(IMAGE.read_bytes())
         session.boot()
         self.assertIn(VERSION, session.wait_output(b'A>'))
+        board = session.board
+        self.assertIn((0x2f3, 0xff), board.io_writes)
+        self.assertIn((0x2f4, 0xff), board.io_writes)
+        self.assertEqual((board.lcr, board.mcr, board.fcr, board.ier), (3, 0x0b, 1, 1))
+        self.assertEqual(board.uart_divisor, [12, 0])
         self.assertIn(b'Hello from Microsoft MS-DOS!', session.command('HELLO'))
         self.assertIn(VERSION, session.command('VER'))
         self.assertFalse(session.board.absent_accesses)
@@ -134,6 +139,11 @@ class MSDOS3Test(unittest.TestCase):
         board.image_b[:] = pc.image_builder.build_fat12(system[:512], [])
         board.type_keys(b'\r')
         board.run_until(b'A>', 220)
+        self.assertIn(VERSION, board.tx)
+        # With the disk on microSD, COM1 also has to receive raw console input.
+        board.tx.clear()
+        board.rx.extend(b'VER\r')
+        board.run_until(b'\r\nA>')
         self.assertIn(VERSION, board.tx)
         board.tx.clear()
         board.type_keys(b'CHKDSK\r')

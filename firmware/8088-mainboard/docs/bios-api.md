@@ -194,6 +194,14 @@ AH bit 7 reports a timeout. In terminal mode output goes through a 64-byte queue
 AH is 60h on success, 80h on timeout. Raw receive is unavailable in framed modes. In
 keyboard-only mode boardctl does not show output.
 
+On Rev. 2, U7 decodes A7..A5 and the UART uses A2..A0. Ports 2F0h..2F7h therefore
+mirror COM1. During boot, MS-DOS 3.31 IO.SYS writes FFh to 2F2h..2F7h. On entry
+to a BIOS service or IRQ4, the ROM checks for LCR=FFh and all five MCR bits set.
+It restores 8N1, external I/O and the one-byte receive trigger without changing
+the divisor or interrupt enables. The original write to 2F2h can clear bytes
+already in the hardware FIFOs. If a request is lost, `boardctl` retries with
+the same sequence number. Other direct UART programming remains unsupported.
+
 ## INT 15h — system configuration
 
 AH=C0h returns CF=0, AH=00h and ES:BX=F000:E6F5. AL is preserved. The table

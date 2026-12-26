@@ -14,7 +14,11 @@ UART_DLM  equ UART_BASE + 1       ; DLAB set
 
 UART_LCR_8N1       equ 03h
 UART_LCR_DLAB      equ 80h
-UART_FCR_ENABLE    equ 07h        ; enable and clear both FIFOs
+UART_FCR_FIFO      equ 01h        ; one-byte RX trigger, no FIFO reset
+UART_FCR_ENABLE    equ UART_FCR_FIFO | 06h  ; enable and clear both FIFOs
+UART_MCR_DTR_RTS   equ 03h
+UART_MCR_IRQ       equ UART_MCR_DTR_RTS | 08h  ; OUT2
+UART_MCR_MASK      equ 1Fh        ; implemented bits on GM16C550
 UART_LSR_DATA_READY equ 01h
 UART_LSR_THR_EMPTY equ 20h
 
@@ -40,7 +44,7 @@ uart_initialize:
     mov al, UART_FCR_ENABLE
     out dx, al
     mov dx, UART_MCR
-    mov al, 03h                   ; DTR and RTS asserted
+    mov al, UART_MCR_DTR_RTS
     out dx, al
     ret
 

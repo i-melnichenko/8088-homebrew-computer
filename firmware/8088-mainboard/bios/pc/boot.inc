@@ -54,7 +54,7 @@ pc_boot:
     mov [1Eh * 4 + 2], cs
     mov ax, cs
     mov ds, ax
-    call runtime_enable
+    call runtime_api_enable
     ; Publish the first disk request before pumping frames for video.
     xor ax, ax
     call pc_read_sector

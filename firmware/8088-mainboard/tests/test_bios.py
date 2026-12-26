@@ -126,6 +126,7 @@ class Board:
         self.irq0_epoch = 0
         self.ier = 0
         self.mcr = 3
+        self.fcr = 0
         self.pit_reload = 65536
         self.hardware_irqs = 0
         self.irq_instructions = self.irq_shadow = 0
@@ -297,7 +298,12 @@ class Board:
         self.pit_read_high = True
         return value & 0xff
 
+    def decode_port(self, port):
+        # Rev. 2: U7 selects the UART on A7..A5 = 111, U14 sees only A2..A0.
+        return self.uart_base + (port & 7) if port & 0xe0 == 0xe0 else port
+
     def input(self, cpu, port, size, user):
+        port = self.decode_port(port)
         if port in (0x80,0x81):
             self.lcd_reads.append(port)
         self.pit_tick()
@@ -311,11 +317,19 @@ class Board:
             if self.pic == "last-bus":
                 return self.last_bus
             return self.pic if isinstance(self.pic, int) else 0xff
+        if port == self.uart_base + 3:
+            return self.lcr
+        if port == self.uart_base + 4:
+            return self.mcr
         if port == self.uart_base + 7:
             self.last_bus = self.uart_scratch
             return self.uart_scratch
         if port == self.uart_base + 5:
             return (0x60 if self.tx_ready else 0) | bool(self.rx)
+        if self.lcr & 0x80 and port in (self.uart_base, self.uart_base + 1):
+            return self.uart_divisor[port - self.uart_base] or 0
+        if port == self.uart_base + 1:
+            return self.ier
         if port == self.uart_base and self.rx:
             return self.rx.popleft()
         return 0
@@ -323,6 +337,7 @@ class Board:
     def output(self, cpu, port, size, value, user):
         self.pit_tick()
         self.io_writes.append((port, value))
+        port = self.decode_port(port)
         if port in (0x40, 0x43):
             self.pit_write(port, value)
         self.last_bus = value
@@ -347,13 +362,15 @@ class Board:
         if port == self.uart_base + 3:
             self.lcr = value
         if port == self.uart_base + 4:
-            self.mcr = value
+            self.mcr = value & 0x1f
         if port == self.uart_base + 1 and not self.lcr & 0x80:
             self.ier = value
         if self.lcr & 0x80 and port in (self.uart_base, self.uart_base + 1):
             self.uart_divisor[port - self.uart_base] = value
-        if port == self.uart_base + 2 and value & 2:
-            self.rx.clear()
+        if port == self.uart_base + 2:
+            self.fcr = value & 0xc9  # trigger level, DMA mode, FIFO enable
+            if value & 2:
+                self.rx.clear()
         if port == self.uart_base and not self.lcr & 0x80 and self.mcr & 0x10:
             self.rx.append(value)
             return
@@ -484,6 +501,89 @@ class FirmwareTest(unittest.TestCase):
         self.assertTrue(reached,"API client did not finish")
         self.board.cpu.hook_del(hook)
         return bytes(self.board.cpu.mem_read(result_address,128))
+
+
+class UARTMirrorTest(FirmwareTest):
+    # Reproduce the IO.SYS 3.31 port writes without requiring the DOS disk.
+    probe = """
+        mov dx, 02f2h
+        mov al, 0ffh
+        mov cx, 6
+    probe:
+        out dx, al
+        inc dx
+        loop probe
+    """
+
+    def test_dos_probe_then_serial_output(self):
+        for irq in (False, True):
+            with self.subTest(irq=irq):
+                b = self.board = (Board(pic=True, pit='running', irq_delivery='working')
+                                  if irq else Board())
+                result = self.run_api(self.probe + """
+                    mov dx, 03fbh
+                    in al, dx
+                    mov [results], al
+                    xor dx, dx
+                    mov ax, 0141h
+                    int 14h
+                    mov [results+1], ax
+                    mov ax, 0e42h
+                    int 10h
+                """)
+                self.assertEqual(result[:3], b'\xffA\x60')
+                self.assertEqual(b.tx, b'AB')
+                self.assertEqual((b.lcr, b.mcr, b.fcr), (3, 0x0b if irq else 3, 1))
+                self.assertEqual(b.ier, int(irq))
+                self.assertEqual(b.uart_divisor, [12, 0])
+
+    def test_terminal_poll_retry_after_dos_clears_fifo(self):
+        b = self.board = Board()  # No IRQ4 to move the request into the RX ring.
+        self.assertEqual(b.transact(KEYBOARD_MODE, b'\x02'), b'\0\0')
+        b.tx.clear()
+        request = encode(TERMINAL_POLL, b.sequence)
+        self.run_api(self.probe + """
+            xor dx, dx
+            mov ax, 0141h
+            int 14h
+        """, incoming=request)
+        self.assertFalse(b.rx)
+        self.assertFalse(b.tx)
+        # boardctl repeats the identical frame after a timeout.
+        self.run_api("mov ah, 1\nint 16h", incoming=request)
+        self.assertEqual(decode(b.tx), (TERMINAL_POLL | 0x80, b.sequence, b'\0\0A'))
+
+    def test_irq4_during_probe_does_not_read_divisor_or_flush_input(self):
+        class PendingRX(Board):
+            def output(self, cpu, port, size, value, user):
+                super().output(cpu, port, size, value, user)
+                if port == 0x2f3:
+                    self.rx.append(ord('K'))
+
+        b = self.board = PendingRX(pic=True, pit='running', irq_delivery='working')
+        result = self.run_api("""
+            cli
+            mov dx, 02f2h
+            mov al, 0ffh
+            out dx, al
+            inc dx
+            out dx, al
+            int 0ch                 ; DLAB set, MCR still normal
+            in al, dx
+            mov [results], al
+            inc dx
+            out dx, al
+            int 0ch                 ; repair before the first BIOS call
+            dec dx
+            in al, dx
+            mov [results+1], al
+            xor dx, dx
+            mov ah, 2
+            int 14h
+            mov [results+2], al
+        """)
+        self.assertEqual(result[:3], b'\xff\x03K')
+        self.assertFalse(b.rx)
 
 
 class MonitorV2Test(unittest.TestCase):

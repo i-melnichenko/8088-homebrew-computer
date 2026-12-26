@@ -40,7 +40,7 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
 
 %macro API_ENTER 0
     API_SAVE
-    call runtime_enable             ; IRQ handlers only touch private runtime state
+    call runtime_api_enable
     mov ax, [ss:bp - 2]
 %endmacro
 
