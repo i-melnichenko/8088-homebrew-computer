@@ -87,6 +87,7 @@ func runWithSerial(args []string, open func(string) (io.ReadWriteCloser, error))
 			fmt.Fprintln(os.Stderr, "boardctl: EEPROM SHA-256 verified")
 		}
 	case "bios-write":
+		cmd.biosWrite.log = os.Stderr
 		if err := writeBIOS(c, cmd.biosWrite, func(done, total int) {
 			if done%1024 == 0 || done == total {
 				fmt.Fprintf(os.Stderr, "boardctl: flashed %d/%d bytes\n", done, total)

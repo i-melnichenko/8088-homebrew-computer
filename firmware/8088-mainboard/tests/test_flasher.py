@@ -152,6 +152,23 @@ class FlasherTest(unittest.TestCase):
         self.assertEqual(page[9][8:11], '▒░░')
         self.assertEqual(b.colors[9*40+8], 0x71)
 
+    def test_interrupted_write_continues_only_at_the_next_block(self):
+        b = VideoBoard()
+        b.eeprom_mode()
+        block = bytes(range(64))
+        for offset in (0, 64):
+            self.assertEqual(write(b, offset, block), b'\0')
+        count = len(b.eeprom_writes)
+        # boardctl searches for the next block with these requests.
+        for offset in (0, 192, 32704):
+            self.assertEqual(write(b, offset, block), b'\x12')
+        self.assertEqual(write(b, 64, block[::-1]), b'\x12')
+        self.assertEqual(write(b, 64, block), b'\0')
+        self.assertEqual(len(b.eeprom_writes), count)
+        self.assertEqual(write(b, 128, block), b'\0')
+        self.assertEqual(len(b.eeprom_writes), count + 64)
+        self.assertEqual(b.transact(fw.RESET), b'\x12')
+
     def test_lost_display_does_not_block_serial_or_lcd(self):
         b = VideoBoard()
         b.eeprom_mode()

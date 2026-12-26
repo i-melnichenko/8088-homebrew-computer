@@ -21,7 +21,8 @@ type biosSerial struct {
 	writable      bool
 	requests      []protocol.Frame
 	packet        []byte
-	flashStatus   byte
+	protected     bool // SW1 off, programming fails
+	disconnectAt  int  // drop the connection before this offset
 	loadStatus    byte
 	enterStatus   byte
 	shortLoad     bool
@@ -31,8 +32,14 @@ type biosSerial struct {
 	dropped       bool
 	lastWrite     []byte
 	lastReply     []byte
-	programmed    int
-	resetCount    int
+	programmed    int // the next offset, as in the updater
+	block         struct {
+		valid            bool
+		offset           int
+		data             []byte
+		sequence, status byte
+	}
+	resetCount int
 }
 
 func newBIOSSerial() *biosSerial {
@@ -102,9 +109,8 @@ func (s *biosSerial) Write(packet []byte) (int, error) {
 			data[0] = 17
 			break
 		}
-		if s.flashStatus != 0 {
-			data[0] = s.flashStatus
-			break
+		if s.disconnectAt != 0 && s.programmed >= s.disconnectAt {
+			return 0, errors.New("disconnected")
 		}
 		if len(f.Data) < 5 || len(f.Data) > 4+protocol.MaxBIOSWriteLength {
 			return 0, errors.New("invalid WRITE size")
@@ -117,12 +123,7 @@ func (s *biosSerial) Write(packet []byte) (int, error) {
 			data[0] = 17
 			break
 		}
-		offset := int(address - 0xf8000)
-		if offset != s.programmed || offset%64 != 0 || len(f.Data[4:]) != 64 {
-			return 0, errors.New("WRITE blocks must be consecutive aligned pages")
-		}
-		copy(s.image[offset:], f.Data[4:])
-		s.programmed += len(f.Data[4:])
+		data[0] = s.program(int(address-0xf8000), f)
 	case protocol.Reset:
 		s.resetCount++
 	case protocol.Ping:
@@ -137,6 +138,34 @@ func (s *biosSerial) Write(packet []byte) (int, error) {
 		s.packet = nil
 	}
 	return len(packet), err
+}
+
+// program follows eeprom_write in the updater.
+func (s *biosSerial) program(offset int, f protocol.Frame) byte {
+	b, data := &s.block, f.Data[4:]
+	if s.programmed == protocol.BIOSImageSize && offset == 0 && f.Sequence != b.sequence {
+		s.programmed, b.valid = 0, false
+	}
+	if b.valid && offset == b.offset {
+		if !bytes.Equal(data, b.data) {
+			return 18
+		}
+		if b.status == 0 || f.Sequence == b.sequence {
+			return b.status
+		}
+	}
+	if offset != s.programmed {
+		return 18
+	}
+	b.valid, b.offset, b.sequence, b.status = true, offset, f.Sequence, 0
+	b.data = append([]byte(nil), data...)
+	if s.protected {
+		b.status = 19
+		return b.status
+	}
+	copy(s.image[offset:], data)
+	s.programmed += len(data)
+	return 0
 }
 
 func (s *biosSerial) Read(dst []byte) (int, error) {
@@ -277,7 +306,7 @@ func TestBIOSWritePagesRetriesHashAndReset(t *testing.T) {
 }
 
 func TestBIOSWriteFailureNeverResets(t *testing.T) {
-	for _, scenario := range []string{"rev1", "write", "hash", "read", "short", "active", "enter", "extra_ack"} {
+	for _, scenario := range []string{"rev1", "write", "hash", "read", "short", "enter", "extra_ack"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := newBIOSSerial()
 			s.writable = true
@@ -285,15 +314,13 @@ func TestBIOSWriteFailureNeverResets(t *testing.T) {
 			case "rev1":
 				s.writable = false
 			case "write":
-				s.flashStatus = 19
+				s.protected = true
 			case "hash":
 				s.corruptRead = true
 			case "read":
 				s.loadStatus = 19
 			case "short":
 				s.shortLoad = true
-			case "active":
-				s.mode = true
 			case "enter":
 				s.enterStatus = 10
 			case "extra_ack":
@@ -303,13 +330,80 @@ func TestBIOSWriteFailureNeverResets(t *testing.T) {
 			if err == nil || s.resetCount != 0 {
 				t.Fatalf("err=%v resets=%d", err, s.resetCount)
 			}
-			if scenario == "active" && (len(s.requests) != 1 || !strings.Contains(err.Error(), "already active")) {
-				t.Fatalf("active session was modified: %v", err)
-			}
 			if scenario == "rev1" && (!strings.Contains(err.Error(), "unsupported") || s.programmed != 0) {
 				t.Fatalf("rev1 result: %v", err)
 			}
 		})
+	}
+}
+
+// Every run uses a new client, so its sequence numbers repeat as they do in
+// separate boardctl processes.
+func TestBIOSWriteContinuesActiveSession(t *testing.T) {
+	image := memoryPattern(1, protocol.BIOSImageSize)
+	other := bytes.Repeat([]byte{0x5a}, protocol.BIOSImageSize)
+	last := protocol.BIOSImageSize - 64
+	flash := func(s *biosSerial, data []byte) error {
+		c, err := client.NewFlasher(s, nil)
+		if err != nil {
+			return err
+		}
+		return writeBIOS(c, biosWriteOptions{data: data, resetAfter: true, timeout: defaultBIOSWriteTimeout}, nil)
+	}
+	interrupted := func(offset int, data []byte) func(*testing.T, *biosSerial) {
+		return func(t *testing.T, s *biosSerial) {
+			s.disconnectAt = offset
+			if err := flash(s, data); err == nil || s.programmed != offset {
+				t.Fatalf("interruption: programmed=%d err=%v", s.programmed, err)
+			}
+			s.disconnectAt = 0
+		}
+	}
+	failed := func(offset int) func(*testing.T, *biosSerial) {
+		return func(t *testing.T, s *biosSerial) {
+			interrupted(offset, image)(t, s)
+			s.protected = true
+			for range 3 {
+				if err := flash(s, image); err == nil || !strings.Contains(err.Error(), "status 19") {
+					t.Fatalf("protected EEPROM: %v", err)
+				}
+			}
+			s.protected = false
+		}
+	}
+	for name, prepare := range map[string]func(*testing.T, *biosSerial){
+		"nothing written":  func(_ *testing.T, s *biosSerial) { s.mode = true },
+		"first block":      interrupted(64, image),
+		"middle":           interrupted(16384, image),
+		"last block":       interrupted(last, image),
+		"complete":         func(t *testing.T, s *biosSerial) { s.corruptRead = true; _ = flash(s, image); s.corruptRead = false },
+		"write protected":  failed(64),
+		"other image":      interrupted(16384, other),
+		"other image, end": interrupted(last, other),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newBIOSSerial()
+			s.writable = true
+			prepare(t, s)
+			if s.resetCount != 0 {
+				t.Fatal("reset before the image was complete")
+			}
+			if err := flash(s, image); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(s.image, image) || s.resetCount != 1 {
+				t.Fatalf("image matches=%v resets=%d", bytes.Equal(s.image, image), s.resetCount)
+			}
+		})
+	}
+
+	// The updater repeats a failed block only with the same bytes.
+	s := newBIOSSerial()
+	s.writable = true
+	failed(64)(t, s)
+	before := append([]byte(nil), s.image...)
+	if err := flash(s, other); err == nil || !strings.Contains(err.Error(), "original") || !bytes.Equal(s.image, before) || s.resetCount != 0 {
+		t.Fatalf("other image after a failed block: %v", err)
 	}
 }
 
