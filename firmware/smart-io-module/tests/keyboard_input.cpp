@@ -1,12 +1,27 @@
 #include "../src/keyboard_input.h"
 #include <cassert>
+#include <vector>
 
 int main() {
     keyboard::Input input;
+    using Payloads = std::vector<uint8_t>;
     auto report = [&](uint8_t mods, uint8_t a, uint8_t b = 0, uint8_t c = 0) {
         uint8_t data[] = {mods,0,a,b,c,0,0,0};
         input.report(data, sizeof data);
     };
+    // Every payload is stable until the mailbox has latched it.
+    auto drain = [&]() {
+        Payloads out;
+        while (const uint8_t payload = input.peek()) {
+            assert(input.peek() == payload && payload < 0x7F);
+            out.push_back(payload);
+            input.consume(payload);
+            if (payload <= 4) break;
+        }
+        return out;
+    };
+    const Payloads noFlags = {0x1A,0x20,0x20,0x20}, leftShift = {0x1A,0x20,0x20,0x22};
+    auto join = [](Payloads a, const Payloads &b) { a.insert(a.end(), b.begin(), b.end()); return a; };
 
     input.capture(true);
     assert(input.peek() == 1);
@@ -14,12 +29,12 @@ int main() {
     uint8_t idle = input.peek();
     report(2,79,68,69); // Shift+Right, F11, F12
     input.consume(idle); // a key arrived while U8 was being latched
-    assert(input.peek() == 10 && input.peek() == 10);
     assert(input.controls(false) == 1 && input.controls(true) == 17);
     assert(input.fpsPending && input.breakPending);
+    assert(drain() == join(leftShift, {10}));
     input.reset(keyboard::Disconnected); // link loss while held
     assert(!input.controls(true) && !input.fpsPending && !input.breakPending);
-    assert(input.peek() == 1);
+    assert(drain() == join(noFlags, {1})); // Shift does not stay down
     input.reset(keyboard::Ready);
     assert(!input.peek());
     report(0,79);
@@ -39,6 +54,10 @@ int main() {
     assert(!input.peek());
     report(0,5);
     assert(input.peek() == 'b');
+    report(1,6); // the debugger has no use for Ctrl+C or the modifiers
+    input.consume('b');
+    assert(!input.peek());
+    report(0,0);
     input.debugInput(false);
     assert(!input.peek());
 
@@ -61,4 +80,43 @@ int main() {
     assert(input.peek() == 3 && !input.controls(false));
     report(0,82);
     assert(input.peek() == 5);
+    assert(drain() == Payloads{5});
+
+    // Records: 7800h is Alt+1, 2E03h Ctrl+C and 0000h Ctrl+Break.
+    report(4,30);
+    assert(drain() == join({0x1A,0x20,0x28,0x28}, {0x1C,0x27,0x40,0x20}));
+    report(1,6);
+    assert(drain() == join({0x1A,0x20,0x24,0x24}, {0x1C,0x22,0x58,0x23}));
+    report(1,72);
+    assert(drain() == (Payloads{0x1C,0x20,0x20,0x20}));
+    report(0,0);
+    assert(drain() == noFlags);
+
+    // The modifiers overtake waiting keys but never split a record.
+    report(0,30);
+    report(2,30);
+    report(2,31);
+    report(0,0);
+    report(2,0);
+    assert(input.peek() == 0x1A);
+    input.consume(0x1A);
+    report(0,0);
+    assert(drain() == join(Payloads{0x20,0x20,0x22}, join(noFlags, {'1',0x1C,0x20,0x2D,0x20})));
+
+    // The debugger can interrupt a record. Its rest follows afterwards.
+    report(1,6);
+    for (uint8_t payload : {0x1A,0x20,0x24}) { assert(input.peek() == payload); input.consume(payload); }
+    input.debugInput(true);
+    assert(!input.peek());
+    input.debugInput(false);
+    assert(drain() == (Payloads{0x24,0x1C,0x22,0x58,0x23}));
+
+    // A new session learns the active modifiers, and only those.
+    input.capture(false);
+    input.capture(true);
+    assert(drain() == (Payloads{0x1A,0x20,0x24,0x24}));
+    report(0,0);
+    input.capture(false);
+    input.capture(true);
+    assert(!input.peek());
 }

@@ -11,6 +11,16 @@ import test_pc as pc
 from test_msdos import DOSSession, IMAGE
 
 
+def key_record(code):
+    """Payloads of a key that has no short form."""
+    return bytes((0x1c, 0x20 + (code >> 12), 0x20 + (code >> 6 & 63), 0x20 + (code & 63)))
+
+
+def modifiers(low, high=0):
+    """AL and AH of INT 16h/AH=12h, without the toggle keys held in AH."""
+    return b'\x1a' + key_record(high << 8 | low)[1:]
+
+
 class SmartBoard(fw.Board):
     """U4 retains OUT. U8 may still contain the previous reply for several INs."""
     def __init__(self, *args, **kwargs):
@@ -20,7 +30,24 @@ class SmartBoard(fw.Board):
         self.stale = 0
         self.online = True
         self.mode = None
+        self.record_left = 0
         super().__init__(*args, **kwargs)
+
+    def next_key(self):
+        if not self.keys:
+            return 0
+        payload = self.keys.popleft()
+        if self.record_left and 0x20 <= payload < 0x60:
+            self.record_left -= 1
+        else:
+            self.record_left = 3 if payload in (0x1a, 0x1c) else 0
+        return payload
+
+    def drop_record(self):
+        """The module never continues a record in a new session."""
+        while self.record_left and self.keys and 0x20 <= self.keys[0] < 0x60:
+            self.next_key()
+        self.record_left = 0
 
     def input(self, cpu, port, size, user):
         if port != 0xc0:
@@ -40,6 +67,7 @@ class SmartBoard(fw.Board):
         self.commands.append(value)
         self.previous, self.stale = self.reply, 3
         if value == 0xf0:
+            self.drop_record()
             self.mode, self.reply = 'hello', 0x4b
         elif value == 0xf1 and self.mode == 'hello':
             self.mode, self.reply = 'bios', 0xc2
@@ -49,7 +77,7 @@ class SmartBoard(fw.Board):
         elif self.mode == 'bios':
             assert value == self.next_cmd, (value, self.next_cmd)
             self.next_cmd ^= 1
-            self.reply = ((value & 1) << 7) | (self.keys.popleft() if self.keys else 0)
+            self.reply = ((value & 1) << 7) | self.next_key()
 
 
 class SmartTest(fw.FirmwareTest):
@@ -137,7 +165,7 @@ class SmartTest(fw.FirmwareTest):
 
     def test_peek_repeated_keys_and_empty_queue(self):
         self.board = SmartBoard()
-        self.board.keys.extend(b'\x01\x02\x03aa\x05\x1c\x1a\x1e')
+        self.board.keys.extend(b'\x01\x02\x03aa\x05' + key_record(0x2e03) + key_record(0x2c1a) + b'\x1e')
         result = self.run_api('''
         mov di, results
 .peek:  mov ah, 1
@@ -161,6 +189,166 @@ class SmartTest(fw.FirmwareTest):
 .fail:
         ''')
         self.assertEqual(result[:17], b'a\x1e'*4+b'\x00\x48\x03\x2e\x1a\x2c\x00\x44\x01')
+
+    def test_standard_and_enhanced_keys_match_the_ibm_bios(self):
+        # Verified against KEYBRD.ASM of the PC/XT (01/10/86).
+        def standard(code):
+            high, low = code >> 8, code & 255
+            if high == 0xe0:
+                return (0x1c00 if low in (10, 13) else 0x3500) | low
+            if high > 0x84 or high and low == 0xf0:
+                return None
+            return high << 8 if high and low == 0xe0 else code
+
+        def enhanced(code):
+            return code & 0xff00 if code >> 8 and code & 255 == 0xf0 else code
+
+        codes = [0x1e61, 0x0221, 0x48e0, 0x4800, 0x4838, 0x53e0, 0x7800, 0x8400, 0x8500, 0x84e0,
+                 0x85e0, 0xa500, 0x01f0, 0x0ef0, 0x00f0, 0x00e0, 0x00fe, 0xe00d, 0xe00a, 0xe02f,
+                 0x3b00, 0x5400, 0x7200, 0x0300, 0x565c, 0x2e03]
+        last = 0x1071  # q ends every ring
+        for function, translate in ((0, standard), (0x10, enhanced)):
+            expected = [k for k in map(translate, codes) if k is not None] + [last]
+            for source in ('records', 'stored'):
+                with self.subTest(function=function, source=source):
+                    self.board = SmartBoard()
+                    stored = ''
+                    if source == 'records':
+                        for code in codes:
+                            self.board.keys.extend(key_record(code))
+                        self.board.keys.extend(b'q')
+                    else:  # fifteen at a time through AH=05h
+                        stored = ', '.join(map(str, codes + [last]))
+                    result = self.run_api(f"""
+                        mov di, results
+                        mov si, codes
+                    .next:
+                        cmp si, codes_end
+                        jae .peek
+                        lodsw
+                        mov cx, ax
+                        mov ah, 5
+                        int 16h
+                        test ax, ax
+                        jz .next
+                        cmp ax, 1                ; full, store it again later
+                        jne .fail
+                        sub si, 2
+                    .peek:
+                        mov ah, {function + 1}
+                        int 16h
+                        jz .peek
+                        mov bx, ax
+                        mov ah, {function}
+                        int 16h
+                        cmp ax, bx
+                        jne .fail
+                        stosw
+                        cmp ax, {last}
+                        jne .next
+                        mov ah, {function + 1}
+                        int 16h
+                        jnz .fail
+                        stosw
+                    .fail:
+                    """, data=f'codes: {"dw " + stored if stored else ""}\ncodes_end:')
+                    got = struct.unpack(f'<{len(expected)}H', result[:2*len(expected)])
+                    self.assertEqual([hex(k) for k in got], [hex(k) for k in expected])
+
+    def test_modifiers_overtake_waiting_keys(self):
+        self.board = SmartBoard()
+        # Right Alt and left Ctrl, Caps Lock on and held, while x waits.
+        self.board.keys.extend(b'x' + modifiers(0x4c, 0x49) + b'y')
+        result = self.run_api("""
+            mov ah, 1
+        .peek:
+            int 16h
+            jz .peek
+            mov ah, 2
+            int 16h
+            mov [results], ax
+            mov ah, 12h
+            int 16h
+            mov [results+2], ax
+            xor ax, ax
+            mov es, ax
+            mov ax, [es:0417h]
+            mov [results+4], ax
+            mov al, [es:0496h]
+            mov [results+6], al
+            mov ah, 0
+            int 16h
+            mov [results+7], ax
+            mov ah, 10h
+            int 16h
+            mov [results+9], ax
+            mov ax, [es:0480h]
+            mov [results+11], ax
+            mov ax, [es:0482h]
+            mov [results+13], ax
+        """)
+        self.assertEqual(result[:15], bytes.fromhex('4c00 4c49 4c41 18 782d 7915 1e00 3e00'))
+
+    def test_break_calls_int_1b_and_empties_the_ring(self):
+        self.board = SmartBoard()
+        self.board.keys.extend(b'ab' + key_record(0) + b'c')
+        result = self.run_api("""
+            xor ax, ax
+            mov es, ax
+            mov word [es:1bh*4], handler
+            mov [es:1bh*4+2], cs
+        .wait:
+            mov ah, 2                    ; takes every waiting key
+            int 16h
+            cmp byte [results], 0
+            je .wait
+            mov al, [es:0471h]
+            mov [results+1], al
+            mov ah, 0
+            int 16h
+            mov [results+2], ax
+            mov ah, 0
+            int 16h
+            mov [results+4], ax
+        """, data="""
+        handler:
+            inc byte [cs:results]
+            iret
+        """)
+        self.assertEqual(result[:6], b'\x01\x80\0\0c\x2e')
+
+    def test_broken_record_and_restarted_module(self):
+        class RestartingBoard(SmartBoard):
+            def output(self, cpu, port, size, value, user):
+                if port == 0xc0 and value in (0x60, 0x61) and self.restart and not self.keys:
+                    self.mode, self.restart = None, False
+                super().output(cpu, port, size, value, user)
+
+        RestartingBoard.restart = False
+        self.board = b = RestartingBoard()
+        b.restart = True
+        # A lost payload ends the record at the next one that cannot belong to it.
+        b.keys.extend(modifiers(2) + key_record(0x7800)[:3] + b'\x05' + key_record(0x7900) + b'q')
+        result = self.run_api("""
+            mov di, results
+            mov cx, 3
+        .get:
+            mov ah, 0
+            int 16h
+            stosw
+            loop .get
+            mov ah, 2
+            int 16h
+            stosb
+        .held:                           ; the new session clears the modifiers
+            mov ah, 2
+            int 16h
+            test al, al
+            jnz .held
+            mov byte [di], 1
+        """)
+        self.assertEqual(result[:8], b'\0\x48\0\x79q\x10\x02\x01')
+        self.assertEqual(b.commands.count(0xf1), 2)
 
     @patch.object(fw, 'Board', SmartBoard)
     def test_direct_boot_shell_uart_and_recovery(self):
@@ -225,7 +413,7 @@ class VideoBoard(SmartBoard):
         elif self.mode == 'video' and value in (0x60, 0x61):
             assert self.pending is None and self.next_cmd == value
             self.next_cmd ^= 1
-            reply = ((value & 1) << 7) | (self.keys.popleft() if self.keys else 0)
+            reply = ((value & 1) << 7) | self.next_key()
         elif self.mode == 'video' and (value == 0xf6 or 0x10 <= value <= 0x51):
             reply = self.empty_drives(value)
         else:
@@ -578,6 +766,41 @@ class SmartIRQTest(fw.FirmwareTest):
         ''')
         self.assertEqual(result[:5], b'a\x1ea\x1e\xce')
         self.assertEqual(b.interrupts.count(0x0d), 2)  # probe + one early edge
+
+    def test_modifier_changes_raise_an_interrupt(self):
+        class Typist(IRQBoard):
+            events = []
+
+            def output(self, cpu, port, size, value, user):
+                super().output(cpu, port, size, value, user)
+                if port == 0xc0 and value == 0xf9 and self.events:
+                    self.type_keys(self.events.pop(0))
+
+        self.board = b = Typist(pic=True, pit='running', irq_delivery='working', irq_mask=2)
+        polls = b.commands.count(0x60) + b.commands.count(0x61)
+        b.events = [modifiers(2), modifiers(0), key_record(0x1e00)]
+        result = self.run_api('''
+            mov di, results
+        .down:
+            mov ah, 2
+            int 16h
+            test al, al
+            jz .down
+            stosb
+        .up:
+            mov ah, 2
+            int 16h
+            test al, al
+            jnz .up
+            stosb
+            xor ah, ah
+            int 16h
+            stosw
+        ''')
+        self.assertEqual(result[:4], b'\2\0\0\x1e')
+        self.assertEqual(b.interrupts.count(9), 4)  # probe and three events
+        # Two records of modifiers and one key, each with an idle reply, not a busy loop.
+        self.assertLess(b.commands.count(0x60) + b.commands.count(0x61) - polls, 40)
 
     @patch.object(fw, 'Board', IRQBoard)
     def test_renegotiate_after_relocation(self):

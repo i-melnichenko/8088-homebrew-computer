@@ -6,6 +6,8 @@ namespace keyboard {
 // Mailbox values above 04h carry key data. The bus loop offers IRQs on 04h.
 enum Status : uint8_t { Ready = 0, Disconnected = 1, Overflow = 2, Unsupported = 3 };
 
+constexpr uint8_t debugKey = 0x1F; // F12, opens the debugger of the BIOS
+
 void begin();
 void capture(bool on);
 bool takeBreak();

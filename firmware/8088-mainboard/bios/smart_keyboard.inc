@@ -1,6 +1,8 @@
 ; Smart IO, CS6. One foreground step per idle pass or INT 16h
 ; poll. Never spin on a peripheral or access the expansion bus from IRQs.
 ; ES = relocated BIOS state, DS = ROM. Clobbers AX/BX/CX/DX/SI and flags.
+SMART_KEY_RECORD   equ 1Ch           ; followed by three payloads 20h..5Fh
+SMART_FLAGS_RECORD equ 1Ah
 SMART_PROBE   equ 0F7h               ; D7h, assert IRQ until next command
 SMART_ARM     equ 0F9h               ; D9h, assert IRQ when a key is ready
 SMART_SLEEP   equ 0FDh               ; D9h received, U8 contains no key
@@ -35,6 +37,24 @@ smart_keyboard_drain:
     mov byte [es:SMART_DRAIN], 1
     call smart_poll_link
     mov byte [es:SMART_DRAIN], 0
+    ret
+
+; Collect the events that the module holds, as INT 09h does on a PC, so that
+; the modifiers in the BDA are current. A busy module ends the wait early.
+smart_keyboard_sync:
+    mov byte [es:SMART_SYNC], 1
+    mov di, 64
+.step:
+    push di
+    call smart_poll_link
+    pop di
+    cmp byte [es:SMART_SESSION], 0
+    je .done
+    cmp byte [es:SMART_SYNC], 0
+    je .done
+    dec di
+    jnz .step
+.done:
     ret
 
 ; With a display burst pending, finish an in-flight key without issuing
@@ -119,12 +139,14 @@ smart_poll_link:
     jne .stale
     mov byte [es:SMART_SESSION], SMART_DISPLAY
     mov byte [es:SMART_PHASE], SMART_READY
+    call smart_modifiers_reset
     call video_driver_resume
     jmp debug_driver_arm
 .text_reply:
     cmp al, 0C2h
     jne .stale
     mov byte [es:SMART_SESSION], SMART_KEYS
+    call smart_modifiers_reset
 .poll:
     mov al, SMART_POLL
     jmp .send
@@ -215,6 +237,7 @@ smart_poll_link:
     sub ax, [es:SMART_START_TICK]
     cmp ax, SMART_TICKS
     jae .poll
+    mov byte [es:SMART_SYNC], 0
     ret
 .absent:
     mov byte [es:SMART_SESSION], 0
@@ -268,9 +291,43 @@ smart_poll_link:
 
 ; AL = seven-bit payload. Deliver PC-style keys through the same BDA
 ; ring as UART input. 00..04 are statuses/reserved, never keystrokes.
+; A record carries 16 bits: any other key, or the modifiers.
 smart_key_enqueue:
     cmp al, 1Fh                      ; F12, including boards without D4
     je debug_request
+    mov dl, [es:SMART_RECORD]
+    mov byte [es:SMART_RECORD], 0    ; any other payload ends a record
+    test dl, dl
+    jz .single
+    mov ah, al
+    sub ah, 20h
+    cmp ah, 40h
+    jae .single
+    mov bx, [es:SMART_VALUE]
+    mov cl, 6
+    shl bx, cl
+    or bl, ah
+    mov [es:SMART_VALUE], bx
+    dec dx
+    test dl, 3
+    jz .complete
+.expect:
+    mov [es:SMART_RECORD], dl
+    ret
+.complete:
+    mov ax, bx
+    test dl, dl
+    js smart_modifiers
+    test ax, ax
+    jz smart_break
+    jmp keyboard_enqueue
+.single:
+    mov dl, 3
+    cmp al, SMART_KEY_RECORD
+    je .expect
+    mov dl, 83h
+    cmp al, SMART_FLAGS_RECORD
+    je .expect
     cmp al, 20h
     jae .ascii
     cmp al, 08h
@@ -281,34 +338,62 @@ smart_key_enqueue:
     je .ascii
     cmp al, 1Bh
     je .ascii
-    cmp al, 1Ch                      ; Ctrl+C (03h is a status on the wire)
-    je .break
-    cmp al, 1Ah
-    je .eof
     mov bx, smart_extended
     cs xlat
     test al, al
-    jz .ignore
+    jz .idle
     mov ah, al
     xor al, al
-    jmp keyboard_enqueue
-.break:
-    mov ax, 2E03h
-    jmp keyboard_enqueue
-.eof:
-    mov ax, 2C1Ah
+    cmp ah, 45h                      ; F1..F10
+    jb .extended
+    mov al, 0E0h                     ; gray navigation keys
+.extended:
     jmp keyboard_enqueue
 .ascii:
     call api_key_scan
     jmp keyboard_enqueue
-.ignore:
+.idle:
+    mov [es:SMART_SYNC], al
     ret
+
+; A new session starts without modifiers. The module then sends any that
+; are active.
+smart_modifiers_reset:
+    xor ax, ax
+    mov [es:SMART_RECORD], al
+; AL=0040:0017. AH=0040:0018 with the right Ctrl and Alt keys in bits 2..3,
+; which belong to 0040:0096 together with the mark of an enhanced keyboard.
+smart_modifiers:
+    push es
+    LOAD_BDA dx
+    mov es, dx
+    mov dl, ah
+    and dl, 0Ch
+    or dl, 10h
+    mov [es:0496h], dl
+    and ah, 0F3h
+    mov [es:0417h], ax
+    pop es
+    ret
+
+; Ctrl+Break empties the ring, calls INT 1Bh and leaves a zero word.
+smart_break:
+    push es
+    LOAD_BDA dx
+    mov es, dx
+    mov byte [es:0471h], 80h
+    mov dx, [es:041Ah]
+    mov [es:041Ch], dx
+    pop es
+    int 1Bh
+    xor ax, ax
+    jmp keyboard_enqueue
 smart_extended:
     db 0,0,0,0,0,48h,50h,4Bh       ; 05..07 up/down/left
     db 0,0,4Dh,47h,4Fh,0           ; 0A..0C right/home/end
     db 49h,51h,52h,53h              ; 0E..11 PgUp/PgDn/Insert/Delete
     db 3Bh,3Ch,3Dh,3Eh,3Fh,40h,41h,42h ; 12..19 F1..F8
-    db 0,0,0,43h,44h,0              ; 1D..1E F9..F10
+    db 0,0,0,43h,44h                ; 1D..1E F9..F10
 
 ; INT 16h/AH=80h. Read held Smart IO arrows and F1 (also Shift in 13h)
 ; without consuming keys. The 4Dh reply always has bit 7 set.

@@ -69,8 +69,12 @@ api_initialize:
     mov word [es:13h * 4], pc_disk
     mov word [es:19h * 4], pc_boot_interrupt
     mov word [es:1Ah * 4], pc_time
+    mov word [es:1Bh * 4], pc_null_interrupt
     mov word [es:1Ch * 4], pc_null_interrupt
     mov word [es:0400h], UART_BASE
+    mov word [es:0480h], KEYBOARD_BEGIN
+    mov word [es:0482h], KEYBOARD_END
+    mov byte [es:0496h], 10h         ; the BIOS supports the enhanced keyboard
     ; Clearing the BDA initialized BIOS_BANK_POINTER to RAM0.
     mov word [es:BIOS_BANK_SIGNATURE], 0B105h
     mov word [es:0460h], 2000h
@@ -308,20 +312,28 @@ api_serial:
     jmp api_return
 
 ; INT 16h: UART and optional Smart IO. AH=00 blocks, AH=01 peeks (ZF),
-; AH=02 returns zero modifier state. Raw ASCII or framed host scan codes;
-; terminal sequences are decoded on the PC, not by this handler. No PS/2 yet.
+; AH=02 returns the modifiers, AH=05 stores a key. AH=10..12 are 00..02 for
+; the enhanced keyboard. Raw ASCII or framed host scan codes; terminal
+; sequences are decoded on the PC, not by this handler. No PS/2 yet.
 api_keyboard:
     API_ENTER
     cmp ah, 80h
     je smart_graphics_keys
+    cmp ah, 05h
+    je .store
+    and ah, 0EFh
+    jz .get
     cmp ah, 02h
     je .modifiers
-    cmp ah, 00h
-    je .get
-    cmp ah, 01h
-    jne api_error
+    ja api_error
+.peek:
     call api_key_poll
     jc .empty
+    call .translate
+    jnc .pending
+    call keyboard_take               ; not a key of the standard keyboard
+    jmp .peek
+.pending:
     and word [ss:bp + 6], 0FFBFh     ; ZF=0; do not consume the pending key
     jmp short .result
 .empty:
@@ -338,14 +350,70 @@ api_keyboard:
     call api_key_poll
     jc .get
     call keyboard_take
-    mov [ss:bp - 2], ax
-    jmp api_return
+    call .translate
+    jc .get
 .result:
     mov [ss:bp - 2], ax
     jmp api_return
+.store:
+    mov ax, [ss:bp - 6]
+    call keyboard_enqueue
+    mov ax, 0                        ; keep CF
+    adc al, al                       ; 1 if the ring is full
+    jmp .result
 .modifiers:
-    mov byte [ss:bp - 2], 0
-    jmp api_return
+    call smart_keyboard_sync
+    LOAD_BDA ax
+    mov ds, ax
+    xor ax, ax
+    test byte [ss:bp - 1], 10h
+    jz .standard_modifiers
+    mov ax, [0417h]
+    and ah, 73h
+    mov al, [0496h]                  ; right Ctrl and Alt
+    and al, 0Ch
+    or ah, al
+.standard_modifiers:
+    mov al, [0417h]
+    jmp .result
+
+; AX=key from the ring. AH=10h/11h tell the gray keys apart. AH=00h/01h
+; return the codes of the old keyboard and skip the new keys with CF=1.
+.translate:
+    test byte [ss:bp - 1], 10h
+    jz .standard
+    cmp al, 0F0h
+.fill_in:
+    jne .valid
+    test ah, ah
+    jz .valid
+    xor al, al
+.valid:
+    clc
+    ret
+.standard:
+    cmp ah, 0E0h
+    jne .old
+    mov ah, 1Ch                      ; keypad Enter
+    cmp al, 0Dh
+    je .valid
+    cmp al, 0Ah
+    je .valid
+    mov ah, 35h                      ; keypad /
+    jmp .valid
+.old:
+    cmp ah, 84h
+    ja .skip
+    cmp al, 0F0h
+    jne .gray
+    test ah, ah
+    jz .valid
+.skip:
+    stc
+    ret
+.gray:
+    cmp al, 0E0h
+    jmp .fill_in
 
 api_key_poll:
     cmp byte [es:API_HOST_MODE], 0

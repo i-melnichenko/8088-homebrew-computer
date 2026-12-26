@@ -84,7 +84,7 @@ keyboard_menu_step:
     je .headless
     cmp ax, 3C00h                   ; F2, PC extended key via Smart IO or UART
     je .setup
-    cmp ax, 5300h                   ; Del
+    cmp ah, 53h                     ; Del, gray or on the keypad
     je .setup
     cmp byte [es:POST_PASSED], 1
     jne .nothing
@@ -101,8 +101,11 @@ keyboard_menu_step:
     je .enter
     cmp al, 1Bh
     je .back
+    cmp al, 0E0h                    ; gray arrows
+    je .arrow
     test al, al
     jnz .nothing
+.arrow:
     cmp ah, 48h
     je .up
     cmp ah, 50h

@@ -74,6 +74,9 @@ IRQ_TEST_COUNT        equ 01F6h       ; IRQ0 handler counter (u16)
 VIDEO_GRAPHICS        equ 01F8h       ; OS only, set after graphics acknowledgement
 VIDEO_TEXT_MODE       equ 01F9h       ; selected text mode, also on graphics exit
 SD_KNOWN              equ 01FAh       ; failed automatic queries, or SD_VALID
+SMART_RECORD          equ 01FBh       ; payloads left in a key record, bit 7 for modifiers
+SMART_VALUE           equ 01FCh       ; u16, its bits so far
+SMART_SYNC            equ 01FEh       ; cleared when the module has no more events
 IRQ_TEST_SEQUENCE     equ 01FFh
 
 ; Flasher entry sequence in unused space after the API keyboard state.

@@ -226,7 +226,7 @@ void pollMailbox() {
             reply = 0xA0 | keyboard::controls(tft::graphics.vga);
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
                cmd <= 0x61 && (cmd & 1) == bit) {
-        key = debugger.requested ? 0x1F : keyboard::peek();
+        key = debugger.requested ? keyboard::debugKey : keyboard::peek();
         // Offer IRQ support even before a keyboard connects.
         if (!debugger.active && key <= keyboard::Disconnected) key = irqOffer;
         // Esc in a subview is local. Echo an idle poll so BIOS keeps waiting.
