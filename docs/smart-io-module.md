@@ -1,17 +1,261 @@
-# Smart I/O Module configuration
+# Smart I/O Module
 
-This guide covers the Smart I/O Module PCB Rev 1.2 in
-`hardware/kicad/smart-io-module/`. The expansion slot follows Rev.2
-of the [expansion module standard](expansion-module-standard.md).
+ESP32-S3 module with a BLE keyboard, TFT, microSD and Wi-Fi, PCB Rev 1.2.
+[KiCad project](../hardware/kicad/smart-io-module/smart-io-module.kicad_pro),
+[slot standard](expansion-module-standard.md),
+[firmware guide](../firmware/smart-io-module/README.md).
 
-## Design files
+## Jumpers
 
-[KiCad project](../hardware/kicad/smart-io-module/smart-io-module.kicad_pro)
+Change jumpers with power off.
+
+| Jumper | Selects | Setting for the BIOS |
+| --- | --- | --- |
+| JP1 | `EXP_IO_CS5#`, A0h–BFh | Open |
+| JP2 | `EXP_IO_CS6#`, C0h–DFh | Bridged. All functions use port C0h |
+| JP3, JP4, JP5 | Keyboard IRQ5, IRQ6 or IRQ1 | At most one, see [Interrupt request](#interrupt-request) |
+| JP6 (back) | TFT supply 3.3 V | Bridged |
+| JP7 (back) | TFT supply 5 V | Open. Use it instead of JP6 only if the display accepts 5 V |
+
+**Bridging JP6 and JP7 together shorts the 3.3 V and 5 V rails.** Rev 1.0 and 1.1
+have no JP5 to JP7, their TFT supply is fixed at 3.3 V.
+
+## Wiring
+
+**Power the DevKit from the slot only.** Remove it before connecting USB: D1 does not
+isolate two supplies. Do not press BOOT in the slot, GPIO0 enables the U2 outputs.
+
+The display is a 2.8-inch 240×320 SPI module with an ILI9341 and a microSD socket,
+marked `2.8 TFT SPI 240*320 V1.2`.
+
+| Module pin | Signal | Display pin |
+| --- | --- | --- |
+| J1.1 | GND | TFT 2 |
+| J1.2 | VCC from JP6 or JP7 | TFT 1 |
+| J1.3–J1.8 | CS, RESET, DC, MOSI, SCK, LED | TFT 3–8 |
+| J1.9, J1.10 | MISO, GND | Leave open, also TFT SDO and touch |
+| J2.1, J2.2 | GND, 3.3 V | Leave open, the card is powered through the TFT |
+| J2.3–J2.6 | SD_CS, SD_MOSI, SD_MISO, SD_SCK | Same names on the SD header |
+
+U2 (74HC595) is required for the TFT, microSD and interrupts. D3 (HOLD) is unused.
+
+## Interrupt request
+
+U2 pin 4 (QE) drives the keyboard request through D2 (anode on pad 2) to one jumper.
+
+| Bridged | Route on mainboard Rev. 2 | BIOS **Info → Keyboard** |
+| --- | --- | --- |
+| None | | `Polling` |
+| JP3 | J4.16, `EXP_IRQ5`, IR5 | `IRQ5` |
+| JP4 | J4.17, `EXP_IRQ6`, IR6 | `IRQ6` |
+| JP5 | J4.13, `EXP_IRQ1`, IR1 | `IRQ1` |
+
+The BIOS detects and tests the route, and polls if the test fails or IRQ0 does not
+work. See the [handshake](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
+
+## F12 debugger
+
+D4 (anode on pad 2) connects U2 pin 5 (QF) to NMI (J3.8). With it F12 stops any
+program, without it only a program that calls the BIOS keyboard service.
+See the [debugger guide](../firmware/8088-mainboard/README.md#f12-debugger).
+
+## Mailbox
+
+The CPU writes commands to U4 and reads replies from U8, both at C0h. Only the
+foreground BIOS uses the port, programs call [INT 60h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-requests).
+Commands and replies are hexadecimal, sizes and bit numbers decimal.
+Repeated samples of the same command do not change its reply.
+
+| OUT | IN | Session |
+| --- | --- | --- |
+| F0 | 4B | Discovery, resets the session |
+| F1 | C2 | Keyboard only |
+| F5 | D5 | Keyboard and video |
+| F6 | 7F | [Disk](#disk-protocol) and [network](#wi-fi-and-ota-protocol) transactions |
+
+[Keyboard](../firmware/8088-mainboard/docs/bios-api.md#smart-io-key-payloads) and
+[debugger](../firmware/8088-mainboard/docs/bios-api.md#smart-io-debugger) commands are
+part of the BIOS API document.
+
+## Graphics
+
+A video word takes two strobes: the operation with the high nibble (reply 7F), then
+90 OR the low nibble (reply D5). It restarts keyboard polling at 60.
+The page of modes [04h and 13h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
+is in ESP32 RAM. Text uses 8×8 or 4×8 glyphs in 25 rows of 9 or 10 pixels.
+
+| Operation | Value (hex) | Meaning |
+| --- | --- | --- |
+| E0 | 46, 54 | Clear, home and select 40×25 or 80×25 text respectively, including from graphics |
+| E0 | 55, 56 | Resume 40×25 or 80×25 text after F5h reconnect. Retain the page when the width matches |
+| E0 | 57 | Hold the current TFT snapshot while the BIOS prepares a menu frame |
+| E0 | 58 | Release the hold and allow the next complete snapshot to reach the TFT |
+| E0 | 00..27 | Set column 0..39 in text or mode 04h |
+| E0 | 80..A7 | Set column 40..79 in 80-column text only |
+| E0 | 28..40 | Set row 0..24 in text or mode 04h |
+| E0 | 47, 48 | Hide or show the text cursor |
+| E0 | 49 | No operation. Leaves D5h in U8 and replaces the last command in U4 |
+| E0 | 4A | Enable the F12 break for this video session. The BIOS sends it once an OS runs |
+| E0 | 4B | Fill the text page with spaces in the current attribute, keeping the cursor and text mode |
+| E0 | 5A | Take the cursor position as the top left corner of the next text window |
+| E0 | C0..D8 | Text only. Scroll the window from that corner to the cursor up by 0..24 rows |
+| E0 | E0..F8 | Text only. Scroll the same window down by 0..24 rows |
+| 80 | 00..FF | Teletype output in text or mode 04h. In text each cell keeps its attribute |
+| A0 | 00..FF | Text attribute. Background in the high nibble, foreground in the low nibble |
+| C0 | 00..FF | Write one literal CP437 text cell and advance without scrolling |
+| E0 | 4C | Enter and clear mode 04h |
+| E0 | 4E | Enter mode 13h and clear pixels and palette |
+| E0 | 4D | In graphics, reply A0 OR the five held-key bits from INT 16h/AH=80h |
+| E0 | 50..53 | Mode 04h teletype ink for operation 80 |
+| E0 | 60..7F | Mode 04h pixel. Bit 4 selects XOR, bits 3..2 index the pixel, bits 1..0 select color |
+| E0 | 80..BF | Mode 04h page offset bits 13..8 |
+| 80 | 00..FF | Mode 13h page offset bits 15..8 |
+| A0 | 00..FF | Set graphics page offset bits 7..0 |
+| C0 | 00..FF | Write one byte and advance the offset. Four packed pixels in mode 04h, one pixel or DAC component in mode 13h |
+| E0 | C0..FF | Mode 04h only. Set the six CGA color-select bits, initially 30h |
+
+- A text window includes both corners. New rows get spaces in the current attribute,
+  zero rows clear the window. The BIOS restores the cursor afterwards.
+- A menu page is 57, 46, 47, attribute 70, 4B, the rows, 58. An edit sends only the
+  changed rows between 57 and 58. The 40-column clear keeps the hold, the 80-column
+  clear and both resume commands release it.
+- Mode 13h keeps pixels at 0000..F9FF and 256 six-bit RGB triplets at FA00..FCFF.
+  Writes past FCFF are ignored.
+- The held-key bit for action is F1, in mode 13h also either Shift.
+
+### Mode 13h burst writes
+
+Available after 4E. Standard video words may come between packets.
+
+| U4 command | U8 reply | Meaning |
+| --- | --- | --- |
+| B0..BF | 7F | Start a span with offset bits 15..12 |
+| 00..7F | 70 | Offset bits 11..5 |
+| C0..DF | Echo | Offset bits 4..0 |
+| 00..BF | Echo | Literal byte |
+| C0..DE | Echo | Repeat the preceding literal 1..31 additional times |
+| E0..E3 then D0..DF | Echo each | Literal C0..FF, with bits 5..4 then 3..0 |
+| EF | EF | Commit the span and resume keyboard polling at 60 |
+
+Wait for two matching reply samples after each strobe. Successive commands and
+successive replies must differ, so send a new literal after each repeat code.
+A span holds up to 256 decoded bytes and is checked before the page changes.
+F0 discards an incomplete span.
+
+### Rectangle packets
+
+Available after 4C and 4E. Only the start and the end are acknowledged.
+
+| U4 bytes | U8 reply | Meaning |
+| --- | --- | --- |
+| 10..13 | 7F | Start. Bit 0 is bit 8 of the width, bit 1 alternates on retries |
+| High, low | | Destination offset of the first row |
+| Width, rows | | Low eight bits of the width and the number of rows |
+| CRC | | CRC-8 of the start command and the four bytes above |
+| Pixels | | Row by row. Rows are 320 bytes apart in mode 13h and 80 in mode 04h |
+| Low, high | | 16-bit checksum |
+| EF | A5 or 5A | Commit. 5A means that nothing was written |
+
+- Mode 13h: the offset is the page offset, the packet ends at FD00 or below.
+  Mode 04h: 80 × line + byte, ends at 3E80 or below. Smart IO interlaces the lines.
+- A packet has up to 320 bytes of pixels.
+- CRC-8: polynomial 07, initial value 0.
+- Checksum: offset + width + 256 × rows + the pixels of each row as little-endian
+  words. An odd row starts with a single byte.
+- Timing: the first byte within 5 ms, each following one within 100 µs. Both sides
+  disable interrupts during the packet.
+- A packet with an error is rejected once the bus is quiet. The BIOS sends it up to
+  four times, then treats the link as lost.
+- U4 still holds EF afterwards. Send 49 before a word that starts with EF
+  (CGA colors 30..3F).
+
+## Disk protocol
+
+Wait for each tagged reply before advancing.
+
+| OUT | IN | Meaning |
+| --- | --- | --- |
+| F6 | 7F | Start or restart a transaction |
+| 11 | A1 | List available images |
+| 15 | A1 | Query or configure drives |
+| 13, 14, 1B | A1 | Read, write or packed read by LBA on drive A |
+| 16, 17, 18 | A1 | Read, write or packed read by LBA on drive B |
+| 12, 1A | A1 | Open an image in A by zero-based index, read-only or read/write, without saving the choice |
+| 2x | A2 | Bits 11–8 of the argument, zero for list |
+| 3x | A3 | Bits 7–4 |
+| 4x | 5s | Bits 3–0, execute and return status |
+| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte for list, configuration, mount or ordinary read |
+| 2h, 3l | Bh, Cl | Send high and low nibbles of one byte for write, checking both echoes |
+| 51 | Ds | Commit a complete write and wait for status |
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Success, the data phase follows |
+| 1, 2, 3 | Card not ready, volume unavailable, no images |
+| 4, 5, 6 | Invalid image, read failure, invalid request |
+| 7, 8, 9 | Write protected, write failure, CRC mismatch |
+| A, B, C | Image used by the other drive, settings failure, empty drive |
+
+**List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes.
+
+**Drives (15)** with argument 000 queries both drives. Otherwise bit 8 selects A (0) or
+B (1), bits 9–11 are zero and the low byte is the action:
+
+| Low byte | Action |
+| --- | --- |
+| 10–1F | Select image by zero-based index in the most recent list |
+| 20 | Set read-only |
+| 30 | Set read/write |
+| 40 | Eject |
+
+It returns 36 bytes, A then B: a mode byte (0 empty, 1 read-only, 2 read/write,
+3 unavailable) and a 17-byte name. The module saves name and access in NVS under
+`smart-floppy`, keys `a` and `b`.
+
+**Mount (12, 1A)** closes both images, requires a boot signature and returns sector
+zero. The BIOS uses 15 instead.
+
+**Read** returns 512 bytes as nibbles or in the
+[packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads), which the BIOS
+always uses. All replies end with CRC-16/CCITT-FALSE, low byte first.
+
+**Write:** after status 50 send 512 bytes and the CRC, then 51 once all 1,028 nibble
+echoes match. The CRC starts with a little-endian address word, LBA for A and
+LBA OR 1000 for B. The command argument is the plain LBA. The module writes the
+sector, syncs and reads it back before D0. If the final reply is lost, the BIOS drops
+its cache and reports a failure without repeating the write.
+
+After a transfer keyboard polling restarts at 60. F6 restarts an interrupted
+transaction, F0 returns to discovery.
+
+## Wi-Fi and OTA protocol
+
+These operations use F6 framing with the fixed argument F57 and need neither a card
+nor a video session. Sizes and states are decimal, strings are NUL-padded.
+
+| OUT after F6h | Direction | Payload before CRC |
+| --- | --- | --- |
+| 1Ch | Read | 64 bytes. State, SSID[33], IPv4 text[16], signal text[14] |
+| 1Dh | Write | 98 bytes. Action, SSID[33], password[64] |
+| 1Eh | Read | 409 bytes. Count followed by 12 records of SSID[33] and a locked flag (0 or 1) |
+
+- Write CRCs start with the bytes 57 0F. Commit with 51 after all 200 echoes match.
+  The BIOS never repeats a command after a lost reply.
+- Actions: 1 scan, 2 connect to the saved network, 3 disconnect, 4 forget, 5 join,
+  6 start OTA. Only join carries strings. The module never returns the password.
+
+| State | Meaning |
+| --- | --- |
+| 0–3 | Offline, scanning, connecting, connected |
+| 4 | Scan ready. Read 1Eh once to consume the result |
+| 5–9 | Scan failed, no profile, join failed, save failed, no networks |
+| 10–12 | Updater starting, ready on LAN, ready on fallback AP |
+| 13–16 | Writing, startup failed, update complete, window expired |
+
+During an [update](../firmware/smart-io-module/README.md#update-over-wi-fi) the module
+answers only F6 with 1C.
 
 ## Bill of materials
-
-The table below is derived from the KiCad PCB. It includes both through-hole
-and SMD components.
 
 | Designators | Qty. | Part / value | Footprint / notes |
 | --- | ---: | --- | --- |
@@ -37,200 +281,3 @@ and SMD components.
 | J4 | 1 | Expansion connector B | Right-angle 2×10 male header, 2.54 mm pitch |
 | JP1–JP5 | 5 | Open solder jumpers | Front, I/O address and keyboard IRQ selection |
 | JP6, JP7 | 2 | Open solder jumpers | Back, TFT supply selection |
-
-## TFT display and microSD module
-
-The board is designed to connect a **2.8-inch, 240×320 SPI TFT module based on
-the ILI9341**, with an integrated microSD-card socket.
-The pictured module is marked `2.8 TFT SPI 240*320 V1.2` and exposes the TFT
-and microSD interfaces on the same SPI bus.
-
-`J1` connects the TFT interface; `J2` connects the microSD interface. The
-devices share the SPI clock and data lines, and use independent chip-select
-signals, `TFT_CS` and `SD_CS`. The TFT additionally uses `TFT_RST` and
-`TFT_DC`.
-
-On Smart I/O Rev 1.2, J1 pin 2 (VCC) has no supply until you bridge a
-jumper on the back of the board. With power disconnected, bridge **JP6
-for 3.3 V** or **JP7 for 5 V**. Use JP7 only if the display accepts a 5 V
-supply. **Bridging both jumpers shorts the 3.3 V and 5 V rails.**
-
-J1 pin 8 (LED) and J2 pin 2 (microSD) stay at 3.3 V. The selector does
-not change the SPI logic levels. On Smart I/O Rev 1.0 and 1.1, J1 pin 2
-is fixed at 3.3 V.
-
-For the four-pin SD header on the red V1.2 display PCB, power already comes
-through the TFT wiring. Connect J2 pins 3, 4, 5 and 6 to SD_CS, SD_MOSI,
-SD_MISO and SD_SCK respectively with power off. Leave J2 pins 1 and 2 free.
-The TFT SDO pin must remain disconnected. GPIO42 also drives U8 during
-mailbox replies. Install [SD-aware firmware](../firmware/smart-io-module/README.md#microsd)
-before connecting the socket.
-
-## I/O chip-select
-
-The PCB has no factory-selected I/O window: `JP1` and `JP2` are open solder
-jumpers. Before installing the module, bridge exactly one jumper.
-
-| Jumper to bridge | Selected signal | I/O window |
-| --- | --- | --- |
-| `JP1` | `EXP_IO_CS5#` | `A0h`–`BFh` |
-| `JP2` | `EXP_IO_CS6#` | `C0h`–`DFh` |
-
-Do not bridge both jumpers. The selected window must not be assigned to any
-other installed module.
-
-The standard 8088 BIOS probes C0h for an optional BLE keyboard. Use JP2
-for BIOS input, TFT and microSD or keep C0h free when the module is absent. JP1 works with
-the standalone KBD5 and OTA5 utilities. See the [firmware guide](../firmware/smart-io-module/README.md)
-for the keyboard assembly configuration, pairing and OTA instructions.
-
-## Graphics
-
-The current PCB routes A0..A2 to the ESP32 through U6. J4 pin 11
-(`EXP_MEM_CS5#`) ends at the connector. JP1 and JP2 select I/O cycles
-only. Direct A0000h or B8000h access would require hardware address decoding
-and bus-visible storage. [Modes 04h and 13h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
-share a page in ESP32 RAM through the existing C0h mailbox.
-
-Each standard video word uses two strobes. The first carries the operation and high
-nibble and returns 7Fh. The second carries 90h OR the low nibble and normally
-returns D5h. A completed word restarts keyboard polling at 60h.
-
-| Operation | Value (hex) | Meaning |
-| --- | --- | --- |
-| E0 | 4C | Enter and clear mode 04h, reply D6. Legacy D5 indicates no support |
-| E0 | 4E | Enter mode 13h and clear pixels and palette, reply D6. Legacy D5 indicates no support |
-| E0 | 4F | Enable burst writes for the current mode 13h session. DE enables bursts, D5 keeps standard writes |
-| E0 | 4D | In graphics, reply A0 OR the five held-key bits from INT 16h/AH=80h |
-| E0 | 46 | Clear and restore the text page |
-| E0 | 50..53 | Mode 04h teletype ink for operation 80 |
-| E0 | 60..7F | Mode 04h pixel. Bit 4 selects XOR, bits 3..2 index the pixel, bits 1..0 select color |
-| E0 | 80..BF | Mode 04h page offset bits 13..8 |
-| 80 | 00..FF | Mode 13h page offset bits 15..8 |
-| A0 | 00..FF | Set page offset bits 7..0 |
-| C0 | 00..FF | Write one byte and advance the offset. Four packed pixels in mode 04h, one pixel or DAC component in mode 13h |
-| E0 | C0..FF | Set the six CGA color-select bits |
-
-Mode 13h stores 320×200 indices in row order at 0000..F9FF and the
-256 RGB triplets at FA00..FCFF. The TFT converts the six-bit components
-to RGB565. The module ignores writes past FCFF. Either Shift or F1 sets
-the action bit in mode 13h. F1 alone sets it in mode 04h.
-F12 temporarily displays the debugger over the retained page.
-
-### Mode 13h burst writes
-
-After a successful 4E request the BIOS probes 4F once. Both ends still
-accept standard video words between packets. A mode change or session
-reset clears the negotiation. Values in the table are hexadecimal.
-
-| U4 command | U8 reply | Meaning |
-| --- | --- | --- |
-| B0..BF | 7F | Start a span with offset bits 15..12 |
-| 00..7F | 70 | Offset bits 11..5 |
-| C0..DF | Echo | Offset bits 4..0 |
-| 00..BF | Echo | Literal byte |
-| C0..DE | Echo | Repeat the preceding literal 1..31 additional times |
-| E0..E3 then D0..DF | Echo each | Literal C0..FF, with bits 5..4 then 3..0 |
-| EF | EF | Commit the span and resume keyboard polling at 60 |
-
-Wait for two matching reply samples after each strobe. U4 retains its
-value, so successive commands and successive replies must differ.
-For long runs send a new literal after each repeat code. The receiver
-buffers up to 256 decoded bytes and checks the destination before updating
-the page or palette. While receiving a span it defers TFT painting and
-treats bytes below F0 as packet data. F0 resets the session and discards
-any incomplete span.
-
-## Disk protocol
-
-The [BIOS](../firmware/8088-mainboard/bios/pc/sd.inc) and
-[ESP32](../firmware/smart-io-module/src/sd_link.h) share the C0h latches with
-keyboard and video. Only the foreground BIOS accesses this port. Wait for
-each tagged reply before advancing. Repeated samples of the same latch
-must preserve the reply and the current position. All values below are hex.
-
-| OUT | IN | Meaning |
-| --- | --- | --- |
-| F6 | 7F | Start or restart a transaction |
-| 11, 12, 13 | A1 | List, mount read-only by zero-based index, read by LBA |
-| 14, 1A, 1B | A1 | Write by LBA, mount read/write by index, packed read by LBA |
-| 2x | A2 | Bits 11–8 of the argument, zero for list |
-| 3x | A3 | Bits 7–4 |
-| 4x | 5s | Bits 3–0, execute and return status |
-| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte for list, mount or ordinary read |
-| 2h, 3l | Bh, Cl | Send high and low nibbles of one byte for write, checking both echoes |
-| 51 | Ds | Commit a complete write and wait for status |
-
-Status 0 starts the data phase. Other statuses end the request. Codes 1–6
-mean card not ready, volume unavailable, empty catalog, invalid image,
-read failure and invalid request. Codes 7–9 mean write protection, write
-failure and CRC mismatch. The BIOS retries a 1A mount as 12 only for
-status 6 (old firmware) or 7 (protected image).
-
-A list returns one count byte and sixteen 17-byte NUL-padded ASCII names.
-Both mounts return sector zero. Reads return one 512-byte sector using
-ordinary nibbles or the [packed format](../firmware/8088-mainboard/docs/bios-api.md).
-Replies end with CRC-16/CCITT-FALSE, low byte first.
-
-After write status 50h, send 512 bytes and a little-endian CRC-16/CCITT-FALSE
-over the two-byte little-endian LBA followed by those 512 bytes. Send 51h
-only after all 1,028 nibble echoes match. The module checks the CRC and
-mount permissions, overwrites the sector in the existing image and calls
-`f_sync`. It verifies each physical block by reading it back. D0h confirms
-success. A lost final reply leaves the result uncertain, so the BIOS
-discards its cache and reports failure without replaying the write.
-
-The next keyboard poll in video mode starts at 60h after a successful transfer.
-An interrupted transaction can restart with F6h or return to keyboard
-discovery with F0h. A disk failure never redirects a guest request to UART.
-
-## Interrupt request
-
-Keep JP2 for C0h. For keyboard IRQ1 on Rev 1.2, bridge JP5 and leave
-JP3 and JP4 open. The same ESP32 firmware drives all three routes.
-With power disconnected, check that U2 (74HC595) and D2 (BAT54WS) are
-fitted. U2 pin 4 (QE) drives D2 pad 2 (anode). Pad 1 (cathode, marked end)
-goes to the common side of JP3, JP4 and JP5. **Bridge at most one IRQ
-jumper.** Leave all IRQ jumpers open for polling.
-
-| IRQ jumper | Route on the rev 2 mainboard | BIOS Info → Keyboard |
-| --- | --- | --- |
-| All open | No IRQ connection | `Polling` |
-| JP3 | J4 pin 16 → EXP_IRQ5 → U15 IR5, R26 pull-down | `IRQ5` |
-| JP4 | J4 pin 17 → EXP_IRQ6 → U15 IR6, R27 pull-down | `IRQ6` |
-| JP5 (Rev 1.2) | J4 pin 13 → EXP_IRQ1 → U15 IR1, R22 pull-down | `IRQ1` |
-
-Here J4 is the module's expansion connector B. D3 connects U2 QG to CPU
-HOLD (J4 pin 3). The firmware keeps QG low even when D3 is fitted.
-
-After a successful IRQ0 test, the [standard BIOS](../firmware/8088-mainboard/bios/smart_keyboard.inc)
-looks for a keyboard IRQ offer and verifies delivery on exactly one of
-IRQ1, IRQ5 or IRQ6 through the edge-triggered 8259A. A missing jumper,
-multiple requests or a failed test leave the keyboard in polling mode.
-The menu's **IRQ test** checks IRQ0. On the TFT, highlight **Info** and
-read **Keyboard** at the bottom of the right pane.
-See the [keyboard protocol](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
-
-## F12 debugger
-
-The [BIOS debugger](../firmware/8088-mainboard/README.md#f12-debugger)
-uses the BLE keyboard and TFT on C0h. For an asynchronous break, fit D4
-with power off. U2 pin 5 (QF) drives D4 pad 2 (anode). Pad 1 (marked
-cathode) goes to J3 pin 8, the mainboard NMI input. This path is independent
-of JP3, JP4 and JP5. With D4 omitted, BIOS can still see F12 on the next keyboard
-poll. A program looping with no BIOS calls needs D4.
-
-The ESP32 pulses QF once per accepted break with both SPI devices deselected.
-It preserves any pending keyboard request on QE and waits for a microSD
-transaction to finish. Only an OS video session can enable the pulse.
-
-## Assembly record
-
-Record the actual resource allocation for each assembled system:
-
-| Field | Value |
-| --- | --- |
-| Bridged I/O chip-select jumper | _to be recorded at assembly_ |
-| Selected I/O window | _derived from jumper_ |
-| Bridged IRQ jumper, or `none` | _to be recorded at assembly_ |
-| Internal I/O-port assignments | _to be recorded by firmware configuration_ |
