@@ -6,7 +6,7 @@ PC_WARM_FLAG equ 1234h
 pc_warm_check:
     cmp byte [es:DBG_TIMER], 0
     jne .later
-    cmp word [ss:bp + 4], ROM_SEGMENT
+    cmp word [bp + 4], ROM_SEGMENT
     jne pc_warm_restart
 .later:
     ret

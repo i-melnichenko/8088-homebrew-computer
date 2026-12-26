@@ -22,8 +22,9 @@ UART_MCR_MASK      equ 1Fh        ; implemented bits on GM16C550
 UART_LSR_DATA_READY equ 01h
 UART_LSR_THR_EMPTY equ 20h
 
+; The SRAM flasher inherits the active UART and sends framed replies only.
+%ifndef RAM_FLASHER
 ; 1.8432 MHz / 16 / divisor.
-
 uart_initialize:
     mov dx, UART_IER
     xor al, al
@@ -47,6 +48,7 @@ uart_initialize:
     mov al, UART_MCR_DTR_RTS
     out dx, al
     ret
+%endif
 
 ; Write AL, waiting until the transmitter can accept a byte.
 uart_putc:
@@ -79,6 +81,7 @@ uart_try_getc_poll:
     stc
     ret
 
+%ifndef RAM_FLASHER
 ; Write a NUL-terminated string from DS:SI.
 uart_print:
     lodsb
@@ -88,3 +91,4 @@ uart_print:
     jmp short uart_print
 .done:
     ret
+%endif

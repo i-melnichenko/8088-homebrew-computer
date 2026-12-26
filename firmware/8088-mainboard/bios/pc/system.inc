@@ -16,7 +16,7 @@ pc_system:
     API_ENTER
     cmp ah, 0C0h
     jne api_error
-    mov byte [ss:bp - 1], 0         ; AH=0, preserve AL
-    mov word [ss:bp - 16], PC_CONFIG_SEGMENT
-    mov word [ss:bp - 4], PC_CONFIG_OFFSET
+    mov byte [bp - 1], 0         ; AH=0, preserve AL
+    mov word [bp - 16], PC_CONFIG_SEGMENT
+    mov word [bp - 4], PC_CONFIG_OFFSET
     jmp api_board_ok

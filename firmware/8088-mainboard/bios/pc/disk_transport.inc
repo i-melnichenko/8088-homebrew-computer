@@ -78,7 +78,7 @@ monitor_disk_data:
     push di
     cmp byte [es:PC_CACHE_VALID], 1
     jne .cache_miss
-    mov cx, [ds:DECODE_BUFFER + 3]
+    mov cx, [DECODE_BUFFER + 3]
     cmp cx, [es:PC_CACHE_LENGTH]
     jne .cache_miss
     mov si, DECODE_BUFFER + 5
@@ -127,7 +127,7 @@ monitor_disk_data:
     mov byte [es:PC_PENDING], 0
 .ok:
     mov byte [es:PC_CACHE_VALID], 1
-    mov cx, [ds:DECODE_BUFFER + 3]
+    mov cx, [DECODE_BUFFER + 3]
     mov [es:PC_CACHE_LENGTH], cx
     mov si, DECODE_BUFFER + 5
     mov di, PC_CACHE_DATA
@@ -265,10 +265,10 @@ monitor_disk_write_ack:
 .active:
     cmp byte [es:PC_PENDING], 2
     jne .bad
-    mov ax, [ds:DECODE_BUFFER + 5]
+    mov ax, [DECODE_BUFFER + 5]
     cmp ax, [es:PC_REQUEST]
     jne .bad
-    mov al, [ds:DECODE_BUFFER + 7]
+    mov al, [DECODE_BUFFER + 7]
     mov [es:PC_ERROR], al
     mov byte [es:PC_PENDING], 0
     mov byte [es:PC_CACHE_VALID], 1

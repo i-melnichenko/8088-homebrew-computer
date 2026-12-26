@@ -503,6 +503,39 @@ class FirmwareTest(unittest.TestCase):
         return bytes(self.board.cpu.mem_read(result_address,128))
 
 
+class BoardAPITest(FirmwareTest):
+    def test_lcd_wrap_scroll_and_continue_in_caller_segment(self):
+        self.board = Board()
+        self.run_api("""
+            bios_lcd_clear
+            bios_print msg
+        """, data="""
+            msg: times 20 db '1'
+                 times 20 db '2'
+                 times 20 db '3'
+                 times 20 db '4'
+                 db 'end',0
+        """)
+        rows = [self.board.lcd[i:i+20] for i in (0, 0x40, 0x14, 0x54)]
+        self.assertEqual(rows, [b'2'*20, b'3'*20, b'4'*20, b'end'.ljust(20)])
+
+    def test_time_services_without_timer(self):
+        self.board = Board(pic=False)
+        result = self.run_api("""
+            bios_runtime_info
+            mov [results], ax
+            mov [results+2], cx
+            mov [results+4], dx
+            bios_ticks
+            mov [results+6], ah
+            pushf
+            pop ax
+            and al, 1
+            mov [results+7], al
+        """)
+        self.assertEqual(struct.unpack('<HHHBB', result[:8]), (0, 0, 0, 0x86, 1))
+
+
 class UARTMirrorTest(FirmwareTest):
     # Reproduce the IO.SYS 3.31 port writes without requiring the DOS disk.
     probe = """
@@ -778,12 +811,19 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(board.transact(DISK_POLL),b'\x14')
 
     def test_flasher_full_transfer_verification_and_restart(self):
-        board=Board(ram_mask=1)
+        board=Board(ram_mask=1, initial_ram=b'\xa5' * 0xa0000)
         image=BIOS.read_bytes()
         board.eeprom_mode()
         for offset in range(0,len(image),124):
             chunk=image[offset:offset+124]
             self.assertEqual(board.transact(BIOS_WRITE,struct.pack('<I',0xf8000+offset)+chunk),b'\0')
+            if offset == 0:
+                # Retry the largest block with dirty scratch RAM at handoff.
+                count = len(board.eeprom_writes)
+                request = struct.pack('<I', BIOS_ADDRESS) + chunk
+                self.assertEqual(board.transact(BIOS_WRITE, request), b'\0')
+                self.assertEqual(board.transact(BIOS_WRITE, request[:-1] + bytes([request[-1] ^ 1])), b'\x12')
+                self.assertEqual(len(board.eeprom_writes), count)
         for offset in range(0,len(image),127):
             size=min(127,len(image)-offset)
             self.assertEqual(board.transact(BIOS_READ,struct.pack('<IH',0xf8000+offset,size)),b'\0'+image[offset:offset+size])

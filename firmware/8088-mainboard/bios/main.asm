@@ -20,7 +20,7 @@ ORG 0
 %endrep
 
 ; The reset vector jumps here at F800:0000. The monitor executes in ROM;
-; only its packet buffers, upload state, and user programs occupy SRAM.
+; its mutable state and the standalone EEPROM updater live in SRAM.
 jmp start
 
 %include "lcd.inc"

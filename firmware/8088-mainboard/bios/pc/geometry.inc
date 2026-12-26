@@ -31,7 +31,7 @@ pc_track_layout:
     mov cl, [es:si+4]
     cmp cl, [di]
     jne .bad
-    mov es, [ss:bp - 16]
+    mov es, [bp - 16]
     mov si, bx
 .sector:
     es lodsw

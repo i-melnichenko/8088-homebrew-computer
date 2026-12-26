@@ -6,6 +6,7 @@ ORG 0
 ; This small image is embedded in bios.bin, copied to SRAM and entered at zero.
 ; UART configuration/FIFOs are preserved across the handoff. No ROM services
 ; or software interrupts are used; only EEPROM data reads touch ROM addresses.
+%define RAM_FLASHER 1
 jmp eeprom_start
 
 %include "memory.inc"
@@ -15,7 +16,6 @@ jmp eeprom_start
 %include "range.inc"
 %include "read.inc"
 %include "write.inc"
-%define RAM_FLASHER 1
 %include "video.inc"
 %include "ui/rows.inc"
 %include "screen.inc"
@@ -128,3 +128,10 @@ eeprom_common_error:
     call eeprom_screen_update
     mov al, 5
     jmp monitor_reply
+
+; SRAM scratch starts just past the copied image. A fresh handoff copies
+; eeprom_last_valid=0, so no cache byte is read before the first full save.
+eeprom_last_data:
+%if ($ - $$) + PROTO_MAX_PAYLOAD - 4 > FLASHER_MAX_SIZE
+    %error Flasher and write retry buffer exceed available SRAM
+%endif

@@ -5,29 +5,24 @@
 ; Work is sliced into 16-byte units so menu/protocol remain responsive.
 ; Count every byte verification (five per address), continue after failures,
 ; and retain the first mismatch for the log. Counters are 32-bit.
+; ES=state, DF clear. Clobbers AX, CX, DI.
 memory_start:
     xor ax, ax
     mov [es:RAM_TEST_REMOTE], al
     mov byte [es:RAM_TEST_STATE], 1
     mov [es:RAM_TEST_UNITS], ax
     mov [es:RAM_TEST_UNITS + 2], ax
-    mov [es:MEM_ADDR], ax
-    mov [es:MEM_ADDR_HI], al
-    mov [es:MEM_BLOCK], ax
-    mov [es:MEM_BLOCK_HI], al
+    mov [es:MEM_ADDR_HI], ax          ; address and block high bytes
     mov [es:MEM_FAIL_HI], al
-    mov [es:MEM_FAIL_ADDR], ax
-    mov [es:MEM_EXPECTED], al
-    mov [es:MEM_ACTUAL], al
-    mov [es:MEM_PHASE], al
-    mov [es:MEM_ERROR], al
-    mov [es:MEM_OK], ax
-    mov [es:MEM_OK + 2], ax
-    mov [es:MEM_BAD], ax
-    mov [es:MEM_BAD + 2], ax
-    mov [es:MEM_BAD_CELLS], ax
-    mov [es:MEM_BAD_CELLS + 2], ax
-    mov [es:MEM_BAD_CELLS + 4], al
+    mov di, MEM_ADDR
+    mov cx, (MEM_FAIL_ADDR + 2 - MEM_ADDR) / 2
+    rep stosw
+    mov di, MEM_OK
+    mov cx, (MEM_BLOCK + 2 - MEM_OK) / 2
+    rep stosw
+    mov di, MEM_BAD_CELLS
+    mov cx, MEM_STATE_END - MEM_BAD_CELLS
+    rep stosb
     mov byte [es:MENU_PAGE], PAGE_TEST
     ret
 
