@@ -66,7 +66,7 @@ video_span:
     ; return. Avoid saving/restoring the whole context for every byte.
 .next:
     push ds
-    mov ds, [ss:bp-14]
+    mov ds, [bp-14]
     lodsb
     pop ds
     mov bl, al
@@ -117,7 +117,7 @@ tft_vga_burst:
 
     push ds
     push es
-    mov ds, [ss:bp-14]
+    mov ds, [bp-14]
     push ds
     pop es
     mov bx, si
@@ -261,20 +261,20 @@ video_rect:
     call tft_own_mailbox
     jne api_error
     sub sp, RECT_LOCALS
-    mov [ss:bp-RECT_WIDTH], cx
-    mov [ss:bp-RECT_LEFT], bx
-    mov [ss:bp-RECT_DEST], dx
-    mov [ss:bp-RECT_SOURCE], si
+    mov [bp-RECT_WIDTH], cx
+    mov [bp-RECT_LEFT], bx
+    mov [bp-RECT_DEST], dx
+    mov [bp-RECT_SOURCE], si
     sub di, cx
-    mov [ss:bp-RECT_GAP], di
+    mov [bp-RECT_GAP], di
     call pc_graphics_pitch
-    mov [ss:bp-RECT_PITCH], ax
+    mov [bp-RECT_PITCH], ax
     mov ax, 256
     xor dx, dx
     div cx
     cmp ax, 1
     adc ax, 0
-    mov [ss:bp-RECT_ROWS], ax
+    mov [bp-RECT_ROWS], ax
     ; Enter the unrolled loop in the middle for the odd words of a row.
     mov di, cx
     shr di, 1
@@ -284,39 +284,39 @@ video_rect:
     mul cl
     mov bx, .tail
     sub bx, ax
-    mov [ss:bp-RECT_PAIRS], bx
-    test byte [ss:bp-RECT_WIDTH], 1
+    mov [bp-RECT_PAIRS], bx
+    test byte [bp-RECT_WIDTH], 1
     jz .even
     mov bx, .odd
 .even:
-    mov [ss:bp-RECT_ENTRY], bx
+    mov [bp-RECT_ENTRY], bx
     mov cl, 4
     shr di, cl
     inc di
-    mov [ss:bp-RECT_BLOCKS], di
+    mov [bp-RECT_BLOCKS], di
 .packet:
-    mov byte [ss:bp-RECT_TRIES], RECT_RETRIES
-    mov ax, [ss:bp-RECT_ROWS]
-    cmp ax, [ss:bp-RECT_LEFT]
+    mov byte [bp-RECT_TRIES], RECT_RETRIES
+    mov ax, [bp-RECT_ROWS]
+    cmp ax, [bp-RECT_LEFT]
     jbe .count
-    mov ax, [ss:bp-RECT_LEFT]
+    mov ax, [bp-RECT_LEFT]
 .count:
-    mov [ss:bp-RECT_COUNT], ax
+    mov [bp-RECT_COUNT], ax
 .retry:
     ; U4 cannot signal the same byte twice. Alternate bit 1 on a retry.
-    mov al, [ss:bp-RECT_TRIES]
+    mov al, [bp-RECT_TRIES]
     and al, 1
     shl al, 1
-    or al, [ss:bp-RECT_WIDTH+1]     ; bit 8 of the width
+    or al, [bp-RECT_WIDTH+1]     ; bit 8 of the width
     or al, TFT_RECT
     mov ah, 7Fh
     mov di, ax
     call smart_fast_exchange
     jc .rejected
-    mov si, [ss:bp-RECT_SOURCE]
-    mov dx, [ss:bp-RECT_DEST]
-    mov cl, [ss:bp-RECT_WIDTH]
-    mov ch, [ss:bp-RECT_COUNT]
+    mov si, [bp-RECT_SOURCE]
+    mov dx, [bp-RECT_DEST]
+    mov cl, [bp-RECT_WIDTH]
+    mov ch, [bp-RECT_COUNT]
     mov ax, di
     mov bx, rect_crc
     xlatb
@@ -329,7 +329,7 @@ video_rect:
     xor al, ch
     xlatb
     mov di, ax                      ; CRC, AH is still 7Fh
-    mov ds, [ss:bp-14]
+    mov ds, [bp-14]
     mov bx, dx
     add bx, [bp-RECT_WIDTH]
     add bh, ch
@@ -387,12 +387,12 @@ video_rect:
     pop ds
     call rect_status
     jc .rejected
-    mov [ss:bp-RECT_SOURCE], si
-    mov cx, [ss:bp-RECT_COUNT]
-    mov ax, [ss:bp-RECT_PITCH]
+    mov [bp-RECT_SOURCE], si
+    mov cx, [bp-RECT_COUNT]
+    mov ax, [bp-RECT_PITCH]
     mul cx
-    add [ss:bp-RECT_DEST], ax
-    sub [ss:bp-RECT_LEFT], cx
+    add [bp-RECT_DEST], ax
+    sub [bp-RECT_LEFT], cx
     jnz .packet
     add sp, RECT_LOCALS
     cmp byte [es:API_HOST_MODE], 0
@@ -403,7 +403,7 @@ video_rect:
     in al, SMART_IO_PORT
     cmp al, TFT_REJECTED
     jne .failed
-    dec byte [ss:bp-RECT_TRIES]
+    dec byte [bp-RECT_TRIES]
     jnz .retry
 .failed:
     add sp, RECT_LOCALS

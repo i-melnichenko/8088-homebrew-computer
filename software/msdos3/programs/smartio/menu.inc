@@ -12,6 +12,9 @@ struc PAGE
 .select: resw 1                      ; selected item, kept between visits
 endstruc
 
+KEY_F1     equ 3Bh                   ; scan codes, F2 to F10 follow
+KEY_DELETE equ 53h
+
 menu:
     call screen_open
     mov si, need_video
@@ -24,12 +27,18 @@ menu:
     int 21h
     mov word [current], page_main
     mov word [fault], 0
+    mov word [note], 0
+    mov word [top], 0
+    mov word [scroll], 0
+    mov word [drawn], 0
     mov byte [net], 0
     mov byte [net+NET_SSID], 0
     mov byte [net+NET_ADDRESS], 0
     mov byte [net+NET_SIGNAL], 0
-    mov byte [drives], DRIVE_EMPTY
-    mov byte [drives + DRIVE_SIZE], DRIVE_EMPTY
+    mov di, drives
+    mov cx, (DRIVES + 1) * DRIVE_SIZE
+    xor al, al                       ; DRIVE_EMPTY
+    rep stosb
     call read_drives
     jnc .redraw
     call set_fault
@@ -73,7 +82,7 @@ poll_net:
     je .shown
     cmp bx, page_main
     jne .none
-    cmp word [page_main + PAGE.select], 1
+    cmp word [page_main + PAGE.select], MAIN_WIFI
     jne .none
 .shown:
     call ticks
@@ -126,6 +135,7 @@ ticks:
 ; AX=key. The page with the previous selection is already on the display.
 handle_key:
     mov word [fault], 0
+    mov word [note], 0
     mov bx, [current]
     cmp al, 27
     je .escape
@@ -134,31 +144,59 @@ handle_key:
     cmp al, 13
     je .enter
     call count_items                 ; CX
+    mov dx, [bx+PAGE.select]
+    dec cx                           ; last item
+    js .action                       ; an empty list
     cmp ah, 48h
     je .up
     cmp ah, 50h
-    jne .done
-    inc word [bx+PAGE.select]
-    cmp [bx+PAGE.select], cx
-    jb .done
-    mov word [bx+PAGE.select], 0
+    je .down
+    cmp ah, 49h
+    je .page_up
+    cmp ah, 51h
+    je .page_down
+    cmp ah, 47h
+    je .first
+    cmp ah, 4Fh
+    je .last
+.action:
+    cmp bx, page_list
+    je list_key
 .done:
     ret
 .up:
-    dec word [bx+PAGE.select]
-    jns .done
-    dec cx
-    mov [bx+PAGE.select], cx
+    dec dx
+    jns .select
+.last:
+    mov dx, cx
+.select:
+    mov [bx+PAGE.select], dx
     ret
+.down:
+    cmp dx, cx
+    inc dx
+    jb .select
+.first:
+    xor dx, dx
+    jmp short .select
+.page_up:
+    sub dx, LIST_ROWS
+    jns .select
+    jmp short .first
+.page_down:
+    add dx, LIST_ROWS
+    cmp dx, cx
+    jb .select
+    jmp short .last
 .enter:
-    call wifi_running
+    call page_busy
     je .done
     mov si, [bx+PAGE.enter]
     mov bx, [bx+PAGE.select]
     jmp si
 .escape:
     call wipe_command
-    call wifi_running
+    call page_busy
     jne .back
     cmp byte [net], NET_CONNECTING
     jne .back
@@ -176,8 +214,12 @@ open_page:
     mov [current], bx
     ret
 
-; ZF=1 if the Wi-Fi page waits for a scan or a connection. Preserves BX.
-wifi_running:
+; ZF=1 if the page waits for a scan, a connection or an image. Preserves BX.
+page_busy:
+    cmp bx, page_create
+    je .done
+    cmp bx, page_deleting
+    je .done
     cmp bx, page_wifi
     jne .done
     call net_busy
@@ -189,75 +231,72 @@ count_items:
     mov cx, [bx+PAGE.count]
     cmp word [bx+PAGE.items], 0
     jne .done
-    xor ch, ch
-    mov cl, [images]
-    cmp bx, page_images
-    je .done
+    mov cx, [count]
+    cmp bx, page_networks
+    jne .done
     mov cl, [networks]
+    xor ch, ch
 .done:
     ret
 
 ; Enter. BX=selected item.
 
 main_enter:
-    mov ax, page_drive
     test bx, bx
-    jz .open
-    mov ax, page_wifi
+    jz open_list
     dec bx
-    jz .open
-    mov ax, page_ota
-    mov word [page_ota + PAGE.select], 0
-.open:
-    mov bx, ax
+    mov bx, page_wifi
+    jz open_page
+    mov bx, page_ota
+    mov word [bx+PAGE.select], 0
     jmp open_page
 
-drive_enter:
-    cmp bl, 1
-    jb .select
-    mov al, [drives + DRIVE_SIZE]
-    je .access
-    mov bx, BIOS_SMART_B_EJECT
-    cmp al, DRIVE_EMPTY
-    jne .change
-.none:
-    mov ah, 0Ch                      ; no disk inserted
-    jmp set_fault
-.access:
-    mov bx, BIOS_SMART_B_READONLY
-    cmp al, DRIVE_WRITABLE
-    je .change
-    mov bx, BIOS_SMART_B_WRITABLE
-    cmp al, DRIVE_EMPTY
-    je .none
-.change:
-    call drive_action
-    jc set_fault
+new_enter:
+    shl bx, 1
+    shl bx, 1
+    mov ax, [new_sizes+bx]
+    mov [new_size], ax
+    mov ax, [new_sizes+bx+2]
+    mov [new_size+2], ax
+    call new_clear
+    mov bx, page_name
+    jmp edit_open
+new_start:
+    call new_extension
+    mov word [current], page_create
+    mov word [new_show], new_draw
+    call new_create
+    jc .failed
+    call show_image
+    cmp byte [drive], DRIVE_C
+    jne .done
+    mov word [note], new_hard_hint
     ret
-.select:
-    call read_images
-    jc set_fault
-    ; Start on the image that B holds now.
-    xor bx, bx
-    mov si, images + 1
-.next:
-    call image_tag
-    cmp di, tag_b
-    je .open
-    add si, NAME_SIZE
-    inc bx
-    cmp bl, [images]
-    jb .next
-    xor bx, bx
-.open:
-    mov [page_images + PAGE.select], bx
-    mov bx, page_images
-    jmp open_page
+.failed:
+    mov word [current], page_new
+    cmp si, new_stopped
+    je .done
+    call name_error
+    jmp show_fault
+.done:
+    ret
 
-images_enter:
-    or bx, BIOS_SMART_B_SELECT
-    mov word [current], page_drive
-    jmp short drive_enter.change
+; Show the progress. CF=1 after Esc.
+new_draw:
+    call draw
+    call present
+.next:
+    mov ah, 1
+    int 16h
+    clc
+    jz .done
+    xor ax, ax
+    int 16h
+    cmp al, 27
+    jne .next
+    stc
+.done:
+    ret
 
 wifi_enter:
     cmp bl, NET_FORGET - 1
@@ -315,14 +354,23 @@ ota_enter:
 .done:
     ret
 
-; Text fields. BX=page, AL=character. The text is part of `command`.
+; Text fields. BX=page, AL=character. A network is part of `command`.
 edit_key:
+    mov di, name
+    mov cx, NEW_NAME_MAX
+    cmp bx, page_name
+    je .upper
+    cmp bx, page_rename
+    je .upper
     mov di, command + COMMAND_SSID
     mov cx, SSID_SIZE - 1
     cmp bx, page_ssid
     je .field
     mov di, command + COMMAND_PASSWORD
     mov cx, PASSWORD_MAX
+    jmp short .field
+.upper:
+    call upcase
 .field:
     mov si, [bx+PAGE.select]
     cmp al, 13
@@ -350,6 +398,18 @@ edit_key:
     ret
 ; SI=length.
 edit_enter:
+    cmp bx, page_name
+    jne .rename
+    test si, si
+    jz edit_key.done
+    jmp new_start
+.rename:
+    cmp bx, page_rename
+    jne .network
+    test si, si
+    jz edit_key.done
+    jmp rename_start
+.network:
     cmp bx, page_ssid
     jne .password
     test si, si
@@ -393,7 +453,7 @@ draw:
     mov ah, INK_ALERT
     cmp word [fault], 0
     jne .badge
-    call wifi_running
+    call page_busy
     jne .shortcuts
     mov si, badge_busy
     mov ah, INK_KEY
@@ -401,13 +461,15 @@ draw:
     call put_right
 
 .shortcuts:
+    cmp bx, page_list
+    je .functions
     mov si, [bx+PAGE.count]          ; verb of a full-width page
     cmp word [bx+PAGE.items], 0
     je .verb
     call selected_item
     mov si, [si+2]
 .verb:
-    call wifi_running
+    call page_busy
     je .escape
     push si
     mov si, key_enter
@@ -417,14 +479,28 @@ draw:
     pop si
     mov ah, INK_BAR
     call put
+    jmp short .escape
+.functions:
+    mov si, list_keys
+    mov di, CELL(24, 1)
+.function:
+    mov ah, INK_KEY
+    call put
+    mov ah, INK_BAR
+    call put
+    add di, 2
+    cmp byte [si], 0
+    jne .function
 .escape:
     mov si, [bx+PAGE.esc]
-    call wifi_running
+    cmp bx, page_wifi
     jne .back
     cmp byte [net], NET_CONNECTING
     jne .back
     mov si, verb_cancel
 .back:
+    test si, si                      ; nothing stops a delete
+    jz .items
     mov ah, INK_BAR
     mov di, CELL(24, RIGHT_COL + 1)
     call put_right
@@ -432,8 +508,9 @@ draw:
     mov ah, INK_KEY
     call put_right
 
+.items:
     cmp word [bx+PAGE.items], 0
-    je .body
+    je .message
     mov di, CELL(1, RULE_COL)
     mov cx, ROWS - 2
 .rule:
@@ -462,6 +539,27 @@ draw:
     jne pane_fault
 .body:
     jmp [bx+PAGE.draw]
+; Without a pane the fault or a note gets the row above the keys.
+.message:
+    mov di, CELL(ROWS - 2, 1)
+    mov ah, INK_VALUE
+    mov si, [note]
+    cmp word [fault], 0
+    je .text
+    mov si, [fault]
+    mov ah, INK_ERROR
+    call put
+    mov ah, INK_TEXT
+    mov si, [advice]
+    test si, si
+    jz .body
+    mov word [di], INK_TEXT << 8 | '.'
+    add di, 4
+.text:
+    test si, si
+    jz .body
+    call put
+    jmp short .body
 
 ; BX=page -> SI=pair of the selected item.
 selected_item:
@@ -505,8 +603,8 @@ pane_fault:
 
 pane_main:
     mov bx, [bx+PAGE.select]
-    cmp bl, 1
-    jb pane_drive
+    cmp bl, MAIN_WIFI
+    jb pane_drives
     je pane_net
     mov si, hint_update
 ; SI=lines, each an attribute and ASCIZ, then 0.
@@ -530,33 +628,57 @@ pane_forget:
 pane_ota:
     mov si, hint_ota
     jmp short pane_text
+pane_new:
+    mov si, hint_floppy
+    cmp word [bx+PAGE.select], NEW_FLOPPIES
+    jb pane_text
+    mov si, hint_hard_disk
+    jmp short pane_text
 
-pane_drive:
-    mov si, label_image
+pane_drives:
+    mov byte [drive], 0
     mov di, CELL(2, PANE_COL)
+.next:
+    mov si, label_drive
+    call pane_drive
+    inc byte [drive]
+    cmp byte [drive], DRIVES
+    jb .next
+    ret
+
+; Label with the letter as its last character, image and access of `drive`.
+; SI=label, DI=cell. Move DI four rows down. Clobbers AX/BX/CX/SI.
+pane_drive:
+    call length
+    mov bx, cx
+    mov al, [drive]
+    add al, 'A'
+    mov [si+bx-1], al
+    push di
+    push di
+    push di
     call label
-    mov si, label_access
-    mov di, CELL(5, PANE_COL)
-    call label
-    mov bx, drives + DRIVE_SIZE
-    mov si, tag_none
-    mov dx, si
-    cmp byte [bx], DRIVE_EMPTY
-    je .values
-    call access_text
-    mov dx, si
+    pop di
+    add di, COLS * 2
+    call drive_record                ; BX
     lea si, [bx+1]
-.values:
     mov ah, INK_VALUE
-    mov di, CELL(3, PANE_COL)
-    call put
-    mov si, dx
+    call value
+    pop di
+    add di, 2 * COLS * 2
+    cmp byte [bx], DRIVE_EMPTY
+    je .done
+    call access_text
+    mov ah, INK_VALUE
     cmp si, err_image
     jne .access
     mov ah, INK_ERROR
 .access:
-    mov di, CELL(6, PANE_COL)
-    jmp put
+    call put
+.done:
+    pop di
+    add di, 4 * COLS * 2
+    ret
 
 pane_net:
     mov si, label_status
@@ -603,21 +725,14 @@ label:
     mov ah, INK_TEXT
     jmp put
 
-; Lists use one row per entry and the full width.
-draw_images:
-    mov si, images + 1
-    mov di, CELL(2, 0)
-    xor dx, dx
-.next:
-    call image_tag_at
-    mov cx, NAME_SIZE
-    call list_row
-    add si, NAME_SIZE
-    inc dl
-    cmp dl, [images]
-    jb .next
-    ret
+pane_delete:
+    mov di, CELL(2, PANE_COL)
+    call draw_source
+    mov si, hint_erase
+    mov di, CELL(5, PANE_COL)
+    jmp pane_text.line
 
+; Lists use one row per entry and the full width.
 draw_networks:
     mov si, networks + 1
     mov di, CELL(2, 0)
@@ -634,13 +749,6 @@ draw_networks:
     inc dl
     cmp dl, [networks]
     jb .next
-    ret
-
-image_tag_at:
-    push di
-    call image_tag
-    mov bp, di
-    pop di
     ret
 
 ; SI=name of at most CX bytes, BP=tag or 0, DX=item, DI=row. Advance DI.
@@ -700,6 +808,21 @@ draw_password:
     stosw
     ret
 
+draw_rename:
+    mov di, CELL(2, 1)
+    call draw_source
+    jmp short draw_name.field
+draw_name:
+    call draw_type
+.field:
+    mov si, hint_name
+    mov di, CELL(8, 1)
+    call label
+    call field
+    mov si, name
+    call put
+    jmp short draw_password.cursor
+
 draw_ssid:
     mov si, hint_ssid
     mov di, CELL(8, 1)
@@ -708,6 +831,60 @@ draw_ssid:
     mov si, command + COMMAND_SSID
     call put
     jmp short draw_password.cursor
+
+; What the new image will be. Clobbers AX/SI/DI.
+draw_type:
+    mov si, label_type
+    mov di, CELL(2, 1)
+    call label
+    push bx
+    mov bx, page_new
+    call selected_item
+    pop bx
+    mov si, [si]
+    mov ah, INK_VALUE
+    mov di, CELL(3, 1)
+    jmp put
+
+; The image to change and its label. DI=cell. Clobbers AX/SI/DI.
+draw_source:
+    push di
+    mov si, label_image
+    call label
+    pop di
+    add di, COLS * 2
+    mov si, source
+    mov ah, INK_VALUE
+    jmp put
+
+draw_deleting:
+    mov di, CELL(2, 1)
+    call draw_source
+    mov si, hint_deleting
+    mov di, CELL(5, 1)
+    jmp label
+
+draw_create:
+    call draw_type
+    mov si, label_image
+    mov di, CELL(5, 1)
+    call label
+    mov si, name
+    mov ah, INK_VALUE
+    mov di, CELL(6, 1)
+    call put
+    mov di, CELL(9, 1)
+    mov ax, INK_VALUE << 8 | 0B0h
+    mov cx, NEW_FULL
+    rep stosw
+    mov di, CELL(9, 1)
+    mov al, 0DBh
+    mov cl, [new_level]
+    rep stosw
+    call new_percent
+    mov ah, INK_VALUE
+    mov di, CELL(9, RIGHT_COL + 1)
+    jmp put_right
 
 ; Empty field -> DI=its first character, AH=color.
 field:
@@ -722,9 +899,15 @@ field:
 %macro menu_page 8
     dw %1, %2, %3, %4, %5, %6, %7, %8 << 8 | ' ', 0
 %endmacro
-page_main:     menu_page title_main, items_main, 3, pane_main, main_enter, 0, verb_exit, INK_BAR
-page_drive:    menu_page title_drive, items_drive, 3, pane_drive, drive_enter, page_main, verb_back, INK_BAR
-page_images:   menu_page title_images, 0, verb_mount, draw_images, images_enter, page_drive, verb_back, INK_BAR
+page_main:     menu_page title_main, items_main, MAIN_ITEMS, pane_main, main_enter, 0, verb_exit, INK_BAR
+page_list:     menu_page title_list, 0, 0, draw_images, list_enter, page_main, 0, INK_BAR
+page_mount:    menu_page title_mount, items_mount, 4, pane_mount, mount_enter, page_list, verb_cancel, INK_BAR
+page_new:      menu_page title_new, items_new, NEW_SIZES, pane_new, new_enter, page_list, verb_back, INK_BAR
+page_name:     menu_page title_name, 0, verb_create, draw_name, edit_enter, page_new, verb_cancel, INK_BAR
+page_create:   menu_page title_new, 0, 0, draw_create, 0, 0, verb_cancel, INK_BAR
+page_rename:   menu_page title_rename, 0, verb_rename, draw_rename, edit_enter, page_list, verb_cancel, INK_BAR
+page_delete:   menu_page title_erase, items_delete, 2, pane_delete, delete_enter, page_list, verb_cancel, INK_ALERT
+page_deleting: menu_page title_delete, 0, 0, draw_deleting, 0, 0, 0, INK_BAR
 page_wifi:     menu_page title_wifi, items_wifi, 5, pane_net, wifi_enter, page_main, verb_back, INK_BAR
 page_networks: menu_page title_networks, 0, verb_connect, draw_networks, networks_enter, page_wifi, verb_back, INK_BAR
 page_ssid:     menu_page title_ssid, 0, verb_next, draw_ssid, edit_enter, page_wifi, verb_cancel, INK_BAR
@@ -732,28 +915,58 @@ page_password: menu_page title_password, 0, verb_connect, draw_password, edit_en
 page_forget:   menu_page title_forget, items_forget, 2, pane_forget, forget_enter, page_wifi, verb_cancel, INK_ALERT
 page_ota:      menu_page title_ota, items_ota, 2, pane_ota, ota_enter, page_main, verb_cancel, INK_ALERT
 
-items_main:   dw item_drive, verb_open, item_wifi, verb_open, item_ota, verb_open
-items_drive:  dw item_select, verb_open, item_access, verb_toggle, item_eject, item_eject
+items_main:   dw item_images, verb_open
+MAIN_WIFI     equ ($ - items_main) / 4
+              dw item_wifi, verb_open, item_ota, verb_open
+MAIN_ITEMS    equ ($ - items_main) / 4
+items_mount:  dw item_a_write, verb_mount, item_a_read, verb_mount
+              dw item_b_write, verb_mount, item_b_read, verb_mount
+items_new:    dw item_360, verb_next, item_720, verb_next, item_1440, verb_next
+NEW_FLOPPIES  equ ($ - items_new) / 4
+              dw item_10m, verb_next, item_20m, verb_next, item_32m, verb_next
+              dw item_64m, verb_next, item_128m, verb_next, item_256m, verb_next
+NEW_SIZES     equ ($ - items_new) / 4
+new_sizes:    dd 360, 720, 1440
+              dd 10 * 1024, 20 * 1024, 32 * 1024, 64 * 1024, 128 * 1024, 256 * 1024
+%if $ - new_sizes != NEW_SIZES * 4
+    %error Every new image needs a text and a size
+%endif
 items_wifi:   dw item_scan, verb_scan, item_saved, verb_connect, item_leave, item_leave
               dw item_forget, verb_open, item_other, verb_open
+items_delete: dw verb_cancel, verb_cancel, verb_delete, verb_delete
 items_forget: dw verb_cancel, verb_cancel, item_forget, verb_forget
 items_ota:    dw verb_cancel, verb_cancel, item_start, item_start
 
 title_main:     db 'SMART IO',0
-title_drive:    db 'DRIVE B',0
-title_images:   db 'DRIVE B: SELECT IMAGE',0
+title_list:     db 'IMAGES',0
+title_mount:    db 'MOUNT IMAGE',0
+title_new:      db 'NEW IMAGE',0
+title_name:     db 'NEW IMAGE: NAME',0
+title_rename:   db 'RENAME IMAGE',0
+title_delete:   db 'DELETE IMAGE',0
+title_erase:    db 'DELETE IMAGE?',0
 title_wifi:     db 'WI-FI',0
 title_networks: db 'WI-FI: SELECT NETWORK',0
 title_ssid:     db 'WI-FI: NETWORK NAME',0
 title_password: db 'WI-FI: PASSWORD',0
 title_forget:   db 'FORGET NETWORK?',0
 title_ota:      db 'OTA UPDATE?',0
-item_drive:     db 'Drive B',0
+item_images:    db 'Images',0
 item_wifi:      db 'Wi-Fi',0
 item_ota:       db 'OTA update',0
-item_select:    db 'Select image',0
-item_access:    db 'Access mode',0
-item_eject:     db 'Eject',0
+item_a_write:   db 'A: Read / write',0
+item_a_read:    db 'A: Read only',0
+item_b_write:   db 'B: Read / write',0
+item_b_read:    db 'B: Read only',0
+item_360:       db 'Floppy 360 KB',0
+item_720:       db 'Floppy 720 KB',0
+item_1440:      db 'Floppy 1.44 MB',0
+item_10m:       db 'Hard disk 10 MB',0
+item_20m:       db 'Hard disk 20 MB',0
+item_32m:       db 'Hard disk 32 MB',0
+item_64m:       db 'Hard disk 64 MB',0
+item_128m:      db 'Hard disk 128 MB',0
+item_256m:      db 'Hard disk 256 MB',0
 item_scan:      db 'Scan networks',0
 item_saved:     db 'Connect saved',0
 item_leave:     db 'Disconnect',0
@@ -761,8 +974,10 @@ item_forget:    db 'Forget network',0
 item_other:     db 'Other network',0
 item_start:     db 'Start OTA',0
 verb_open:      db 'Open',0
-verb_toggle:    db 'Toggle',0
 verb_mount:     db 'Mount',0
+verb_create:    db 'Create',0
+verb_rename:    db 'Rename',0
+verb_delete:    db 'Delete',0
 verb_scan:      db 'Scan',0
 verb_connect:   db 'Connect',0
 verb_forget:    db 'Forget',0
@@ -770,20 +985,36 @@ verb_next:      db 'Next',0
 verb_exit:      db 'Exit',0
 verb_back:      db 'Back',0
 verb_cancel:    db 'Cancel',0
+list_keys:      db 'Enter',0,'Mount',0,'F1',0,'Eject',0,'F2',0,'New',0,'F3',0,'Ren',0
+                db 'Del',0,0,'Esc',0,0,0 ; these two need no verb
 key_enter:      db 'Enter ',0
 key_escape:     db 'Esc ',0
 badge_error:    db ' ERROR ',0
 badge_busy:     db ' BUSY ',0
 what_to_do:     db 'What to do:',0
 label_image:    db 'Image',0
-label_access:   db 'Access',0
+label_drive:    db 'Drive A',0           ; the letter changes
+label_now:      db 'Now in drive A',0
+label_type:     db 'Type',0
 label_status:   db 'Status',0
 label_network:  db 'Network',0
 label_address:  db 'IP address',0
 label_signal:   db 'Signal',0
+hint_name:        db '1-12 characters, .IMG is added',0
 hint_ssid:        db '1-32 characters',0
 hint_password:    db '8-63 characters',0
 hint_no_password: db '8-63 characters, empty if none',0
+hint_deleting:    db 'A large disk can take a minute.',0
+hint_erase:
+    db INK_ERROR, 'Cannot be undone',0
+    db INK_TEXT, 'All files in the',0
+    db INK_TEXT, 'image are lost.',0, 0
+hint_floppy:
+    db INK_VALUE, 'Formatted floppy',0
+    db INK_TEXT, 'For drive A or B.',0, 0
+hint_hard_disk:
+    db INK_VALUE, 'Formatted disk',0
+    db INK_TEXT, 'For drive C.',0, 0
 hint_update:
     db INK_VALUE, 'Smart IO firmware',0
     db INK_TEXT, 'Upload an update',0
@@ -806,6 +1037,7 @@ section .bss
 current: resw 1                          ; page
 fault:   resw 1                          ; red text or 0, until the next key
 advice:  resw 1
+note:    resw 1                          ; text without a fault or 0, until the next key
 polled:  resw 1                          ; tick of the last status request
 locked:  resb 1                          ; the chosen network has a password
 section .text

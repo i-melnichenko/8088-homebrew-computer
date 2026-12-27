@@ -39,10 +39,7 @@ BIOS_BANK_SIGNATURE equ 04F2h
 ; Runtime routines use ES=bank without relying on the application's SS.
 %macro RUNTIME_ENTER 0
     push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
+    call runtime_select_bank
 %endmacro
 %macro RUNTIME_LEAVE 0
     pop es

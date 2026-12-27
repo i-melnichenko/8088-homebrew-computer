@@ -2,7 +2,8 @@
 
 Place `PRINCE.EXE` and the `.DAT` files of the DOS 1.3 release in
 `private/originals/pop/`, then
-[build and mount](../../README.md#programs-on-b) `pop.img`. It needs the Smart IO TFT and a
+build the [system HDD](../../README.md#programs-on-c) or the
+[program floppy](../../README.md#programs-on-b) `pop.img`. It needs the Smart IO display and a
 BLE keyboard for held keys.
 
 | Command | Mode |
@@ -20,13 +21,13 @@ switches start VGA mode.
 | Shift or F1 | Careful step, grab a ledge, pick up |
 | F10 | Quit to DOS |
 
-There is no sound. Keep the system disk in A, DOS reloads COMMAND.COM on exit.
+There is no sound. DOS reloads COMMAND.COM from its boot drive on exit.
 
 ## Adaptation
 
 The builder checks the SHA-256 of `PRINCE.EXE` and applies [smart.asm](smart.asm),
 [vga.inc](vga.inc) and [cga.inc](cga.inc) to a copy. The game draws to a page in RAM.
-Changed rectangles go to the TFT through
+Changed rectangles go to the display through
 [INT 10h/AH=81h](../../../../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics),
 without unchanged rows and, in VGA mode, columns at the edges. If the display is lost, the
 game continues, resends the page after a reconnect and exits after ten seconds without one.

@@ -1,29 +1,26 @@
 ; ROM monitor. Drivers and memory constants are included by bios/main.asm.
-; Packet buffers and upload state remain in RAM_SEGMENT:0000..01FF.
+; Packet buffers and monitor state remain in RAM_SEGMENT:0000..01FF.
 monitor_ready:
     LOAD_STATE ax
     mov es, ax
     xor ax, ax
     xor di, di
-    mov cx, 256
+    mov cx, BIOS_STATE_SIZE / 2
     rep stosw
+    mov [es:IRQ_TEST_VALID], al
+    ; Reset the contiguous RAM diagnostic state, then publish the POST result.
+    mov di, MEM_ADDR_HI
+    mov cx, RAM_TEST_HEARTBEAT + 2 - MEM_ADDR_HI
+    rep stosb
+    mov ax, bp
+    mov [es:RAM_BANK_MASK], al
+    mov [es:RAM_SKIPPED], ah
     RUNTIME_ENTER
     call net_wipe
     RUNTIME_LEAVE
-    mov byte [es:IRQ_TEST_VALID], 0
-    mov ax, bp
-    mov [es:RAM_BANK_MASK], al
-    mov byte [es:RAM_TEST_STATE], 0
-    mov byte [es:RAM_TEST_START_VALID], 0
-    mov byte [es:RAM_TEST_REMOTE], 0
-    mov word [es:RAM_TEST_HEARTBEAT], 0
-    mov word [es:RAM_TEST_UNITS], 0
-    mov word [es:RAM_TEST_UNITS + 2], 0
-    mov byte [es:MEM_ADDR_HI], 0
-    mov byte [es:MEM_BLOCK_HI], 0
-    mov byte [es:MEM_FAIL_HI], 0
     ; BDA conventional size covers contiguous banks starting at physical zero.
     mov dx, bp
+    xor dh, dh
     xor ax, ax
 .contiguous:
     shr dx, 1
@@ -63,6 +60,12 @@ monitor_loop:
     jc .idle
     call monitor_dispatch
 .idle:
+    cmp byte [es:RESTART_PENDING], 0
+    je .jobs
+    call monitor_wait_tx_empty
+    cli
+    jmp 0FFFFh:0000h
+.jobs:
     call boot_step
     test al, al
     jnz pc_boot

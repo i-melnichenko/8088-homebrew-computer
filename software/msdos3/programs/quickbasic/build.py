@@ -24,10 +24,10 @@ def adapt_runtime(data, display):
     data[display] = 0xeb    # JNZ -> JMP
 
 
-def build_files(build_dir, source):
+def build_files(build_dir, source, home='B:'):
     target = build_dir/'qb.com'
     subprocess.run(['nasm', '-f', 'bin', '-I', str(HERE.parent) + '/',
-                    '-o', target, HERE/'smart.asm'], check=True)
+                    '-D', f'QB_HOME="{home}"', '-o', target, HERE/'smart.asm'], check=True)
     files = [('QB.COM', target.read_bytes())]
     for line in (HERE/'SHA256SUMS').read_text().splitlines():
         digest, name = line.split()

@@ -1,10 +1,14 @@
 ; Smart IO rev 1.0, C0h. SD reply in the existing PC_SECTOR buffer.
 ; DS=ROM, ES=runtime bank. Never use application SS for BIOS data.
+SD_CHECK      equ 0
 SD_LIST       equ 1
 SD_WRITE      equ 4
 SD_CONFIG     equ 5
 SD_WRITE_B    equ 7
 SD_PACKED_B   equ 8
+SD_HARD       equ 9
+SD_DRIVE_C    equ 2             ; in the upper byte of an SD_CONFIG argument
+SD_C_TAG      equ 0200h         ; upper address word of C: drive 2, LBA bits 23..16
 SD_B_TAG      equ 1000h         ; bit 12 distinguishes B in cache and write CRC
 SD_RO         equ 1
 SD_RW         equ 2
@@ -144,10 +148,38 @@ sd_crc_table:
     SD_CRC
 %endmacro
 
-; AL=operation, BX=argument. For sector I/O, bit 12 selects B and
-; participates in the write CRC. Only the 12-bit LBA goes on the wire.
+; AL=two digits of the argument. CF=timeout. Clobbers AX, CX, DX.
+sd_digits:
+    push ax
+    mov cl, 4
+    shr al, cl
+    or al, 20h
+    mov ah, 0A2h
+    call smart_fast_exchange
+    pop ax
+    jc .done
+    and al, 0Fh
+    or al, 30h
+    mov ah, 0A3h
+    jmp smart_fast_exchange
+.done:
+    ret
+
+; Fold BX into the CRC, low byte first. Clobbers AX, DX.
+sd_crc_word:
+    mov al, bl
+    SD_CRC
+    mov al, bh
+    SD_CRC
+    ret
+
+; AL=operation, BX=argument. For floppy sectors bit 12 selects B and
+; participates in the write CRC, only the 12-bit LBA goes on the wire. C has
+; SD_HIGH:BX, 28 bits on the wire and in the CRC.
 ; CF=error, AL=status (0=transport).
 sd_request:
+    cmp word [es:SD_HIGH], 0
+    jne .operation
     test bx, SD_B_TAG
     jz .operation
     cmp al, SD_PACKED
@@ -169,28 +201,40 @@ sd_request:
     mov ah, 0A1h
     call smart_exchange
     jc .error
-    mov al, bh
-    and al, 0Fh
-    or al, 20h
-    mov ah, 0A2h
-    call smart_exchange
-    jc .error
-    mov al, bl
+    mov ax, [es:SD_HIGH]
+    test ax, ax
+    jz .address
     mov cl, 4
-    shr al, cl
-    or al, 30h
-    mov ah, 0A3h
-    call smart_exchange
+    shr ax, cl                     ; drive and bits 23..20
+    call sd_digits
+    jc .error
+    mov ah, [es:SD_HIGH]
+    mov al, bh
+    mov cl, 4
+    shr ax, cl                     ; bits 19..12
+    call sd_digits
+    jc .error
+.address:
+    mov ax, bx
+    mov cl, 4
+    shr ax, cl                     ; bits 11..4
+    call sd_digits
     jc .error
     mov al, bl
     and al, 0Fh
     or al, 40h
     mov ah, 50h
+    cmp byte [es:SD_OPERATION], SD_CHECK
+    jne .status_wait
+    mov ah, 0D0h                   ; the last reply, as after a write
+.status_wait:
     call sd_status_wait
     jc .error
     or al, al
     jnz .status
     mov al, [es:SD_OPERATION]
+    cmp al, SD_CHECK
+    je .checked                    ; no data phase, CF=0
     cmp al, SD_WRITE
     je .write
     cmp al, SD_WRITE_B
@@ -225,15 +269,18 @@ sd_request:
     cmp ax, si
     jne .error
     clc
+.checked:
     ret
 .write:
-    ; Bind the sector to its little-endian LBA. Wait for an exact echo
+    ; Bind the sector to its little-endian address. Wait for an exact echo
     ; of each nibble, then explicitly commit the complete checked frame.
     mov si, 0FFFFh
-    mov al, bl
-    SD_CRC
-    mov al, bh
-    SD_CRC
+    call sd_crc_word
+    mov bx, [es:SD_HIGH]
+    test bx, bx
+    jz .payload
+    call sd_crc_word
+.payload:
     mov di, PC_SECTOR
 .send:
     mov al, [es:di]
@@ -292,6 +339,9 @@ sd_record_size:
     mov cx, NET_CLOCK_SIZE
     cmp al, NET_CLOCK
     je .found
+    mov cx, HD_SIZE + SD_NAME
+    cmp al, SD_HARD
+    je .found
     stc
 .found:                              ; equal operands clear CF
     ret
@@ -333,8 +383,8 @@ sd_exchange:
     clc
     ret
 .failed:
-    ; An offline or older module has no clock. Keep its video session and
-    ; replace the 5xh status in U8 before 60h can mistake it for a key.
+    ; The module may have no clock. Keep its video session and replace
+    ; the 5xh status in U8 before 60h can mistake it for a key.
     cmp byte [es:SD_OPERATION], NET_CLOCK
     jne .error
     cmp byte [es:BIOS_STATE_BASE + SMART_SESSION], SMART_DISPLAY
@@ -367,8 +417,8 @@ sd_publish:
     xor bx, bx
 .record:
     lodsb
-    ; Separate the wire format from access before publishing the legacy
-    ; INT 60h records. A different capacity also signals a disk change.
+    ; Separate the wire format from access before publishing the INT 60h
+    ; records. A different capacity also signals a disk change.
     mov ah, al
     and al, 0Fh
     mov [si-1], al
@@ -444,6 +494,37 @@ sd_publish:
     clc
     ret
 
+; ES=bank. CF=1 with AL=status on error. Only CF=0 and HD_MODE=0 mean empty.
+; Clobbers AX/BX/CX/DX/SI/DI.
+hd_query:
+    xor bx, bx
+    mov al, SD_HARD
+    call sd_exchange
+    mov byte [es:HD_MODE], 0
+    jc .done
+    push ds
+    push es
+    pop ds
+    mov si, PC_SECTOR
+    mov di, HD_TABLE
+    mov cx, HD_SIZE / 2
+    rep movsw
+    mov al, [HD_TABLE + 15]
+    mov di, HD_MODE
+    stosb
+    mov cl, SD_NAME
+    rep movsb
+    pop ds
+.done:
+    ret
+
+; ES=bank -> AL=1 if C can be read, else 0, and ZF.
+hd_present:
+    mov al, [es:HD_MODE]
+    call sd_publish.ready
+    and al, 1
+    ret
+
 ; ES=bank. An outgoing network command can hold a password. Erase it from the
 ; shared buffer after every transfer and after Reset. Preserves AX.
 net_wipe:
@@ -455,7 +536,7 @@ net_wipe:
     pop ax
     ret
 
-; BL=data, CF=timeout. Clobbers AX, CX, DX. Same fast double sample as TFT.
+; BL=data, CF=timeout. Clobbers AX, CX, DX. Same fast double sample as the display driver.
 sd_send_byte:
     mov al, bl
     mov cl, 4
@@ -603,16 +684,17 @@ TEXT_END equ TEXT_TOP + 1
 SD_REUSED equ BIOS_STATE_BASE + TEXT_END ; a flag per slot
 SD_REUSED_END equ SD_REUSED + SD_SLOTS
 SD_FILES equ 33                      ; first LBA after the FATs and the root directory
+HD_FILES equ 63 + 1 + 2 * 256 + 32   ; the same for a first partition with FAT16
 %if UI_FIRST_ROW + SD_MAX >= UI_BOTTOM
     %error The image list must fit without paging
 %endif
-%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > SD_DRIVES || SD_DRIVES + 2 * SD_RECORD > RT_RING
+%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > SD_DRIVES || SD_DRIVES + 3 * SD_RECORD > RT_RING || SD_HIGHS + 2 * SD_SLOTS > HD_TABLE
     %error SD cache exceeds reserved BIOS memory
 %endif
 
 ; ES=runtime bank. Clobbers AX, CX, DI.
 sd_invalidate:
-    mov di, SD_TAGS
+    mov di, SD_HIGHS
     mov cx, SD_SLOTS
     mov ax, 0FFFFh
     rep stosw
@@ -633,17 +715,24 @@ sd_copy:
     pop ds
     ret
 
-; AX=drive-tagged LBA, BL=1 read or 2 write. Caller has checked write permission.
+; DX:AX=sector, BL=1 read, 2 write, 3 check without data. DX=0 selects a floppy
+; with a drive-tagged LBA in AX, DX=SD_C_TAG + LBA bits 23..16 selects C.
+; Caller has checked the range on C and write permission. Clobbers AX, CX, DX, SI.
 sd_sector:
     push di
     push bx
+    mov [es:SD_HIGH], dx
+    test dx, dx
+    jnz .operation
     mov di, ax
     and di, ~SD_B_TAG
     cmp di, 2880
     jae .bad
+.operation:
     cmp bl, 2
     mov bx, ax
     je .write
+    ja .check
     cmp byte [es:PC_SD_BOOT], 0
     je .read
     mov byte [es:PC_SD_BOOT], 0
@@ -651,15 +740,20 @@ sd_sector:
     jz .ok                          ; mount already checked sector zero
 .read:
     mov byte [es:SD_OPERATION], SD_PACKED
-    mov ax, bx
-    mov di, SD_TAGS
-    mov cx, SD_SLOTS
-    repne scasw
+    call .find
     jne .miss
-    sub di, SD_TAGS + 2
     mov ax, di
+    mov cx, SD_FILES
+    test dx, dx
+    jz .floppy
+    mov cx, HD_FILES
+    test dl, dl
+    jnz .copy
+    jmp short .compare
+.floppy:
     and bx, ~SD_B_TAG
-    cmp bx, SD_FILES
+.compare:
+    cmp bx, cx
     jae .copy
     shr di, 1
     mov byte [es:SD_REUSED + di], 1
@@ -674,11 +768,9 @@ sd_sector:
     ; Remove any old copy before writing. A lost commit reply leaves the
     ; on-card value uncertain. Only a confirmed write enters the FIFO.
     mov byte [es:SD_OPERATION], SD_WRITE
-    mov di, SD_TAGS
-    mov cx, SD_SLOTS
-    repne scasw
+    call .find
     jne .miss
-    mov word [es:di-2], 0FFFFh
+    mov word [es:SD_HIGHS + di], 0FFFFh
 .miss:
     push bx
     mov al, [es:SD_OPERATION]
@@ -709,6 +801,8 @@ sd_sector:
     call sd_copy
     pop di
     mov [es:SD_TAGS + di], bx
+    mov ax, [es:SD_HIGH]
+    mov [es:SD_HIGHS + di], ax
     add di, 2
     cmp di, 2 * SD_SLOTS
     jb .save
@@ -719,6 +813,23 @@ sd_sector:
     mov byte [es:PC_ERROR], 0
     clc
     jmp short .done
+; DX:BX=sector -> ZF=1 and DI=byte offset of its tag. Clobbers AX, CX.
+.find:
+    mov ax, bx
+    mov di, SD_TAGS
+    mov cx, SD_SLOTS
+.next:
+    repne scasw                     ; without slots left ZF stays clear
+    jne .absent
+    cmp dx, [es:di + SD_HIGHS - SD_TAGS - 2]
+    jne .next
+    lea di, [di - SD_TAGS - 2]
+.absent:
+    ret
+.check:
+    mov al, SD_CHECK
+    call sd_exchange
+    jnc .ok
 .failed:
     push ax
     call sd_invalidate
@@ -737,6 +848,7 @@ sd_sector:
 .fail:
     stc
 .done:
+    mov word [es:SD_HIGH], 0        ; keeps CF
     pop bx
     pop di
     ret

@@ -1,5 +1,6 @@
 """SD SPI is modeled at the U4/U8 boundary. The 8088 runs the actual ROM and images."""
 import binascii
+import struct
 import unittest
 import test_pc as pc
 from dos_session import IMAGE, VERSION
@@ -11,7 +12,16 @@ UTC_CLOCK = bytes.fromhex('12 34 00 00 20 24 02 29 6d 91 0c 00')
 
 class CardBoard(VideoBoard):
     def __init__(self, image=None, packed=True, protected=False, saved=None,
-                 clock=None, clock_pending=0, image_b=None, **options):
+                 clock=None, clock_pending=0, image_b=None, hard=None, hard_mode=2,
+                 geometry=(16, 63), **options):
+        self.hard = bytearray(hard or b'')
+        options.setdefault('wait_for_menu', False)
+        self.hard_mode, self.hard_name = (hard_mode, b'C.IMG') if hard is not None and hard_mode else (0, b'')
+        self.hard_disks = {b'C.IMG': self.hard} if hard is not None else {}
+        self.geometry = geometry
+        self.hard_requests = []      # sectors of C, the parameters are counted apart
+        self.hard_queries = 0
+        self.hard_error = 0
         self.clock = clock
         self.clock_reads = 0
         self.clock_pending = clock_pending
@@ -27,13 +37,16 @@ class CardBoard(VideoBoard):
         self.stream = b''
         self.error = self.corrupt = 0
         self.names = [b'OLD.IMG', b'TEST.IMG', b'ABC.IMG', b'HOME8088.IMG']
-        super().__init__(ram_mask=31, pic=True, pit='running', irq_delivery='working', **options)
+        self.listed = []             # the last list, a selection is its index
+        super().__init__(pic=True, pit='running', irq_delivery='working', **options)
 
     def configure(self):
         drive, action = divmod(self.arg, 256)
+        if drive == 2:
+            return self.configure_hard(action)
         mode, name = self.saved[drive]
         if action & 0xf0 == 0x10:
-            candidate = self.names[action & 15]
+            candidate = self.listed[action & 15]
             if candidate == self.saved[drive^1][1]:
                 return 10, None
             if name != candidate:
@@ -50,6 +63,37 @@ class CardBoard(VideoBoard):
         self.saved[drive] = mode, name
         return 0, b''.join(bytes([m if n in self.names or not n else 3]) +
                            n.ljust(17, b'\0') for m,n in self.saved)
+
+    def configure_hard(self, action):
+        mode, name = self.hard_mode, self.hard_name
+        if action & 0xf0 == 0x10:
+            choice = self.listed[action & 15]
+            mode, name = mode if name == choice else 2, choice
+        elif action in (0x20, 0x30):
+            mode = (action >> 4) - 1
+        elif action == 0x40:
+            mode, name = 0, b''
+        else:
+            assert not action
+        self.hard_mode, self.hard_name = mode, name
+        return 0, (bytes([mode]) + name.ljust(17, b'\0')) * 2
+
+    def hard_parameters(self):
+        self.hard = self.hard_disks.get(self.hard_name, self.hard)
+        return self.hard_table() + self.hard_name.ljust(17, b'\0')
+
+    def hard_table(self):
+        heads, sectors = self.geometry
+        cylinders = min(len(self.hard) // 512 // (heads * sectors), 1024)
+        if self.hard_mode not in (1, 2):
+            return bytes(15) + bytes([self.hard_mode]) + bytes(4)
+        return struct.pack('<HBHHBB3xHBBI', cylinders, heads, 0, 0xffff, 0, 8 if heads > 8 else 0,
+                           cylinders - 1, sectors, self.hard_mode, cylinders * heads * sectors)
+
+    def target(self):
+        if self.digits == 7:
+            return self.hard
+        return self.image_b if self.op in (7, 8) else self.image
 
     def output(self, cpu, port, size, value, user):
         if port == 0xc0 and value == 0x60 and self.mode == 'video':
@@ -72,12 +116,12 @@ class CardBoard(VideoBoard):
             else:
                 assert value == 0x51
                 data = self.stream[:512]
-                crc = binascii.crc_hqx((self.arg | (0x1000 if self.op == 7 else 0)).to_bytes(2, 'little') + data, 0xffff)
+                address = self.arg | (0x1000 if self.op == 7 else 0x2000000 if self.digits == 7 else 0)
+                crc = binascii.crc_hqx(address.to_bytes(4 if self.digits == 7 else 2, 'little') + data, 0xffff)
                 assert self.stream[512:] == crc.to_bytes(2, 'little')
                 if not self.write_error:
                     offset = self.arg * 512
-                    target = self.image_b if self.op == 7 else self.image
-                    target[offset:offset+512] = data
+                    self.target()[offset:offset+512] = data
                 self.stage = 0
                 self.next_cmd = 0x60
                 reply = 0xd0 | self.write_error
@@ -92,25 +136,39 @@ class CardBoard(VideoBoard):
             self.index += 1
             self.next_cmd = 0x60
         else:
-            assert value >> 4 == self.stage
-            if self.stage == 1:
-                self.op, self.arg = value & 15, 0
+            # Digits alternate between 2x and 3x, 4x is the last one.
+            tag = value >> 4
+            assert tag == self.stage or (self.stage, tag) == (4, 2) and self.digits < 6
+            if tag == 1:
+                self.op, self.arg, self.digits = value & 15, 0, 0
             else:
                 self.arg = (self.arg << 4) | (value & 15)
-            reply = 0xa0 | self.stage
-            self.stage += 1
+                self.digits += 1
+            reply = 0xa0 | tag
+            self.stage = tag + 1
             if self.stage == 5:
                 op = self.op
-                if op != 15:
+                assert self.digits in (3, 7)
+                if self.digits == 7:
+                    assert op in (0, 4, 11) and self.arg >> 24 == 2, (op, hex(self.arg))
+                    self.arg &= 0xffffff
+                    assert self.hard_mode in (1, 2) and self.arg < len(self.hard) // 512, self.arg
+                    self.hard_requests.append((op, self.arg))
+                elif op not in (9, 15):
                     self.requests.append((op, self.arg))
+                if op == 0:
+                    assert self.digits == 7
+                    self.stage, self.next_cmd = 0, 0x60
+                    self.previous, self.reply, self.stale = self.reply, 0xd0 | self.error, 1
+                    return
                 if op in (8, 11):
                     self.packed_requests += 1
                     if not self.packed:
                         self.previous, self.reply, self.stale = self.reply, 0x56, 1
                         return
                 if op in (4, 7):
-                    target = self.image_b if op == 7 else self.image
-                    assert self.saved[int(op == 7)][0] == 2 and self.arg < len(target) // 512
+                    writable = self.hard_mode if self.digits == 7 else self.saved[int(op == 7)][0]
+                    assert writable == 2 and self.arg < len(self.target()) // 512
                     self.stream, self.index = bytearray(), 0
                     self.previous, self.reply, self.stale = self.reply, 0x50, 1
                     return
@@ -131,15 +189,29 @@ class CardBoard(VideoBoard):
                         return
                     # Measure the image after a selection has replaced it.
                     data = bytearray(data)
-                    for offset, image in ((0, self.image), (18, self.image_b)):
+                    for offset, image in () if self.arg >> 8 == 2 else ((0, self.image), (18, self.image_b)):
                         if data[offset] in (1, 2):
                             data[offset] |= {368640: 0x10, 737280: 0x20, 1474560: 0}[len(image)]
+                elif op == 9:
+                    assert self.arg == 0
+                    self.hard_queries += 1
+                    if self.hard_error:
+                        self.previous, self.reply, self.stale = self.reply, 0x50 | self.hard_error, 1
+                        return
+                    data = self.hard_parameters()
                 elif self.op == 1:
-                    data = bytes([len(self.names)]) + b''.join(n.ljust(17,b'\0') for n in self.names)
+                    page, kind = divmod(self.arg, 16)
+                    assert kind < 2
+                    names = list(self.hard_disks) if kind else self.names
+                    names = self.listed = names[16*page:16*page+16]
+                    if not names:
+                        self.previous, self.reply, self.stale = self.reply, 0x53, 1
+                        return
+                    data = bytes([len(names)]) + b''.join(n.ljust(17,b'\0') for n in names)
                     data = data.ljust(273, b'\0')
                 else:
                     offset = self.arg*512
-                    target = self.image_b if op == 8 else self.image
+                    target = self.target()
                     assert op in (11,8) and self.arg < len(target) // 512
                     data = target[offset:offset+512]
                 crc = binascii.crc_hqx(data,0xffff) ^ (self.corrupt == op)
@@ -164,13 +236,22 @@ class CardBoard(VideoBoard):
         self.advance(cycles)
 
     def open_catalog(self):
-        self.navigate([6, 13])         # Drive A
+        self.navigate([0x13])          # BIOS Setup
+        self.navigate([13])            # Drive A
         self.navigate([13])            # Select image
 
     def choose(self, index=0):
         self.open_catalog()
         self.navigate([6]*index + [13])
-        self.navigate([27, 5])         # main menu, Boot
+        self.navigate([27])
+        self.restart()
+
+    def restart(self):
+        self.navigate([27])            # Exit & restart
+        self.navigate([6])             # wait until Restart is visible
+        self.navigate([13], cycles=1200000)
+        assert 'F2 or DEL' in self.tft()[23], self.tft()
+        self.tx.clear()
 
     def run_until(self, text, limit=80):
         for _ in range(limit):
@@ -485,7 +566,8 @@ class SDTest(unittest.TestCase):
     def test_image_list_marks_the_mounted_file_and_esc_keeps_it(self):
         b = CardBoard(saved=[(2, b'OLD.IMG'), (1, b'DISK03.IMG')])
         b.names = [b'OLD.IMG.IMG', b'OLD.IMG'] + [f'DISK{i:02}.IMG'.encode() for i in range(6)] + [b'123456789012.IMG']
-        b.navigate([6, 13])
+        b.navigate([0x13])
+        b.navigate([13])
         drive = b.tft()
         colors = b.colors
         self.assertIn('Read / write', drive[6])
@@ -538,7 +620,9 @@ class SDTest(unittest.TestCase):
         b.navigate([6]*8)
         b.navigate([13])
         self.assertIn('DISK15.IMG', b.tft()[3])
-        b.navigate([27, 5, 13])
+        b.navigate([27])
+        b.restart()
+        b.navigate([13])
         b.run_until(b'A> ')
         self.assertEqual(b.requests[3], (5,0x1f))
         self.assertIn(b'HOME8088 OS', b.text())
@@ -591,7 +675,12 @@ class SDTest(unittest.TestCase):
                     return  # supports F1 and F6 only
                 return super().output(cpu, port, size, value, user)
 
-        b = NoVideoCard(saved=[(2, b'HOME8088.IMG'), (0, b'')])
+        b = NoVideoCard(ram_mask=0b101, saved=[(2, b'HOME8088.IMG'), (0, b'')])
+        b.navigate([13], cycles=500000)
+        self.assertEqual(b.requests, [])
+        self.assertEqual(b.transact(fw.PING), b'\0')
+
+        b = NoVideoCard(ram_mask=1, saved=[(2, b'HOME8088.IMG'), (0, b'')])
         b.names = [b'HOME8088.IMG']
         b.advance(500000)
         self.assertEqual(b.requests, [])
@@ -618,7 +707,9 @@ class SDTest(unittest.TestCase):
         b.navigate([13])
         self.assertIn('HOME8088.IMG', b.tft()[3])
         self.assertNotIn(b'HOME8088 OS', b.tx)
-        b.navigate([27, 5, 13])
+        b.navigate([27])
+        b.restart()
+        b.navigate([13])
         b.run_until(b'A> ')
         self.assertIn(b'HOME8088 OS', b.text())
         self.assertGreater(b.packed_requests, 0)
@@ -633,17 +724,17 @@ class SDTest(unittest.TestCase):
 
     def test_missing_and_corrupt(self):
         for error, corrupt, title in [(1,0,'SD card not ready'),(2,0,'Cannot mount FAT'),
-                                     (3,0,'No floppy images'),(0,1,'Smart IO not ready')]:
+                                     (3,0,'No images'),(0,1,'Smart IO not ready')]:
             b = CardBoard()
             b.error, b.corrupt = error, corrupt
             b.open_catalog()
             self.assertEqual(b.screen()[1].strip(), title)
             self.assertEqual(b.tft()[2][21:], title)
             self.assertEqual(b.tft()[5][21:], 'Put .IMG in root' if error == 3 else '')
-            b.keys.extend([27, 5])
+            b.keys.append(27)
             b.advance(50000)
             b.advance(200000)
-            self.assertIn('► Boot', b.tft()[2])
+            self.assertIn('► Drive A', b.tft()[2])
             self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_invalid_signature_stays_in_menu(self):
@@ -669,7 +760,7 @@ class SDTest(unittest.TestCase):
                 self.assertTrue(any(op == 4 for op, _ in b.requests))
                 image = bytes(b.image)
             else:
-                self.assertIn(b'FAT12 through Microsoft MS-DOS', b.tx)
+                self.assertIn(b'Reading a file through Microsoft MS-DOS', b.tx)
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_empty_lines_irq6(self):
@@ -681,7 +772,7 @@ class SDTest(unittest.TestCase):
         b.type_keys(b'\r')
         prompt = b'\r\nA>'
         b.run_until(prompt, 220)
-        # CP437 superscript n and black square seen after A> on the TFT.
+        # CP437 superscript n and black square seen after A> on the display.
         b.rx.extend(b'\xfc\xfe')
         b.advance(100000)
         self.assertEqual(b.text().split(prompt, 1)[1], b'')

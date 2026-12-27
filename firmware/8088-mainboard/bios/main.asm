@@ -20,7 +20,7 @@ ORG 0
 %endrep
 
 ; The reset vector jumps here at F800:0000. The monitor executes in ROM;
-; only its packet buffers, upload state, and user programs occupy SRAM.
+; its mutable state and the standalone EEPROM updater live in SRAM.
 jmp start
 
 %include "lcd.inc"
@@ -43,7 +43,7 @@ start:
 %include "utils/ram_detect.inc"
 
 ram_detected:
-    ; Detection returns ES=bank base, BP=usable bank mask. First stack use.
+    ; ES=bank base, BP=skipped and usable bank masks. First stack use.
     mov ax, es
     mov ss, ax
     mov sp, SRAM_STACK_TOP

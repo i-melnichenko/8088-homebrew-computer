@@ -5,7 +5,7 @@
 #include "text_screen.h"
 #include "fps_overlay.h"
 
-// Share one page between CGA mode 4 and indexed mode 13h. The TFT
+// Share one page between CGA mode 4 and indexed mode 13h. The display
 // centers the 200 visible lines between two 20-pixel black borders.
 class GraphicsScreen {
     static constexpr unsigned vgaSize = 320 * 200;

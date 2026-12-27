@@ -48,9 +48,10 @@ class QNXBootTest(unittest.TestCase):
         class IRQCard(KeyboardIRQ, CardBoard):
             pass
 
-        board = IRQCard(image=IMAGE.read_bytes(), irq_mask=0x02, initial_ram=b'X' * 655360)
+        board = IRQCard(image=IMAGE.read_bytes(), ram_mask=15, irq_mask=0x02, initial_ram=b'X' * 655360)
         vector = bytes(board.cpu.mem_read(9*4, 4))
         board.choose()
+        board.absent_accesses.clear()  # POST probed RAM4, QNX must run in 512 KiB
         board.type_keys(b'\r')
         board.run_until(b'Login: ', 120)
         board.advance(60000)

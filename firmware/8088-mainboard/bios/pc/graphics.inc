@@ -9,7 +9,7 @@ pc_graphics_start:
     xor ax, ax
     mov ds, ax
     call pc_text_clear             ; the page that follows a lost session
-    mov al, [ss:bp-2]
+    mov al, [bp-2]
     mov [es:VIDEO_GRAPHICS], al
     mov [0449h], al
     mov word [044Ah], 40           ; graphics has 40 text cells per row
@@ -150,7 +150,7 @@ pc_graphics_pitch:
 pc_graphics_source:
     mov cl, 4
     shr ax, cl
-    add ax, [ss:bp-14]
+    add ax, [bp-14]
     jc .done
     mov bx, es
     sub bx, RAM_SEGMENT - 0800h
@@ -159,7 +159,7 @@ pc_graphics_source:
     jc .done
     mov ax, si
     shr ax, cl
-    add ax, [ss:bp-14]
+    add ax, [bp-14]
     jc .done
     cmp ax, 50h
 .done:

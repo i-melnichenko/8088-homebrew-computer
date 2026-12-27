@@ -2,8 +2,9 @@
 
 Place `DIGGER.COM` (57,412 bytes) and `DIGGER.TXT` in
 `private/originals/digger/`, then
-[build and mount](../../README.md#programs-on-b) `digger.img`. Start it with `DIGGER`.
-It needs the Smart IO TFT and a BLE keyboard for held keys.
+build the [system HDD](../../README.md#programs-on-c) or the
+[program floppy](../../README.md#programs-on-b) `digger.img`. Start it with `DIGGER`.
+It needs the Smart IO display and a BLE keyboard for held keys.
 
 | Key | Action |
 | --- | --- |

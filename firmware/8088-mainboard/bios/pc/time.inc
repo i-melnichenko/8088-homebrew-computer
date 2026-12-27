@@ -6,7 +6,7 @@ pc_equipment:
     xor ax, ax
     mov ds, ax
     mov ax, [0410h]
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 
 ; No printer port. Report a timeout, so that DOS does not lose the output.
@@ -19,7 +19,7 @@ pc_memory:
     xor ax, ax
     mov ds, ax
     mov ax, [0413h]
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 
 pc_time:
@@ -51,29 +51,29 @@ pc_time:
 .read:
     cli
     mov ax, [046Eh]
-    mov [ss:bp - 6], ax
+    mov [bp - 6], ax
     mov ax, [046Ch]
-    mov [ss:bp - 8], ax
+    mov [bp - 8], ax
     xor ax, ax
     xchg al, [0470h]
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_board_ok
 .rtc:
     RUNTIME_ENTER
     call pc_read_clock
     jc .failed
     mov si, PC_SECTOR
-    cmp byte [ss:bp - 1], 2
+    cmp byte [bp - 1], 2
     je .reply
     add si, 4
 .reply:
     mov ax, [es:si]                ; wire order CH, CL, DH, DL (packed BCD)
     xchg al, ah
-    mov [ss:bp - 6], ax
+    mov [bp - 6], ax
     mov ax, [es:si+2]
     xchg al, ah
-    mov [ss:bp - 8], ax
-    mov byte [ss:bp - 1], 0
+    mov [bp - 8], ax
+    mov byte [bp - 1], 0
     RUNTIME_LEAVE
     jmp api_board_ok
 .failed:

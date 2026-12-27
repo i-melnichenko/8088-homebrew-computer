@@ -100,11 +100,18 @@ keyboard_menu_step:
     je .setup
     cmp byte [es:POST_PASSED], 1
     jne .nothing
-    jmp boot_drive_a
+    jmp boot_disk
 .setup:
     mov al, PAGE_MENU
     jmp boot_page
 .headless:
+    ; Enter on a keyboard-only module can still start the saved disk.
+    cmp al, 0Dh
+    jne .menu
+    cmp byte [es:RAM_SKIPPED], 0
+    je boot_disk
+    jmp .nothing
+.menu:
     ; Preserve normal UART/keyboard navigation without a local display.
     mov byte [es:MENU_PAGE], PAGE_MENU
     mov byte [es:MENU_DIRTY], 1

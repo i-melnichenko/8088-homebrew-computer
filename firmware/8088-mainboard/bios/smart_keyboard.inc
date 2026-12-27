@@ -437,7 +437,7 @@ smart_graphics_keys:
     jmp .timeout
 .latched:
     and ax, 1Fh
-    mov [ss:bp-2], ax
+    mov [bp-2], ax
     jmp api_board_ok
 .timeout:
     call smart_link_failed

@@ -4,12 +4,7 @@
 %include "bios_api.inc"
 API_SCREEN       equ BIOS_STATE_SIZE       ; 80-byte program LCD framebuffer
 API_CURSOR       equ API_SCREEN + 80       ; DL=column, DH=row
-API_SCROLL_TOP   equ API_CURSOR + 2
-API_SCROLL_LEFT  equ API_SCROLL_TOP + 1
-API_SCROLL_BOTTOM equ API_SCROLL_LEFT + 1
-API_SCROLL_RIGHT equ API_SCROLL_BOTTOM + 1
-API_SCROLL_COUNT equ API_SCROLL_RIGHT + 1
-API_HOST_MODE    equ API_SCROLL_COUNT + 1
+API_HOST_MODE    equ API_CURSOR + 2 + 5    ; retain the existing host state offsets
 OS_RUNNING      equ API_HOST_MODE + 1
 API_HOST_VALID   equ OS_RUNNING + 1
 API_HOST_SEQUENCE equ API_HOST_VALID + 1
@@ -24,6 +19,19 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
     push bp
     mov bp, sp
     push ax
+    call api_save_registers
+%endmacro
+
+%macro API_ENTER 0
+    API_SAVE
+    call runtime_api_enable
+    mov ax, [bp - 2]
+%endmacro
+
+; Keep the return IP outside the saved frame. BP operands default to SS.
+; IRQs remain disabled until the caller explicitly enables them.
+api_save_registers:
+    pop ax                          ; caller AX already saved at BP-2
     push bx
     push cx
     push dx
@@ -31,18 +39,13 @@ API_HOST_KEY     equ API_HOST_SEQUENCE + 1
     push di
     push ds
     push es
+    push ax                         ; return IP below the complete frame
     cld
-    mov ax, cs
-    mov ds, ax
+    push cs
+    pop ds
     LOAD_STATE ax
     mov es, ax
-%endmacro
-
-%macro API_ENTER 0
-    API_SAVE
-    call runtime_api_enable
-    mov ax, [ss:bp - 2]
-%endmacro
+    ret
 
 api_initialize:
     call api_vectors
@@ -118,12 +121,12 @@ api_key_reset:
 api_unsupported:
     API_ENTER
 api_error:
-    mov byte [ss:bp - 1], 86h        ; return AH=86h, CF=1 for unsupported input
-    or word [ss:bp + 6], 1
+    mov byte [bp - 1], 86h        ; return AH=86h, CF=1 for unsupported input
+    or word [bp + 6], 1
     jmp api_return
 
 api_board_ok:
-    and word [ss:bp + 6], 0FFFEh
+    and word [bp + 6], 0FFFEh
 api_return:
     cli                              ; restore caller IF atomically via IRET
     cmp byte [es:WARM_PENDING], 0
@@ -171,27 +174,11 @@ api_serial:
     cmp al, 0E3h
     jne api_error
     call runtime_pause
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
-    mov byte [es:RT_HEAD], 0
-    pop es
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
-    mov byte [es:RT_TAIL], 0
-    pop es
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
-    mov byte [es:RT_LOST], 0
-    pop es
+    RUNTIME_ENTER
+    xor ax, ax
+    mov [es:RT_HEAD], ax            ; adjacent head and tail
+    mov [es:RT_LOST], al
+    RUNTIME_LEAVE
     call uart_initialize
     call api_key_reset
     call runtime_resume
@@ -200,37 +187,21 @@ api_serial:
     in al, dx
     and al, 7Fh                     ; BIOS bit7 is timeout, not FIFO-error flag
     mov ah, al
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
+    RUNTIME_ENTER
     test byte [es:RT_FLAGS], RT_UART
-    pop es
     jz .modem_status
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
     mov bl, [es:RT_HEAD]
-    pop es
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
     cmp bl, [es:RT_TAIL]
-    pop es
     je .rx_empty
     or ah, 1
     jmp .modem_status
 .rx_empty:
     and ah, 0FEh
 .modem_status:
+    RUNTIME_LEAVE
     mov dx, UART_BASE + 6
     in al, dx
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 .send:
     cmp byte [es:API_HOST_MODE], 2
@@ -251,8 +222,8 @@ api_serial:
     and al, 7Fh
     or al, 80h
     mov ah, al
-    mov al, [ss:bp - 2]
-    mov [ss:bp - 2], ax
+    mov al, [bp - 2]
+    mov [bp - 2], ax
     jmp api_return
 .received:
     mov bl, al
@@ -262,7 +233,7 @@ api_serial:
     or al, UART_LSR_DATA_READY
     mov ah, al
     mov al, bl
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 .wait:
     mov dx, UART_LSR
@@ -292,7 +263,7 @@ api_serial:
 .result:
     mov ah, al
     mov al, bl
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 
 ; Terminal mode owns TX as well as RX. Wait boundedly for host polls to
@@ -307,18 +278,18 @@ api_serial:
     jb .terminal_ready
     loop .terminal_wait
 .terminal_timeout:
-    mov ax, [ss:bp - 2]
+    mov ax, [bp - 2]
     mov ah, 80h
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 .terminal_ready:
     xor bx, bx
     mov bl, [es:TERMINAL_COUNT]
-    mov al, [ss:bp - 2]
+    mov al, [bp - 2]
     mov [es:TERMINAL_QUEUE + bx], al
     inc byte [es:TERMINAL_COUNT]
     mov ah, 60h
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 
 ; INT 16h: UART and optional Smart IO. AH=00 blocks, AH=01 peeks (ZF),
@@ -344,10 +315,10 @@ api_keyboard:
     call keyboard_take               ; not a key of the standard keyboard
     jmp .peek
 .pending:
-    and word [ss:bp + 6], 0FFBFh     ; ZF=0; do not consume the pending key
+    and word [bp + 6], 0FFBFh     ; ZF=0; do not consume the pending key
     jmp short .result
 .empty:
-    or word [ss:bp + 6], 40h         ; ZF=1; leave AX unchanged
+    or word [bp + 6], 40h         ; ZF=1; leave AX unchanged
     jmp api_return
 .get:
     cmp byte [es:WARM_PENDING], 0
@@ -367,10 +338,10 @@ api_keyboard:
     call .translate
     jc .get
 .result:
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 .store:
-    mov ax, [ss:bp - 6]
+    mov ax, [bp - 6]
     call keyboard_enqueue
     mov ax, 0                        ; keep CF
     adc al, al                       ; 1 if the ring is full
@@ -380,7 +351,7 @@ api_keyboard:
     LOAD_BDA ax
     mov ds, ax
     xor ax, ax
-    test byte [ss:bp - 1], 10h
+    test byte [bp - 1], 10h
     jz .standard_modifiers
     mov ax, [0417h]
     and ah, 73h
@@ -394,7 +365,7 @@ api_keyboard:
 ; AX=key from the ring. AH=10h/11h tell the gray keys apart. AH=00h/01h
 ; return the codes of the old keyboard and skip the new keys with CF=1.
 .translate:
-    test byte [ss:bp - 1], 10h
+    test byte [bp - 1], 10h
     jz .standard
     cmp al, 0F0h
 .fill_in:
@@ -532,8 +503,8 @@ api_board:
 .console_info:
     xor ax, ax
     mov al, [es:API_HOST_MODE]
-    mov [ss:bp - 2], ax
-    mov word [ss:bp - 8], 1            ; LCD output always supported; presence unknown
+    mov [bp - 2], ax
+    mov word [bp - 8], 1            ; LCD output always supported; presence unknown
     jmp api_board_ok
 .uart_block:
     ; Validate the whole offset range before accepting any bytes. An exclusive
@@ -549,7 +520,7 @@ api_board:
 .block_loop:
     jcxz .block_done
     push ds
-    mov ds, [ss:bp - 14]
+    mov ds, [bp - 14]
     lodsb
     pop ds
     mov bl, al
@@ -590,7 +561,7 @@ api_board:
     mov bl, [es:TERMINAL_COUNT]
     ; Polling preserves working registers, but BL now indexes the queue.
     push ds
-    mov ds, [ss:bp - 14]
+    mov ds, [bp - 14]
     mov al, [si - 1]
     pop ds
     mov [es:TERMINAL_QUEUE + bx], al
@@ -602,74 +573,52 @@ api_board:
 .block_timeout:
     mov dx, 1
 .block_error:
-    mov [ss:bp - 2], di
-    mov [ss:bp - 8], dx
-    or word [ss:bp + 6], 1
+    mov [bp - 2], di
+    mov [bp - 8], dx
+    or word [bp + 6], 1
     jmp api_return
 .block_done:
-    mov [ss:bp - 2], di
-    mov word [ss:bp - 8], 0
+    mov [bp - 2], di
+    mov word [bp - 8], 0
     jmp api_board_ok
 .time_info:
+    RUNTIME_ENTER
     xor ax, ax
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
     mov al, [es:RT_FLAGS]
-    pop es
-    mov [ss:bp - 8], ax             ; DX = active backend flags
-    xor ax, ax
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
-    test byte [es:RT_FLAGS], RT_TIMER
-    pop es
+    RUNTIME_LEAVE
+    mov [bp - 8], ax
+    test al, RT_TIMER
+    mov ax, 0
     jz .frequency
     mov ax, RT_HZ
 .frequency:
-    mov [ss:bp - 6], ax             ; CX = hardware tick frequency or zero
-    mov word [ss:bp - 2], 0
+    mov [bp - 6], ax
+    mov word [bp - 2], 0
     jmp api_board_ok
 .ticks:
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
+    RUNTIME_ENTER
     test byte [es:RT_FLAGS], RT_TIMER
-    pop es
-    jz api_error                    ; no synthetic clock in polling mode
+    jnz .active
+    RUNTIME_LEAVE
+    jmp api_error
+.active:
     cli
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
     mov ax, [es:RT_TICKS]
-    pop es
-    push es
-    push ax
-    LOAD_BANK ax
-    mov es, ax
-    pop ax
     mov dx, [es:RT_TICKS + 2]
-    pop es
-    mov [ss:bp - 2], ax
-    mov [ss:bp - 8], dx
+    RUNTIME_LEAVE
+    mov [bp - 2], ax
+    mov [bp - 8], dx
     jmp api_board_ok
+
 .delay:
     call runtime_delay             ; CX milliseconds; AL reports chosen backend
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_board_ok
 .capabilities:
-    mov word [ss:bp - 2], BIOS_API_VERSION
-    mov word [ss:bp - 4], BIOS_API_SIGNATURE
-    mov word [ss:bp - 6], (BIOS_LCD_ROWS << 8) | BIOS_LCD_COLUMNS
-    mov word [ss:bp - 8], BIOS_API_FEATURES
+    mov word [bp - 2], BIOS_API_VERSION
+    mov word [bp - 4], BIOS_API_SIGNATURE
+    mov word [bp - 6], (BIOS_LCD_ROWS << 8) | BIOS_LCD_COLUMNS
+    mov word [bp - 8], BIOS_API_FEATURES
     jmp api_board_ok
 .clear:
     call api_display_reset
@@ -681,7 +630,7 @@ api_board:
     jc api_error
     call api_cell_index
     mov di, bx
-    mov ds, [ss:bp - 14]             ; caller's DS:SI, never BIOS ROM DS
+    mov ds, [bp - 14]             ; caller's DS:SI, never BIOS ROM DS
     mov cx, LCD_COLUMNS
 .line_byte:
     lodsb
@@ -694,7 +643,7 @@ api_board:
     mov al, ' '
     rep stosb
 .line_draw:
-    mov dx, [ss:bp - 8]
+    mov dx, [bp - 8]
     xor dl, dl
     call api_draw_line
     call api_cursor_hardware
@@ -706,7 +655,7 @@ api_board:
     shl al, cl
     add al, 40h
     call lcd_command
-    mov ds, [ss:bp - 14]
+    mov ds, [bp - 14]
     mov cx, 8
 .glyph_byte:
     lodsb
@@ -725,7 +674,7 @@ api_board:
     call api_cursor_hardware
     jmp api_board_ok
 .string:
-    mov ds, [ss:bp - 14]
+    mov ds, [bp - 14]
 .string_byte:
     lodsb
     test al, al
@@ -745,19 +694,18 @@ api_smart:
     dec dx
     add dx, di
     jc api_error
+    cmp al, SD_HARD
+    je api_error                     ; INT 13h has the size of C
     cmp al, SD_CONFIG
     je .drives
-    xor bx, bx
+    and bh, 0Fh                      ; kind and page, above them is the tag of B
     cmp al, SD_LIST
     je .start
     mov bx, NET_MARKER
     jmp short .start
 .drives:
-    ; Zero reads both assignments. The OS runs from A, so only B may change.
-    test bx, bx
-    jz .start
-    cmp bh, 1
-    jne api_error
+    cmp bx, SD_DRIVE_C << 8          ; C is query-only outside BIOS Setup
+    ja api_error
 .start:
     push cx
     push ax
@@ -765,7 +713,7 @@ api_smart:
     mov es, dx
     cmp al, NET_COMMAND
     jne .invalidate
-    mov ds, [ss:bp - 16]
+    mov ds, [bp - 16]
     mov si, di
     mov di, PC_SECTOR
     rep movsb
@@ -774,7 +722,7 @@ api_smart:
 .invalidate:
     cmp al, SD_CONFIG
     jne .request
-    call sd_invalidate               ; B can change even if its reply is lost
+    call sd_invalidate               ; a disk can change even if its reply is lost
     mov al, SD_CONFIG
 .request:
     call sd_exchange
@@ -791,6 +739,8 @@ api_smart:
     je .ok
     cmp dl, SD_CONFIG
     jne .copy
+    cmp byte [bp - 3], SD_DRIVE_C    ; C has its own record layout
+    je .copy
     push cx
     call sd_publish
     pop cx
@@ -800,11 +750,11 @@ api_smart:
     push es
     pop ds
     mov si, PC_SECTOR
-    mov di, [ss:bp - 12]
-    mov es, [ss:bp - 16]
+    mov di, [bp - 12]
+    mov es, [bp - 16]
     rep movsb
 .ok:
-    and word [ss:bp + 6], 0FFFEh
+    and word [bp + 6], 0FFFEh
     jmp short .leave
 .failed:
     test al, al
@@ -812,12 +762,17 @@ api_smart:
     mov al, 80h                      ; no answer or a damaged reply
     cmp dl, SD_CONFIG
     jne .status
-    cmp word [ss:bp - 4], 0
+    mov bx, [bp - 4]
+    test bx, bx
+    jz .status
+    mov bl, bh
+    xor bh, bh
+    cmp bl, SD_DRIVE_C
     je .status
-    mov byte [es:PC_CHANGED + 1], 1  ; B may already hold another image
+    mov byte [es:PC_CHANGED + bx], 1 ; it may already hold another image
 .status:
-    mov [ss:bp - 1], al
-    or word [ss:bp + 6], 1
+    mov [bp - 1], al
+    or word [bp + 6], 1
 .leave:
     push cs
     pop ds
@@ -940,13 +895,20 @@ api_console_putc:
     inc dh
     cmp dh, 4
     jb .cursor
-    mov byte [es:API_SCROLL_TOP], 0
-    mov byte [es:API_SCROLL_LEFT], 0
-    mov byte [es:API_SCROLL_BOTTOM], 3
-    mov byte [es:API_SCROLL_RIGHT], LCD_COLUMNS - 1
-    mov byte [es:API_SCROLL_COUNT], 1
+    ; LCD teletype always scrolls one full row. Restore the caller's DS
+    ; before continuing the ASCIZ string. The API entry cleared DF.
     push dx
-    call api_scroll_rectangle
+    push ds
+    push es
+    pop ds
+    mov si, API_SCREEN + LCD_COLUMNS
+    mov di, API_SCREEN
+    mov cx, 3 * LCD_COLUMNS / 2
+    rep movsw
+    mov ax, 2020h                   ; two spaces
+    mov cx, LCD_COLUMNS / 2
+    rep stosw
+    pop ds
     call api_redraw
     pop dx
     mov dh, 3
@@ -962,31 +924,4 @@ api_console_putc:
     mov [es:API_CURSOR], dx
     call api_cursor_hardware
 .done:
-    ret
-
-api_scroll_rectangle:
-    mov dh, [es:API_SCROLL_TOP]
-.row:
-    mov dl, [es:API_SCROLL_LEFT]
-.cell:
-    call api_cell_index
-    mov si, bx
-    push dx
-    add dh, [es:API_SCROLL_COUNT]
-    cmp dh, [es:API_SCROLL_BOTTOM]
-    ja .blank
-    call api_cell_index
-    mov al, [es:bx]
-    jmp short .write
-.blank:
-    mov al, ' '
-.write:
-    pop dx
-    mov [es:si], al
-    inc dl
-    cmp dl, [es:API_SCROLL_RIGHT]
-    jbe .cell
-    inc dh
-    cmp dh, [es:API_SCROLL_BOTTOM]
-    jbe .row
     ret

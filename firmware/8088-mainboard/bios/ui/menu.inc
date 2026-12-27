@@ -136,7 +136,7 @@ ui_step:
     mov al, [es:UI_BEGIN]
     test al, al
     je .line
-    ; Short mailbox operations keep the last complete screen on the TFT.
+    ; Short mailbox operations leave the last complete frame on screen.
     ; Wait for video_menu_ready first so F6 cannot overwrite a key reply.
     cmp byte [es:UI_PAGE], PAGE_SD_BUSY
     jne .begin
@@ -224,7 +224,7 @@ ui_title:
     jne .state
 .letter:
     mov al, [es:SD_DRIVE]
-    add [es:UI_LINE+7], al           ; DRIVE A or DRIVE B
+    add [es:UI_LINE+7], al           ; DRIVE A, B or C
     jmp short .bar
 .state:
     mov si, ui_badge_error
@@ -436,7 +436,7 @@ ui_right_field:
     ret
 
 ; The assignment last reported by Smart IO. The mode is the effective one,
-; including FAT write protection. Boot names its drive and skips the capacity.
+; including FAT write protection.
 ui_slot:
     cmp byte [es:SD_KNOWN], SD_VALID
     jne ui_failure
@@ -445,12 +445,6 @@ ui_slot:
     ja .blank
     call drive_status
     mov si, ui_image_label
-    cmp byte [es:MENU_SELECTED], MENU_BOOT_INDEX
-    jne .field
-    mov si, ui_slot_a
-    cmp dl, 6
-    jae .blank
-.field:
     test dl, dl
     jz .label
     cmp dl, 1
@@ -471,6 +465,8 @@ ui_slot:
     je .label
     xor bx, bx
     mov bl, [es:SD_DRIVE]
+    cmp bl, SD_DRIVE_C
+    je .megabytes
     mov bl, [ss:SD_MEDIA+bx]
     shl bx, 1
     mov si, [ui_capacities+bx]
@@ -489,6 +485,35 @@ ui_slot:
     stosb
     loop .copy
     jmp short .blank
+.megabytes:
+    mov ax, [ss:HD_TOTAL + 1]        ; sectors / 256
+    add ax, 4                        ; a disk is cut to whole cylinders
+    mov cl, 3
+    shr ax, cl
+    mov cl, 100
+    div cl
+    mov cl, ah
+    mov si, UI_LINE                  ; no leading zeros
+    call .digit
+    mov al, cl
+    aam
+    push ax
+    mov al, ah
+    call .digit
+    pop ax
+    call .write
+    mov si, ui_megabytes
+    jmp short .text
+.digit:                              ; AL=digit, DI > SI once one was written
+    test al, al
+    jnz .write
+    cmp di, si
+    je .done
+.write:
+    add al, '0'
+    stosb
+.done:
+    ret
 .mode:
     xor ah, ah
     shl ax, 1
@@ -535,7 +560,7 @@ UI_PAGE_MENU  equ 2
 UI_PAGE_ENTER equ 4
 UI_PAGE_ESC   equ 6
 ui_pages:
-    dw ui_main,          ui_menu_root,   0,          0          ; PAGE_MENU
+    dw ui_main,          ui_menu_root,   0,          ui_exit    ; PAGE_MENU
     dw 0, 0, 0, 0                                               ; PAGE_POST (terminal)
     dw ui_erase,         ui_menu_erase,  0,          ui_cancel  ; PAGE_CONFIRM
     dw memory_title,     0,              0,          ui_stop    ; PAGE_TEST
@@ -546,9 +571,10 @@ ui_pages:
     dw menu_irq_title,   0,              0,          ui_back    ; PAGE_IRQ_RESULT
     dw ui_images,        0,              ui_mount,   ui_back    ; PAGE_IMAGES
     dw 0, 0, 0, 0                                               ; PAGE_SD_BUSY
-    dw ui_main,          ui_menu_root,   0,          0          ; PAGE_SD_ERROR
+    dw ui_main,          ui_menu_root,   0,          ui_back    ; PAGE_SD_ERROR
     dw ui_drive,         ui_menu_drive,  0,          ui_back    ; PAGE_DRIVE
-%if $ - ui_pages != 8 * (PAGE_DRIVE + 1)
+    dw ui_restart_title, ui_menu_exit,   0,          ui_cancel  ; PAGE_EXIT
+%if $ - ui_pages != 8 * (PAGE_EXIT + 1)
     %error Page table does not match PAGE_*
 %endif
 
@@ -563,11 +589,12 @@ UI_ITEM_SIZE  equ 6
 ui_menu_root:
     dw MENU_SELECTED
     db MENU_ITEMS
-    dw ui_boot,     ui_boot,       UI_PANE_SLOT
     dw ui_slot_a,   ui_open,       UI_PANE_SLOT
     dw ui_slot_b,   ui_open,       UI_PANE_SLOT
+    dw ui_slot_c,   ui_open,       UI_PANE_SLOT
     dw ui_diag,     ui_open,       ui_diag_hint
     dw ui_about,    0,             UI_PANE_INFO
+    dw ui_leave,    ui_exit,       ui_exit_hint
 %if ($ - ui_menu_root - UI_MENU_ITEMS) / UI_ITEM_SIZE != MENU_ITEMS
     %error Main menu does not match MENU_ITEMS
 %endif
@@ -582,6 +609,11 @@ ui_menu_drive:
     dw ui_select,   ui_open,       UI_PANE_SLOT
     dw ui_access,   ui_toggle,     UI_PANE_SLOT
     dw ui_eject,    ui_eject,      UI_PANE_SLOT
+ui_menu_exit:
+    dw UI_CHOICE
+    db 2
+    dw ui_cancel,   ui_cancel,     ui_restart_hint
+    dw ui_restart,  ui_restart,    ui_restart_hint
 ui_menu_erase:
     dw UI_CHOICE
     db 2
@@ -597,7 +629,7 @@ ui_panes: dw ui_info, ui_slot, ui_failure
 ui_pane_ends: dw UI_FIRST_ROW + INFO_ITEM_COUNT, UI_FIRST_ROW + UI_HINT_ROWS
               dw UI_FIRST_ROW + UI_HINT_ROWS
 
-ui_main: db 'MAIN MENU',0
+ui_main: db 'BIOS SETUP',0
 ui_diag_title: db 'DIAGNOSTICS',0
 ui_erase: db 'ERASE RAM?',0
 ui_drive: db 'DRIVE A',0
@@ -609,13 +641,17 @@ ui_badge_fail:    db UI_ALERT,' FAIL ',0
 ui_badge_timeout: db UI_ALERT,' TIMEOUT ',0
 ui_badge_skipped: db UI_ALERT,' NOT RUN ',0
 
-ui_boot: db 'Boot',0
+ui_leave: db 'Exit & restart',0
+ui_exit: db 'Exit',0
+ui_restart: db 'Restart',0
+ui_restart_title: db 'RESTART COMPUTER?',0
 ui_diag: db 'Diagnostics',0
 ui_ram: db 'Memory test',0
 ui_irq_name: db 'IRQ test',0
 ui_about: db 'Info',0
 ui_slot_a: db 'Drive A',0
 ui_slot_b: db 'Drive B',0
+ui_slot_c: db 'Drive C',0
 ui_select: db 'Select image',0
 ui_access: db 'Access mode',0
 ui_eject: db 'Eject',0
@@ -632,6 +668,7 @@ ui_image_label: db 'Image',0
 ui_access_label: db 'Access',0
 ui_capacity_label: db 'Capacity',0
 ui_none: db 'Empty',0
+ui_megabytes: db ' MB',0
 ui_modes: dw ui_unset, ui_readonly, ui_writable, ui_missing_image
 ui_unset: db '-',0
 ui_readonly: db 'Read only',0
@@ -663,6 +700,10 @@ UI_HINT_END   equ 0FFh
     %endrep
     db UI_HINT_END
 %endmacro
+ui_exit_hint:
+    UI_HINT {UI_BLUE,'Boot order'}, 'Drive A first,', 'then C if A', 'is empty.'
+ui_restart_hint:
+    UI_HINT {UI_BLUE,'Settings saved'}, 'The computer', 'will restart.'
 ui_diag_hint:
     UI_HINT {UI_BLUE,'Hardware tests'}, 'Check RAM or test', 'timer interrupts.'
 ui_memory_hint:

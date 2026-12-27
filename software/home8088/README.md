@@ -18,7 +18,7 @@ Not case sensitive.
 | `RUN CITY` | [LCD animation](programs/citylights/README.md) |
 | `RUN TIMER` | [LCD countdown timer](programs/timer/README.md) |
 | `RUN TERMINAL` | [UART and LCD example](programs/terminal/README.md) |
-| `RUN VIDEO` | TFT test: **1** 40×25, **2** 80×25, **3** 320×200 CGA |
+| `RUN VIDEO` | Test video modes with **1** for 40×25, **2** for 80×25 or **3** for 320×200 CGA |
 | `REBOOT` | Restart the BIOS |
 
 Esc leaves a program.

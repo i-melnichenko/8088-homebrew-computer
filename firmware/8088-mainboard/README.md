@@ -12,17 +12,21 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | --- | --- |
 | `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
 | `make os` | `home8088.img` |
-| `make msdos3`, `quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS](../../software/msdos3/README.md) and [QNX](../../software/qnx/README.md) images |
+| `make msdos3-hdd` | `hdd-331-all.img`, [MS-DOS 3.31 and all programs on C](../../software/msdos3/README.md#hard-disk-c), 32 MB by default (`HARD_DISK_MB=5` to `256`) |
+| `make msdos3-floppy` | `msdos331.img`, [MS-DOS 3.31 on A](../../software/msdos3/README.md#system-floppy) |
+| `make msdos3` | Both system images |
+| `make quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS programs for B](../../software/msdos3/README.md#programs-on-b) and [QNX](../../software/qnx/README.md) images |
+| `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-`make clean` removes `build/`. Keep writable images in `private/disks/` at the repository
-root. See [Private files](../../software/README.md#private-files) for originals and backups.
+`make clean` removes `build/`. Keep originals, writable images and backups in
+[`private/`](../../software/README.md#private-files).
 
 ## Hardware
 
 | Part | Requirement |
 | --- | --- |
-| RAM | One to five 128 KiB chips in order from RAM0. RAM0 is required |
+| RAM | One to five consecutive 128 KiB chips starting at RAM0. See the [memory requirements for each OS](../../software/README.md) |
 | UART | 16550 at 3F8..3FF, 9600 8N1 |
 | PIC, PIT | 20/21 and 40..43. Required for disk boot, otherwise the monitor polls |
 | [Smart IO](../../docs/smart-io-module.md) | Optional, C0h. Keep the port free without it |
@@ -33,39 +37,51 @@ is not sent there.
 
 ## Power-on self test
 
-![POST screen](../../docs/renders/bios-post.png)
+![POST with 640 KiB, 128 KiB, a gap in RAM and a stopped timer](../../docs/renders/bios-post.png)
 
 | Result | Meaning |
 | --- | --- |
 | `OK` | Passed |
+| `EMPTY` | No response from this bank or any after it. The socket is empty or its chip does not work |
 | `FAIL/ABSENT` | No valid response |
-| `SKIP` | RAM bank after a gap, or a check without its prerequisite |
+| `SKIP` | A responding RAM bank after a gap, or a check without its prerequisite |
 | `STOPPED` | The PIT responds but does not count |
 | `FAIL` | The IRQ test failed. Without IRQ4 the UART is polled, without IRQ0 disk boot is unavailable |
 
-POST probes sample patterns only. The full RAM test is in the menu. If RAM0 fails, the
-board prints `RAM0 REQUIRED - HALTED` over UART and stops.
+POST probes all five sockets with sample patterns. The full RAM test is in the menu.
+If RAM0 fails, the board prints `RAM0 REQUIRED - HALTED` over UART and stops.
 
-POST waits for a key. **F2** or **Del** opens the menu. Any other key boots drive A if
-all five banks and both IRQ tests passed.
+POST waits for a key, including after a restart from Setup. **F2** or **Del** opens
+BIOS Setup. Any other key starts the disk if the RAM has no gap and both IRQ tests
+passed. Otherwise the results stay on screen and only **F2** and **Del** work. With a
+gap, Setup and diagnostics use the banks below it.
 
-## BIOS menu
+The BIOS starts the microSD image in A. Only an empty A lets it start
+[hard disk C](../smart-io-module/README.md#hard-disk-c). A missing or invalid image
+opens Setup on the affected drive. B and UART are never fallback targets.
 
-Up and Down select, the bottom row shows what Enter and Esc do.
-A question opens with **Cancel** selected.
+At boot, `No disk inserted` means that both A and C are empty. `Smart IO not ready`
+means that the module gave no valid reply. Select a drive in Setup and press **Enter**
+to try again.
 
-![Main menu and drive pages](../../docs/renders/bios-drives.png)
+## BIOS Setup
+
+Up and Down select an item. The bottom row shows what Enter and Esc do.
+Each drive change is saved immediately. **Esc** on the main screen opens the same
+confirmation as **Exit & restart**. **Cancel** returns to Setup and keeps the changes.
+
+![BIOS Setup, drive pages and restart confirmation](../../docs/renders/bios-drives.png)
 
 | Item | Function |
 | --- | --- |
-| **Boot** | Start the microSD image in A. It never falls back to B or UART |
-| **Drive A**, **Drive B** | **Select image**, **Access mode** (read only or read/write), **Eject**. The module saves each change. [Card setup](../smart-io-module/README.md#microsd) |
+| **Drive A**, **Drive B**, **Drive C** | **Select image**, **Access mode** (read only or read/write), **Eject**. [Card setup](../smart-io-module/README.md#microsd) |
 | **Diagnostics** | **Memory test**, **IRQ test** |
 | **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |
+| **Exit & restart** | Choose **Restart** to run POST and wait for a key. **Cancel** is selected by default |
 
 With a saved network the ESP32 provides [UTC date and time](docs/bios-api.md#int-1ah--clock)
-at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) manages
-drive B, Wi-Fi, the clock and module updates.
+at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) changes
+floppies, creates images and manages Wi-Fi, the clock and module updates.
 
 ### Diagnostics
 
@@ -81,7 +97,7 @@ drive B, Wi-Fi, the clock and module updates.
 ### LCD
 
 The LCD shows BIOS version, RAM, Smart IO and UART status, then test progress, boot
-errors and disk status. The menu is only on the TFT.
+errors and disk status. The menu appears only on the main display.
 
 ## F12 debugger
 
@@ -139,7 +155,7 @@ The tests run the assembled ROM in an emulator. They do not check wiring or timi
 
 | Command | Scope |
 | --- | --- |
-| `make test` | BIOS, HOME8088, QNX adapter, in Docker |
+| `make test` | BIOS, HOME8088, DOS boot sectors and QNX adapter in Docker |
 | `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
 | `make test-qnx` | QNX boot, needs the local image |
 | `go -C ../../tools/boardctl test ./...` | Host tool |

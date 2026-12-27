@@ -2,6 +2,8 @@
 NAME_SIZE        equ 17                  ; NUL-padded image name
 WORD_MAX         equ NAME_SIZE           ; a longer word matches no name
 DRIVE_SIZE       equ 1 + NAME_SIZE
+DRIVES           equ 3                   ; A, B and C
+DRIVE_C          equ 2
 DRIVE_EMPTY      equ 0
 DRIVE_READONLY   equ 1
 DRIVE_WRITABLE   equ 2
@@ -35,20 +37,25 @@ WAIT_TICKS       equ 9                   ; half a second between two requests
 WAIT_TRIES       equ 90
 
 ; Each returns CF=1 and AH=status on failure. Clobbers AX/BX/DI.
+; STATUS and LIST also need C. Both queries return two records.
 read_drives:
-    xor bx, bx
+    call read_floppies
+    jc request.done
+    mov bx, DRIVE_C << 8
+    mov di, drives + DRIVE_C * DRIVE_SIZE
     jmp short drive_request
-; BX=action. DOS may still hold data for the image that leaves B.
+read_floppies:
+    xor bx, bx
+    jmp short floppy_request
+; BL=action for A or B. DOS may still hold data for the image that leaves it.
 drive_action:
     mov ah, 0Dh
     int 21h
-drive_request:
+    mov bh, [drive]
+floppy_request:
     mov di, drives
+drive_request:
     mov al, BIOS_SMART_DRIVES
-    jmp short request
-read_images:
-    mov di, images
-    mov al, BIOS_SMART_IMAGES
     jmp short request
 read_net:
     mov di, net
@@ -59,6 +66,15 @@ read_networks:
     mov al, BIOS_SMART_NET_LIST
 request:
     bios_smart_request
+.done:
+    ret
+
+; -> BX=record of `drive`. Clobbers AX.
+drive_record:
+    mov al, DRIVE_SIZE
+    mul byte [drive]
+    add ax, drives
+    mov bx, ax
     ret
 
 ; AL=action. The module accepts a name and password only with Join. Erase
@@ -156,13 +172,13 @@ ota_wait:
     jmp short .retry
 .normal:
     test dh, dh
-    jnz .restart                     ; back in the normal firmware
+    jnz restart                      ; back in the normal firmware
 .retry:
     dec byte [tries]
     jnz .next
     bios_uart_print err_link
     bios_uart_print line_end
-.restart:
+restart:
     cli
     jmp 0FFFFh:0000h
 
@@ -178,36 +194,6 @@ access_text:
     je .done
     mov si, err_image
 .done:
-    ret
-
-; SI=image name -> DI=text if a drive holds it, otherwise 0.
-image_tag:
-    mov ax, drives
-    call .same
-    mov di, tag_a
-    je .done
-    mov ax, drives + DRIVE_SIZE
-    call .same
-    mov di, tag_b
-    je .done
-    xor di, di
-.done:
-    ret
-.same:
-    push cx
-    push si
-    mov di, ax
-    cmp byte [di], DRIVE_EMPTY
-    je .empty
-    inc di
-    mov cx, NAME_SIZE
-    repe cmpsb
-    jmp short .compared
-.empty:
-    inc ax                           ; not zero
-.compared:
-    pop si
-    pop cx
     ret
 
 ; `net` -> SI=text. Clobbers BX.
@@ -245,14 +231,14 @@ error_texts:
 err_link:     db 'Smart IO not ready',0
 err_card:     db 'SD card not ready',0
 err_fat:      db 'Cannot mount FAT',0
-err_empty:    db 'No floppy images',0
+err_empty:    db 'No images',0
 fix_empty:    db 'Put .IMG in root',0
 err_image:    db 'Image unavailable',0
 err_transfer: db 'SD transfer failed',0
 err_command:  db 'Request rejected',0
 err_locked:   db 'Image is read only',0
 err_used:     db 'Image is in use',0
-fix_used:     db 'Drive A holds it',0
+fix_used:     db 'Other drive has it',0
 err_settings: db 'Settings error',0
 err_none:     db 'No disk inserted',0
 fix_none:     db 'Select an image',0
@@ -284,6 +270,8 @@ access_ro: db 'Read only',0
 access_rw: db 'Read / write',0
 tag_a:     db 'drive A',0
 tag_b:     db 'drive B',0
+           db 'drive C',0
 tag_key:   db 'key',0
 tag_none:  db '-',0
+tag_hard_disk: db 'hard disk',0
 space:     db ' ',0

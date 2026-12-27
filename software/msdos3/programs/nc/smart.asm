@@ -5,7 +5,32 @@ CPU 8086
 ORG 100h
 
 %define APP_NAME 'NC'
-%define PROGRAM 'A:\NC.EXE'
+%define PROGRAM '?:\NC.EXE'
+
+; DOS 3.31 puts the full path of NC.COM after the environment's double
+; NUL and a word count. Use its drive even when PATH found us from B:.
+launcher_drive:
+    cld
+    mov ax, [2Ch]                    ; PSP environment segment
+    or ax, ax
+    jz failed
+    mov es, ax
+    xor di, di
+    xor ax, ax
+    mov cx, 8000h                    ; bound the search to 32 KiB
+.next:
+    repne scasb
+    jne failed
+    cmp byte [es:di], 0
+    jne .next
+    mov ax, [es:di+3]                ; skip the second NUL and count
+    cmp ah, ':'
+    jne failed
+    mov [program], al
+    mov [load_name], al
+    push cs                          ; DOS resize needs ES = PSP
+    pop es
+
 %include "smart-launch.inc"
 
 ; NC 2.00 asks for a virtual page (FEh), then notifies the driver of

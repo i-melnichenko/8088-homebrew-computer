@@ -141,7 +141,7 @@ class SmartTest(fw.FirmwareTest):
         self.assertEqual(board.screen()[2].strip(), 'SMART IO CONNECTED')
         self.assertEqual(board.cpu.mem_read(0x449, 5), b'\x03\x50\0\xa0\x0f')
         self.assertEqual(board.cpu.mem_read(0x484, 1), b'\x18')
-        board.keys.extend(b'\x05\r\x06wWsS\r\r')
+        board.keys.extend(b'\rwWsS\r\r')  # Enter at POST, then a burst while the error is up
         board.advance(180000)
         self.assertEqual(board.screen()[1].strip(), 'Need IRQ0 timer')
         self.assertEqual(board.transact(fw.PING), b'\0')
@@ -475,7 +475,7 @@ class VideoBoard(SmartBoard):
         self.previous, self.reply, self.stale = self.reply, reply, 3
 
     def empty_drives(self, value):
-        """Answer the query of the main menu: no image in either drive."""
+        """Answer the queries of the main menu: no image in any drive."""
         self.next_cmd = 0x60
         if value == 0xf6:
             self.request = []
@@ -485,9 +485,9 @@ class VideoBoard(SmartBoard):
             if len(self.request) < 4:
                 return 0xa0 | len(self.request)
             if self.request == [15, 15, 5, 7]:
-                return 0x56  # older firmware without a clock
-            assert self.request == [5, 0, 0, 0]
-            data = bytes(36)
+                return 0x5e  # no clock
+            assert self.request in ([5, 0, 0, 0], [9, 0, 0, 0])
+            data = bytes(36 if self.request[0] == 5 else 37)
             data += binascii.crc_hqx(data, 0xffff).to_bytes(2, 'little')
             self.record = iter([n for v in data for n in (0xb0 | v >> 4, 0xc0 | v & 15)])
             return 0x50
@@ -502,6 +502,7 @@ class VideoBoard(SmartBoard):
         attr = 7
         colors = bytearray([attr] * 1000)
         x = y = 0
+        corner = 0, 0
         # A partial page stays off the panel until the BIOS presents it.
         end = len(self.words)
         for i in range(end-1, -1, -1):
@@ -523,6 +524,18 @@ class VideoBoard(SmartBoard):
                 elif value == 0x4b:     # fill text cells in the current color
                     cells[:] = b' ' * 1000
                     colors[:] = bytes([attr]) * 1000
+                elif value == 0x5a:
+                    corner = x, y
+                elif value >= 0xc0:     # scroll a window, 0 clears it
+                    window = [(row*40 + corner[0], row*40 + x + 1) for row in range(corner[1], y + 1)]
+                    move = value & 31
+                    for page, blank in ((cells, 32), (colors, attr)):
+                        rows = [page[a:b] for a, b in window]
+                        new = [bytes([blank]) * (x + 1 - corner[0])] * (move or len(rows))
+                        kept = rows[:-move] if value >= 0xe0 else rows[move:]
+                        rows = (new if not move else new + kept if value >= 0xe0 else kept + new)
+                        for (a, b), row in zip(window, rows):
+                            page[a:b] = row
             elif op == 10:
                 attr = value
             elif op == 12:
@@ -530,8 +543,8 @@ class VideoBoard(SmartBoard):
                 colors[y*40+x] = attr
                 x += 1
         self.colors = colors
-        # Python leaves the CP437 pointer at 10h as a control character.
-        page = cells.decode('cp437').replace('\x10', '►')
+        # Python leaves the CP437 pointers as control characters.
+        page = cells.decode('cp437').translate({0x10: '►', 0x1e: '▲', 0x1f: '▼'})
         return [page[i:i+40].rstrip() for i in range(0,1000,40)]
 
 
@@ -763,16 +776,16 @@ class SmartIRQTest(fw.FirmwareTest):
         count = len(b.commands)
         b.advance(100000)
         self.assertLess(len(b.commands) - count, 12)  # only watchdog polls
-        b.type_keys(b'\x05')
+        b.type_keys(b'\x05\x05')
         b.advance(270000)
         self.assertEqual(b.tft()[22][21:].split(), ['Keyboard', f'IRQ{irq}'])
         self.assertEqual(b.interrupts.count(vector), 2)
         self.assertEqual(b.transact(fw.PING), b'\0')
         # A disconnected jumper after a good probe cannot strand a key.
         b.irq_mask = 0
-        b.type_keys(b'\x06')
+        b.type_keys(b'\x06\x06')
         b.advance(260000)
-        self.assertIn('► Boot', b.tft()[2])
+        self.assertIn('► Drive A', b.tft()[2])
         self.assertEqual([v for v in b.interrupts if v in (9, 0x0d, 0x0e)], [vector]*2)
 
     def test_no_route_no_delivery_or_no_timer_stays_polling(self):
@@ -792,7 +805,7 @@ class SmartIRQTest(fw.FirmwareTest):
                 self.assertNotIn(0x09, b.interrupts)
                 self.assertNotIn(0x0d, b.interrupts)
                 self.assertNotIn(0x0e, b.interrupts)
-                b.type_keys(b'\x05')
+                b.type_keys(b'\x05\x05')
                 b.advance(270000)
                 self.assertEqual(b.tft()[22][21:].split(), ['Keyboard','Polling'])
 
@@ -883,7 +896,7 @@ class MonitorVideoTest(unittest.TestCase):
             pos = 40*row + page[row].index(label)
             self.assertEqual(b.colors[pos:pos+len(label)], bytes([expected])*len(label))
 
-        self.assertEqual(page[0], ' MAIN MENU')
+        self.assertEqual(page[0], ' BIOS SETUP')
         self.assertEqual(b.colors[:40], bytes([0x1f])*40)
         self.assertTrue(all(c in (0x1e, 0x1f) for c in b.colors[-40:]))
         self.assertFalse(page[1].strip(' │'))
@@ -893,22 +906,23 @@ class MonitorVideoTest(unittest.TestCase):
             for c in range(40):
                 chosen = r == 2 and c < 19
                 self.assertEqual(b.colors[r*40+c] >> 4, 1 if chosen else 7)
-        ink(2, '► Boot', 0x1f)
-        ink(4, 'Drive A', 0x70)
-        ink(6, 'Drive B', 0x70)
+        ink(2, '► Drive A', 0x1f)
+        ink(4, 'Drive B', 0x70)
+        ink(6, 'Drive C', 0x70)
         ink(2, '│', 0x78)
-        ink(2, 'Drive A', 0x70)
+        ink(2, 'Image', 0x70)
         ink(3, 'Empty', 0x71)
-        self.assertEqual(page[2].index('Drive A'), 21)
-        self.assertEqual(page[24], ' Enter Boot')
+        self.assertEqual(page[2].index('Image'), 21)
+        self.assertEqual(page[24], ' Enter Open' + ' '*20 + 'Esc Exit')
         ink(24, 'Enter', 0x1e)
-        ink(24, 'Boot', 0x1f)
+        ink(24, 'Open', 0x1f)
         b.keys.extend([6,6,6])
         b.advance(150000)
         page = b.tft()
+        ink(6, 'Drive C', 0x70)
         ink(8, '► Diagnostics', 0x1f)
         ink(2, 'Hardware tests', 0x71)
-        ink(2, '  Boot', 0x70)
+        ink(2, '  Drive A', 0x70)
         self.assertNotIn('Memory test', ''.join(page))
         self.assertNotIn('IRQ test', ''.join(page))
         b.keys.append(13)
@@ -930,35 +944,38 @@ class MonitorVideoTest(unittest.TestCase):
     def test_footer_names_what_the_keys_do(self):
         # Every visible hint works and no other key leaves the page.
         b = VideoBoard()
-        for row, verb in ((2, 'Boot'), (4, 'Open'), (6, 'Open'), (8, 'Open'), (10, '')):
+        for row, verb in ((2, 'Open'), (4, 'Open'), (6, 'Open'), (8, 'Open'), (10, ''), (12, 'Exit')):
             page = b.tft()
             self.assertTrue(page[row].startswith(' ► '))
             self.assertEqual(sum('►' in line for line in page), 1)
-            self.assertEqual(page[24], ' Enter ' + verb if verb else '')
+            self.assertEqual(page[24], (' Enter ' + verb if verb else '').ljust(31) + 'Esc Exit')
             b.keys.append(6)
             b.advance(300000)
-        self.assertIn('► Boot', b.tft()[2])     # wraps around
+        self.assertIn('► Drive A', b.tft()[2])     # wraps around
         page = b.tft()
         b.keys.append(27)
-        b.advance(100000)
+        b.advance(300000)
+        self.assertEqual(b.tft()[0], ' RESTART COMPUTER?')
+        b.keys.append(27)
+        b.advance(300000)
         self.assertEqual(b.tft(), page)
 
     def test_without_lcd_or_timer_and_fast_selection(self):
         b = VideoBoard(lcd_present=False)
         page = b.tft()
-        self.assertEqual(page[0], ' MAIN MENU')
+        self.assertEqual(page[0], ' BIOS SETUP')
         self.assertEqual(page[3][21:], 'Empty')
-        self.assertEqual(page[2][:19].strip(), '► Boot')
+        self.assertEqual(page[2][:19].strip(), '► Drive A')
         self.assertEqual(b.colors[2*40], 0x1f)
         start = len(b.words)
-        b.keys.extend([5])
+        b.keys.extend([5, 5])
         b.advance(60000)
         self.assertEqual(b.tft(), page)  # long Info pane is still arriving
         self.assertNotIn((14,70), b.words[start:])
         b.advance(290000)
         page = b.tft()
         self.assertEqual([r[:19].strip() for r in page if '►' in r], ['► Info'])
-        self.assertEqual(page[0], ' MAIN MENU')
+        self.assertEqual(page[0], ' BIOS SETUP')
         lines = [r[21:].split() for r in page[2:23]]
         self.assertEqual([i for i, line in enumerate(lines) if not line], [6, 10, 15])
         self.assertTrue(all(len(r) == 39 for r in page[2:23] if r[21:]))
@@ -970,19 +987,19 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertEqual(lines[14], ['Soft', 'INT', 'Available'])
         self.assertEqual(lines[18], ['UART', 'RX', 'Polling'])
         self.assertEqual(page[23][19:], '│')
-        self.assertFalse(page[24])
+        self.assertEqual(page[24], ' '*31 + 'Esc Exit')
         self.assertEqual(b.colors[9*40+21], 0x70)
         self.assertEqual(b.colors[9*40+38], 0x71)
-        b.keys.append(13)            # no second page on the TFT
+        b.keys.append(13)            # no second page on the display
         b.advance(80000)
         self.assertEqual(b.tft(), page)
-        b.keys.extend([6,6,6,6])     # replace the hint while erasing the long pane
+        b.keys.extend([6,6,6,6,6])   # replace the hint while erasing the long pane
         b.advance(300000)
         page = b.tft()
         self.assertIn('► Diagnostics', page[8])
         self.assertIn('Hardware tests', page[2])
         self.assertTrue(all(line[19:] == '│' for line in page[6:24]))
-        self.assertEqual(page[24], ' Enter Open')
+        self.assertEqual(page[24], ' Enter Open' + ' '*20 + 'Esc Exit')
         self.assertNotIn((14,70), b.words[start:])
         self.assertEqual(b.transact(fw.PING), b'\0')
 
@@ -991,7 +1008,7 @@ class MonitorVideoTest(unittest.TestCase):
         panel = b.screen()
         self.assertEqual(panel[2].strip(), 'SMART IO CONNECTED')
         self.assertEqual(panel[3].strip(), 'UART: 9600 8N1')
-        b.keys.extend([5, 0x13, 13])  # Info, F2, Enter
+        b.keys.extend([5, 5, 0x13, 13])  # Info, F2, Enter
         b.advance(350000)
         page = b.tft()
         self.assertIn('► Info', page[10])
@@ -1002,9 +1019,9 @@ class MonitorVideoTest(unittest.TestCase):
         b.advance(230000)
         self.assertEqual(b.tft(), page)
         self.assertEqual(b.screen(), panel)
-        b.keys.append(6)
+        b.keys.extend([6, 6])
         b.advance(300000)
-        self.assertIn('► Boot', b.tft()[2])
+        self.assertIn('► Drive A', b.tft()[2])
         self.assertNotIn('Keyboard', ''.join(b.tft()))
 
     def test_delayed_esp32_with_only_ram0(self):
@@ -1060,7 +1077,7 @@ class MonitorVideoTest(unittest.TestCase):
         b.transact(fw.DISK_MOUNT, b'\1')
         b.advance(120000)
         self.assertEqual(b.tft(), page)
-        self.assertIn('Enter Boot', page[24])
+        self.assertIn('Enter Open', page[24])
         self.assertEqual(b.transact(fw.DISK_BOOT), b'\0')
         self.assertIn(b'HOME8088 OS', session.until())
         self.assertIn(b'HOME8088 OS', b.text())
@@ -1076,7 +1093,7 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertEqual(page[24], ' Enter Test' + ' '*20 + 'Esc Back')
         b.keys.append(27)
         b.advance(300000)
-        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
         self.assertIn('► Diagnostics', b.tft()[8])
         b.keys.append(13)
         b.advance(300000)
@@ -1216,7 +1233,7 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertEqual((b.colors[21*40+38], b.colors[23*40+38]), (0x74, 0x74))
         b.keys.append(27)
         b.advance(400000)
-        self.assertIn('► Boot', b.tft()[2])
+        self.assertIn('► Drive A', b.tft()[2])
 
     def test_memory_result_and_first_mismatch(self):
         for fail in (False, True):

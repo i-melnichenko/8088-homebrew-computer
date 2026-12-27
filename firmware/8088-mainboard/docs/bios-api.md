@@ -21,7 +21,7 @@ physical 04F0, zero before boot, with signature B105h at 04F2.
 | BIOS-bank offsets | Purpose |
 | --- | --- |
 | 8000..81FF | Timer/UART state, disk metadata, RX ring |
-| 8200..82FF | Exact disk-block retry cache |
+| 8200..82FF | Exact disk-block retry cache, addresses of cached sectors, hard disk table |
 | 8300..84FF | Disk sector buffer |
 | 8500..86FF | Monitor buffers and diagnostic state |
 | 8700..87FF | LCD/console/transport state |
@@ -44,15 +44,16 @@ F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/D
 | [10h](#int-10h--text-console) | Text and graphics |
 | 11h | Equipment word, after boot 0261h with Smart IO or 0221h with UART: drives, 80×25 color text, COM1. INT 12h reports the RAM |
 | 12h | AX=conventional RAM in KiB |
-| [13h](#int-13h--virtual-floppy) | Virtual floppy |
+| [13h](#int-13h--virtual-floppy) | Virtual floppies and [hard disk C](#hard-disk-c) |
 | [14h](#int-14h--serialterminal) | UART |
 | [15h](#int-15h--system-configuration) | AH=C0h returns the ROM configuration table |
 | [16h](#int-16h--keyboard) | Keyboard |
 | 17h | There is no printer port. Returns AH=01h, timeout |
-| 19h | Boot drive A at 0000:7C00 with DL=0, DS=ES=SS=0, SP=7C00, IF=1 |
+| 19h | Boot drive A, or hard disk C if A is empty, at 0000:7C00 with DL=0 or 80h, DS=ES=SS=0, SP=7C00, IF=1 |
 | [1Ah](#int-1ah--clock) | BIOS ticks and Smart IO UTC clock |
 | 1Bh, 1Ch | Ctrl+Break and timer hooks |
 | 1Eh | Pointer to the diskette parameters of drive A, set by INT 19h |
+| 41h | Pointer to the parameters of [hard disk C](#hard-disk-c), set by INT 19h |
 | [60h](#int-60h--board-services) | Board services |
 
 ## INT 1Ah — Clock
@@ -77,25 +78,32 @@ and BIOS timeouts follow it.
 
 ## Warm boot
 
-After disk boot, **Ctrl+Alt+Del** reloads sector zero of drive A without the
-RAM test or setup prompt. Both microSD selections, access modes, the UART disk
-session and the BIOS ticks survive. A synchronized RTC refreshes the ticks at
-boot. The BIOS rebuilds the interrupt vectors,
-clears the keyboard queue and resets the PIC, PIT and text display. Unsaved
-work is lost.
+With a boot drive available, **Ctrl+Alt+Del** reloads sector zero without the
+RAM test or setup prompt. The microSD selections, access modes, UART disk
+session and BIOS ticks survive. A synchronized RTC refreshes the ticks at
+boot. The BIOS rebuilds the interrupt vectors, clears the keyboard queue
+and resets the PIC, PIT and text display. INT 19h reloads the boot sector
+without rebuilding the interrupt vectors. Unsaved work is lost.
+
+On microSD, **Ctrl+Alt+Del** and INT 19h use the current image in A. Only an
+empty A allows booting from C. If both drives are empty or Smart IO reports
+the selected image missing, the BIOS returns to POST. Press **F2** or **Del**
+to select an image in BIOS Setup.
 
 The BIOS must poll the keyboard or the framed UART to receive the request.
 INT 16h/AH=01h and 11h keep polling Smart IO even when the program leaves a
 key unread or the keyboard queue is full. The BIOS finishes the current call,
-including any disk transfer, or restarts while waiting in INT 16h. At
-`BOOT FAILED`, **Ctrl+Alt+Del** retries drive A. A program that never returns
-to these services can still require the physical Reset button.
+including any disk transfer, or restarts while waiting in INT 16h. A program that
+never returns to these services can still require the physical Reset button.
+
+If the BIOS cannot read sector zero or its signature is invalid during a warm
+boot, it shows `BOOT FAILED` on the display, over UART and on the optional LCD.
+Press **Ctrl+Alt+Del** to retry.
 
 Software can set the [BIOS warm boot flag](https://stanislavs.org/helppc/bios_data_area.html)
 by writing 1234h to 0040:0072 and then jump to FFFF:0000. The ROM checks
 for a relocated BIOS with a mounted boot drive and consumes the flag. Without
-a valid session the reset vector runs POST. INT 19h still reloads drive A
-without rebuilding the interrupt vectors.
+a valid session the reset vector runs POST.
 
 ## INT 10h — text console
 
@@ -113,7 +121,7 @@ IO only mode 03h is available. There is one display page and no memory at B800:0
 | AH | Inputs | Result |
 | --- | --- | --- |
 | 00h | AL=mode above | Select and clear page, home cursor, CF=0 on success. Text modes also clear UART and restore OS status on the LCD. Unavailable modes return CF=1/AH=86h |
-| 01h | CX=cursor shape | Keep the shape for AH=03h. CH bits 6..5 = 01 hide the cursor. The TFT always draws an underline |
+| 01h | CX=cursor shape | Keep the shape for AH=03h. CH bits 6..5 = 01 hide the cursor. The display always draws an underline |
 | 02h | BH=page 0..7, DH=row, DL=column | Set the cursor of the page. A position outside the page hides the cursor. ANSI positioning on UART |
 | 03h | BH=page 0..7 | DX=cursor, CX=shape |
 | 04h | none | AH=0, the light pen is not triggered |
@@ -121,7 +129,7 @@ IO only mode 03h is available. There is one display page and no memory at B800:0
 | 06h | AL=rows, BH=attribute, CH,CL=top left, DH,DL=bottom right | Scroll the window up and fill the new rows with spaces in BH. AL=0 clears the window |
 | 07h | same as 06h | Scroll the window down |
 | 08h | BH=0 | AL=character, AH=attribute at the cursor. Text modes after OS boot, otherwise CF=1/AH=86h |
-| 09h | BH=0, AL=CP437, BL=attribute, CX=count | TFT text only. Repeat without moving cursor, clipped at page end. Low nibble foreground, high nibble background. UART omits color and control glyphs |
+| 09h | BH=0, AL=CP437, BL=attribute, CX=count | Requires a display in text mode. Repeat without moving cursor, clipped at page end. Low nibble foreground, high nibble background. UART omits color and control glyphs |
 | 0Ah | BH=0, AL=CP437, CX=count | As 09h, but each cell keeps its attribute |
 | 0Eh | AL=character | Teletype output with CR, LF, BS and BEL. Each cell keeps its attribute. A row scrolled in at the bottom takes the attribute at the cursor |
 | 0Fh | none | AL=mode, AH=columns, BH=0 |
@@ -185,6 +193,7 @@ the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters
 | 02h | DL=drive, AL=1..18, CH=cylinder, CL=sector, DH=head, ES:BX=buffer | Read sectors, AL=count on success |
 | 03h | Same inputs as read | Write sectors, CF=1 and AH=03h on a protected image |
 | 04h | Inputs as for 02h without ES:BX | Verify that the sectors can be read, AL=count on success. Sectors in the BIOS cache are not read again |
+| 05h | DL=drive, CH=cylinder, DH=head, ES:BX=four bytes for each sector: cylinder, head, sector, 2 | Format a track. Every sector is filled with the byte at offset 8 of the INT 1Eh table |
 | 08h | DL=drive | CH=last cylinder, CL=sectors per track, DH=1, DL=installed drive count, BL=type, ES:DI=diskette parameters |
 | 15h | DL=drive | AH=2 floppy with a change line on Smart IO, AH=1 without one on UART |
 | 16h | DL=drive | Change line status |
@@ -193,7 +202,7 @@ the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters
 | --- | --- |
 | 01h | Unsupported function |
 | 03h | Write protected |
-| 04h | Invalid CHS or count |
+| 04h | Invalid CHS or count, track layout of another disk size |
 | 06h | Disk changed |
 | 09h | Buffer wraps 64 KiB, starts below 0500h or ends above conventional RAM |
 | 20h | Write failure |
@@ -202,6 +211,10 @@ the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters
 Transfers work only after OS boot and may cross tracks. The BIOS checks the
 whole range before transferring any sectors. INT 19h sets INT 1Eh from A.
 Replacing that vector in DOS leaves the BIOS geometry of each drive intact.
+
+Formatting keeps the size of the image. As on the PC/XT, the sector count comes from
+offset 4 of the INT 1Eh table and AL is ignored. It has to match the image, as does the
+sector list, in any order. AH=17h and 18h are unsupported.
 
 AH=16h follows the PC/AT:
 
@@ -215,13 +228,36 @@ AH=16h follows the PC/AT:
 Selecting, ejecting or inserting an image is a change, a new access mode is not. Each
 change is reported once, by AH=16h or by the next transfer, which fails with 06h.
 
+### Hard disk C
+
+`DL=80h` is the image selected for C on the [card](../../smart-io-module/README.md#hard-disk-c).
+The number of hard disks, 0 or 1, is at 0040:0075, the last status at 0040:0074. A boot
+over UART has no hard disk.
+
+| AH | Inputs | Result |
+| --- | --- | --- |
+| 00h, 09h, 0Ch, 0Dh, 10h, 11h, 14h | DL=80h | No operation, AH=0 |
+| 01h | DL=80h | Last status |
+| 02h, 03h, 04h | DL=80h, AL=1..128, CH=cylinder, CL=sector with cylinder bits 9..8 in bits 7..6, DH=head, ES:BX=buffer | Read, write or verify. Verify reads every sector on the card |
+| 08h | DL=80h | CX=last cylinder and sectors per track, DH=last head, DL=1 |
+| 15h | DL=80h | AH=3, CX:DX=number of sectors |
+
+The geometry is 16 heads and 63 sectors per track. An image from another computer has the
+geometry in which the addresses of its partition table agree with their sector numbers. If
+none fits, or several unusual ones do, the disk is read-only with 16 heads and 63 sectors.
+A partition that ends inside a cylinder can end the file there, sectors after it return 80h.
+As on the PC/XT, AH=08h leaves out the last cylinder, which programs can still access.
+Other functions, including formatting a track, return 01h.
+
+### Sector cache
+
 The BIOS caches 48 microSD sectors, FIFO, with a second round for FAT and root
-directory sectors. Writes enter the cache after confirmation. A failed transaction,
+directory sectors. On C these are the first 608 sectors. Writes enter the cache after confirmation. A failed transaction,
 boot or image change empties it. Do not change the image file or the card while mounted.
 
 ### Packed reads
 
-All microSD sector reads use operation 0Bh for A and 08h for B of the
+All microSD sector reads use operation 0Bh for A and C and 08h for B of the
 [disk protocol](../../../docs/smart-io-module.md#disk-protocol): 512 bytes plus CRC.
 
 - The 8088 alternates 50h and 51h. Reply bit 0 is 1 and 0 respectively.
@@ -398,7 +434,7 @@ Success clears CF. Failure sets CF=1/AH=86h, except for 09h and 0Bh.
 | 08h | CX=milliseconds | Wait/pump host; AX=0 hardware, 1 approximate software |
 | 09h | DS:SI=buffer, CX=count | AX=accepted bytes, DX=0 success/1 timeout-detach/2 offset wrap; CF=error |
 | 0Ah | none | AX=host mode 0/1/2, DX=1 LCD support (not detected presence) |
-| 0Bh | AL=operation, BX=action for operation 5, ES:DI=buffer | Transfer one [Smart IO record](#smart-io-requests) |
+| 0Bh | AL=operation, BX=argument of operations 1 and 5, ES:DI=buffer | Transfer one [Smart IO record](#smart-io-requests) |
 
 - LCD rows are 0..3, columns 0..19. The LCD cannot be detected.
 - Capabilities: bit 0 text console, 1 UART, 2 keyboard, 3 LCD, 4 host sharing, 5 time,
@@ -415,20 +451,23 @@ access port C0h themselves.
 
 | AL | Buffer at ES:DI | Operation |
 | --- | --- | --- |
-| 01h | Read 273 bytes | Image count and 16 names of 17 bytes |
-| 05h | Read 36 bytes | Mode and name of A, then B. BX=0 only reads them |
+| 01h | Read 273 bytes | Image count and 16 names of 17 bytes. BX=0 for floppies, 1 for hard disks, plus 16 for every page after the first. An empty page returns AH=03h |
+| 05h | Read 36 bytes | BX=0000h queries A and B. BX=0200h queries C. Other values change A or B |
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
-| 0Dh | Write 98 bytes | Wi-Fi or OTA command |
+| 0Dh | Write 98 bytes | Wi-Fi, OTA or image command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
 | 0Fh | Read 12 bytes | UTC time, date and ticks from one sample. Leaves BIOS ticks unchanged |
 
-- **AL=05h:** a nonzero BX changes drive B: 0110h..011Fh selects an image from the last
-  list, 0120h read-only, 0130h read/write, 0140h ejects. Flush buffers and close files
-  on B first. Changes to A return 86h.
+- For **AL=05h**, set BH=0 for A or 1 for B. BL=10h..1Fh selects an image from the page
+  read last, 20h sets read-only, 30h sets read/write and 40h ejects. Flush buffers and close
+  files on the disk first. The reply contains the mode and name of A, then B.
+  BX=0200h returns the current C record twice to keep the 36-byte buffer layout.
+  Requests to change C return CF=1 and AH=86h.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
-  [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols. Erase the
-  password in your buffer after the call.
-- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Eh, 80h for
+  [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols and
+  [image commands](../../../docs/smart-io-module.md#new-images). Erase the password in your
+  buffer after the call.
+- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Fh, 80h for
   no valid answer or 86h for an invalid call. After 80h read the state again, the change
   may have been applied.
 

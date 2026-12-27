@@ -60,14 +60,14 @@ pc_video:
     jnz api_error
     jmp api_return
 .light_pen:
-    mov byte [ss:bp - 1], 0          ; not triggered
+    mov byte [bp - 1], 0          ; not triggered
     jmp api_return
 .mode:
     xor ax, ax
     mov ds, ax
     mov ax, [0449h]                  ; AL=mode, AH=columns (low byte)
-    mov [ss:bp - 2], ax
-    mov byte [ss:bp - 3], 0
+    mov [bp - 2], ax
+    mov byte [bp - 3], 0
     jmp api_return
 .clear:
     cmp al, 13h
@@ -82,7 +82,7 @@ pc_video:
     push ds
     xor ax, ax
     mov ds, ax
-    mov al, [ss:bp - 2]
+    mov al, [bp - 2]
     mov [0449h], al
     pop ds
     call pc_text_clear
@@ -97,9 +97,9 @@ pc_video:
 .cursor:
     call .page_index
     mov ax, [si]
-    mov [ss:bp - 8], ax
+    mov [bp - 8], ax
     mov ax, [0460h]
-    mov [ss:bp - 6], ax
+    mov [bp - 6], ax
     jmp api_return
 .set_cursor:
     call .page_index
@@ -143,7 +143,7 @@ pc_video:
     jc api_error
     mov ax, [es:di]
 .cell:
-    mov [ss:bp - 2], ax
+    mov [bp - 2], ax
     jmp api_return
 
 ; AH=06/07, AL=rows (0 clears), BH=attribute of the new rows, CX=top left,
@@ -207,9 +207,9 @@ pc_video:
     mov al, bl
     call video_attr
     mov bh, bl
-    mov si, [ss:bp]
+    mov si, [bp]
 .char:
-    mov ds, [ss:bp - 16]
+    mov ds, [bp - 16]
     lodsb
     cmp al, 13
     je .control
@@ -219,7 +219,7 @@ pc_video:
     je .control
     cmp al, 7
     je .control
-    test byte [ss:bp - 2], 2
+    test byte [bp - 2], 2
     jz .symbol
     cmp bh, [si]
     mov bh, [si]
@@ -263,7 +263,7 @@ pc_video:
     mov al, 7
     call video_attr
     pop dx
-    test byte [ss:bp - 2], 1
+    test byte [bp - 2], 1
     jz .move                         ; DS=0
     jmp .ok
 
@@ -288,7 +288,7 @@ pc_video:
     call pc_text_repeat
     mov al, bl
     call video_attr
-    mov al, [ss:bp - 2]
+    mov al, [bp - 2]
     jmp .next
 .keep:
     mov bx, 0107h                    ; BH=read each cell, BL=attribute on the display

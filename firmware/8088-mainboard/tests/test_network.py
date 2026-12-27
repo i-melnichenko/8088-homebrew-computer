@@ -1,4 +1,4 @@
-"""Smart IO records for programs through INT 60h, and a display without a TFT."""
+"""Smart IO records for programs through INT 60h, and an independent display driver."""
 import binascii
 from pathlib import Path
 import subprocess
@@ -23,6 +23,11 @@ class NetworkBoard(CardBoard):
         self.actions = []
         self.failure = 0
         super().__init__(**options)
+
+    def submit(self, record):
+        """Status of a complete command."""
+        self.actions.append(record)
+        return 0
 
     def output(self, cpu, port, size, value, user):
         if port == 0xc0 and getattr(self, 'op', 0) in (12, 13, 14):
@@ -51,10 +56,9 @@ class NetworkBoard(CardBoard):
                     assert value == 0x51
                     crc = binascii.crc_hqx(b'\x57\x0f' + self.stream[:-2], 0xffff)
                     assert self.stream[-2:] == crc.to_bytes(2, 'little')
-                    self.actions.append(bytes(self.stream[:-2]))
                     self.stage = 0
                     self.next_cmd = 0x60
-                    reply = 0xd0
+                    reply = 0xd0 | self.submit(bytes(self.stream[:-2]))
                 else:
                     assert value >> 4 == 2 + self.index % 2
                     if self.index % 2:
@@ -69,11 +73,12 @@ class NetworkBoard(CardBoard):
 
 
 class SwapBoard(NetworkBoard):
-    """Give B other contents along with another image."""
+    """Give a drive other contents along with another image."""
     def configure(self):
         result = super().configure()
-        if self.arg >> 8 == 1 and self.arg & 0xf0 == 0x10 and not result[0]:
-            self.image_b[:512] = bytes([self.arg & 15]) * 512
+        if self.arg & 0xf0 == 0x10 and not result[0]:
+            image = self.image_b if self.arg >> 8 else self.image
+            image[:512] = bytes([self.arg & 15]) * 512
         return result
 
 
@@ -175,6 +180,7 @@ class SmartRequestTest(unittest.TestCase):
             cmp ah, 3
             jne fail
             mov ax, 0b01h
+            xor bx, bx               ; the floppies
             int 60h
             jc fail
             cmp word [di], 4f04h     ; four names, O
@@ -198,8 +204,8 @@ class SmartRequestTest(unittest.TestCase):
             mov ax, 0301h
             int 13h
             jc fail
-            mov ax, 0b05h            ; A holds the running system
-            mov bx, 0040h
+            mov ax, 0b05h            ; there is no fourth drive
+            mov bx, 0340h
             int 60h
             jnc fail
             cmp ax, 8605h
@@ -242,14 +248,91 @@ class SmartRequestTest(unittest.TestCase):
         """, board=SwapBoard)
         self.assertEqual(b.saved, [(1, b'OLD.IMG'), (0, b'')])
         self.assertEqual([r for r in b.requests if r[0] not in (8, 11)],
-                         [(5, 0), (5, 0), (5, 0), (1, 0), (5, 0x112), (7, 0), (5, 0x110),
+                         [(5, 0), (5, 0), (1, 0), (5, 0x112), (7, 0), (5, 0x110),
                           (5, 0x120), (5, 0x140)])
+
+    def test_drive_a_changes_in_a_running_program(self):
+        b = self.run_program(f"""
+            mov dl, 0
+            call read                ; the boot sector of the first disk
+            jc fail
+            mov ax, [2000h]
+            mov [2200h], ax
+            mov di, {BUFFER}
+            mov ax, 0b01h            ; a selection is an index in this list
+            xor bx, bx
+            int 60h
+            jc fail
+            mov ax, 0b05h
+            mov bx, 0012h
+            int 60h
+            jc fail
+            cmp word [di], 4102h     ; writable, A
+            jne fail
+            cmp word [di+18], 5401h  ; read only, T
+            jne fail
+            mov dl, 1
+            call read                ; only A reports a change
+            jc fail
+            mov ax, 0301h
+            mov bx, 2000h
+            mov cx, 1
+            mov dx, 0
+            int 13h
+            jnc fail
+            cmp ah, 6
+            jne fail
+            mov dl, 0
+            call read
+            jc fail
+            cmp word [2000h], 0202h  ; not the cached sector
+            jne fail
+            mov ax, 0301h
+            mov bx, 2000h
+            mov cx, 2
+            mov dx, 0
+            int 13h
+            jc fail
+            mov ax, 0b05h
+            mov bx, 0020h
+            int 60h
+            jc fail
+            mov ax, 0301h
+            mov bx, 2000h
+            int 13h
+            jnc fail
+            cmp ah, 3                ; write protected
+            jne fail
+            mov ax, 0b05h
+            mov bx, 0040h
+            int 60h
+            jc fail
+            cmp byte [di], 0
+            jne fail
+            mov dl, 0
+            call read
+            jnc fail
+            cmp ah, 80h
+            jne fail
+            jmp passed
+        read:
+            mov ax, 0201h
+            mov bx, 2000h
+            mov cx, 1
+            mov dh, 0
+            int 13h
+            ret
+        passed:
+        """, board=SwapBoard)
+        self.assertEqual(b.saved, [(0, b''), (1, b'TEST.IMG')])
+        self.assertEqual(b.image[512:1024], b'\2' * 512)
 
     # Subroutines for the change line tests. AX on return as INT 13h left it.
     CHANGE = f"""
             jmp passed
         list:
             mov ax, 0b01h
+            xor bx, bx
             jmp send
         select:                      ; BX=action for B
             mov ax, 0b05h
@@ -477,7 +560,7 @@ class SmartRequestTest(unittest.TestCase):
         operations: db 0, 2, 3, 4, 6, 7, 8, 9, 10, 11, 16, 85h, 0ffh
         passed:
         """)
-        self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (12, 0xf57)])
+        self.assertEqual(b.requests, [(5, 0), (11, 0), (12, 0xf57)])
 
     def test_network_records_and_password(self):
         class ScanBoard(NetworkBoard):
@@ -677,17 +760,17 @@ class IndependentVideoTest(unittest.TestCase):
         self.assertIn(b'Power-On Self Test', b.post)
         self.assertIn(b'IRQ0 timer delivery', b.post)
         self.assertIn(b'H O M E B R E W   C O M P U T E R', b.post)
-        self.assertIn(b'Press F2 or DEL to enter BIOS menu', b.post)
-        self.assertIn(b'MAIN MENU', b.monitor)
+        self.assertIn(b'Press F2 or DEL to enter BIOS Setup', b.post)
+        self.assertIn(b'BIOS SETUP', b.monitor)
         self.assertEqual(b.requests, [(5, 0)])
-        b.navigate([6, 13])
+        b.navigate([13])
         b.navigate([13])
         self.assertIn(b'DRIVE A: SELECT IMAGE', b.monitor)
         b.navigate([6, 13])
         self.assertIn(b'TEST.IMG', b.monitor)
         self.assertIn(b'Read / write', b.monitor)
         b.navigate([27, 5])
-        self.assertIn(b'Boot', b.monitor)
+        self.assertIn(b'Exit & restart', b.monitor)
         self.assertEqual(b.saved[0], (2, b'TEST.IMG'))
         self.assertIn(0xf1, b.commands)
         self.assertNotIn(0xf5, b.commands)

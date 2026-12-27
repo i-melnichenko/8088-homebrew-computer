@@ -29,7 +29,7 @@ module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without 
 | Topic | Document |
 | --- | --- |
 | BIOS build, menu, diagnostics, debugger | [Mainboard firmware](firmware/8088-mainboard/README.md) |
-| INT 10h, 13h, 14h, 15h, 16h and 60h | [BIOS API](firmware/8088-mainboard/docs/bios-api.md) |
+| INT 10h, 13h–16h, 1Ah and 60h | [BIOS API](firmware/8088-mainboard/docs/bios-api.md) |
 | HOME8088, MS-DOS, QNX, games | [Operating systems](software/README.md) |
 | Keyboard, TFT, microSD, Wi-Fi | [Smart IO firmware](firmware/smart-io-module/README.md) |
 | Serial console, disk, EEPROM | [boardctl](tools/boardctl/README.md), [UART protocol](docs/uart-protocol.md) |
@@ -55,8 +55,8 @@ module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without 
 | `C0h–DFh` | `EXP_IO_CS6#`, both slots |
 | `3F8h–3FFh` | GM16C550 UART, mirrored by partial decoding |
 
-- **RAM:** install one to five chips in order from RAM0. RAM0 is required. Banks
-  after a gap are ignored.
+- **RAM:** install one to five chips in order from RAM0. Leave unused sockets at
+  the end. A gap between chips blocks disk boot.
 - **Interrupts:** IR0 is the PIT, IR4 the UART, IR1–IR3 and IR5–IR7 the expansion
   lines `EXP_IRQ1`–`EXP_IRQ3` and `EXP_IRQ5`–`EXP_IRQ7`. Each input has a 10 kΩ
   pull-down.

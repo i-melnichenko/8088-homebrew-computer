@@ -1,27 +1,35 @@
-; Stackless early POST. BP=usable bank mask; PIC/PIT untouched.
+; POST cannot use a stack until RAM0 passes. Use DI as the return address
+; for the UART writer. Clobbers AX, DX, SI and DI.
 %macro POST_TEXT 1
     mov si, %1
-%%next:
+    mov di, %%done
+    jmp post_print
+%%done:
+%endmacro
+
+post_print:
     lodsb
     test al, al
-    jz %%done
+    jz .done
     mov ah, al
     mov dx, UART_LSR
-%%wait:
+.wait:
     in al, dx
     test al, UART_LSR_THR_EMPTY
-    jz %%wait
+    jz .wait
     mov al, ah
     mov dx, UART_THR
     out dx, al
-    jmp %%next
-%%done:
-%endmacro
+    jmp post_print
+.done:
+    jmp di
 
 ; Each 128 KiB chip has a unique pair of marks based on its base segment.
 POST_LOW_MARK  equ 20h
 POST_HIGH_MARK equ 70h
 
+; Return BP with usable banks in the low byte and responding banks outside
+; that range in the high byte. PIC/PIT untouched.
 ram_detect:
     ; Inline UART initialization: no stack exists yet.
     mov dx, UART_LCR
@@ -49,8 +57,9 @@ ram_detect:
     mov al, 03h
     out dx, al
     POST_TEXT post_banner
-    ; DX is the current bank segment. Stop probing at the first hole.
+    ; Probe every socket to tell trailing empty sockets from a gap.
     xor dx, dx
+    xor bp, bp
 ; Distinct samples for A0..A15, both ends and both halves of each chip.
 ; Fill first, then verify: immediate write/read alone can hide address aliases.
 .probe:
@@ -83,12 +92,12 @@ ram_detect:
     mov bx, [si]
     add si, 2
     cmp [es:bx], al
-    jne .failed
+    jne .next_bank
     not al
     mov [es:bx], al
     mov ah, [post_offsets]          ; ROM read breaks floating-bus write echo
     cmp [es:bx], al
-    jne .failed
+    jne .next_bank
     not al
     inc al
     loop .verify
@@ -112,43 +121,57 @@ ram_detect:
     mov es, dx
     sub al, POST_HIGH_MARK - POST_LOW_MARK
     cmp [es:0], al
-    jne .failed
+    jne .next_bank
+    or bp, 1 << (RAM_END >> 17)     ; shift RAM0 down to bit 0 over five probes
+.next_bank:
+    shr bp, 1
     add dx, 2000h
     cmp dx, RAM_END >> 4
     jb .probe
-.failed:
-    mov cx, dx                      ; exclusive end of candidate banks
-    xor di, di
-    xor bp, bp
+    mov cx, bp
+    xchg cl, ch                     ; CH=all probes, CL=verified prefix
+    xor ax, ax
+    mov es, ax
     mov bx, post_banks
 .report:
     POST_TEXT [bx]
-    cmp di, cx
-    jae .bad
-    mov es, di
-    mov ax, di
+    shr bp, 1
+    jnc .bad
+    mov ax, es
     add ah, POST_LOW_MARK
     cmp [es:0], ah
     jne .bad
-    mov ax, di
+    mov ax, es
     add ax, 1000h
     mov es, ax
     add ah, POST_HIGH_MARK - 10h    ; AX already includes the upper half
     cmp [es:0], ah
     jne .bad
-    shl bp, 1
-    inc bp
+    shl cl, 1
+    inc cl
     POST_TEXT post_ok
     add bx, 2
-    add di, 2000h
-    cmp di, RAM_END >> 4
+    mov ax, es
+    add ax, 1000h                   ; from the upper half to the next bank
+    mov es, ax
+    cmp ax, RAM_END >> 4
     jb .report
     jmp short .ready
 .bad:
-    POST_TEXT post_fail
-    test bp, bp
+    mov bx, post_fail
+    test cl, cl
+    jz .message
+    mov bx, post_gap
+    cmp cl, ch
+    jne .message
+    mov bx, post_empty
+.message:
+    POST_TEXT bx
+    test cl, cl
     jz .no_ram
 .ready:
+    xor ch, cl                      ; remove the prefix from the probe mask
+    mov bp, cx
     xor ax, ax
     mov es, ax
     jmp ram_detected
@@ -170,4 +193,6 @@ post_bank3: db 'RAM3 60000-7FFFF ',0
 post_bank4: db 'RAM4 80000-9FFFF ',0
 post_ok: db 'OK',13,10,0
 post_fail: db 'FAIL/ABSENT',13,10,0
+post_empty: db 'EMPTY',13,10,0
+post_gap: db 'RAM GAP',13,10,0
 post_no_ram: db 'RAM0 REQUIRED - HALTED',13,10,0

@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from test_drives import CardBoard, floppy, fw, pc
-from test_smart_keyboard import KeyboardIRQ, key_record, modifiers
+from test_smart_keyboard import KeyboardIRQ, key_record, modifiers, module_page
 
 
 class WarmBootTest(unittest.TestCase):
@@ -73,16 +73,63 @@ class WarmBootTest(unittest.TestCase):
             jmp fail
         rebooted:
         ''')
-        b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (0, b'')])
+        for failure in ('read', 'signature'):
+            with self.subTest(failure=failure):
+                b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (0, b'')])
+                b.keys.append(13)
+                b.run_until(b'?', 10)
+                if failure == 'read':
+                    b.corrupt = 11
+                    b.keys.extend(key_record(0x53ff))  # warm reset drops the video session
+                else:
+                    b.image[510:512] = b'XX'
+                    b.keys.append(13)                  # INT 19h from a live session
+                b.run_until(b'Ctrl+Alt+Del to retry\r\n', 12)
+                message = b'BOOT FAILED - check disk image'
+                retry = b'Ctrl+Alt+Del to retry'
+                self.assertEqual(b.tx, b'?\r\n' + message + b'\r\n' + retry + b'\r\n')
+                page = module_page(b.words, 80)[::2]
+                self.assertEqual(page.strip(), message.ljust(80) + retry)
+                self.assertIn(b'BOOT FAILED', b.lcd)
+                self.assertIn(b'Ctrl+Alt+Del', b.lcd)
+
+                b.corrupt = 0
+                b.image[510:512] = image[510:512]
+                b.keys.extend(b'x' + key_record(0x53ff))
+                b.run_until(b'~', 15)
+                self.assertEqual(b.requests.count((11, 0)), 3)
+                self.assertEqual(module_page(b.words, 80)[::2].strip(), b'~')
+                self.assertNotIn(b'BOOT FAILED', b.lcd)
+
+    def test_warm_boot_takes_the_new_disk_in_a(self):
+        class Swap(CardBoard):
+            def configure(self):
+                result = super().configure()
+                if self.arg == 0x12:
+                    self.image[:] = floppy("""
+                        mov ax, 0e4eh
+                        int 10h
+                    """)
+                return result
+
+        b = Swap(image=floppy("""
+            mov di, 1000h
+            mov ax, 0b01h            ; a selection is an index in this list
+            xor bx, bx
+            int 60h
+            jc fail
+            mov ax, 0b05h
+            mov bx, 0012h
+            int 60h
+            jc fail
+            int 19h
+        """), saved=[(1, b'OLD.IMG'), (0, b'')])
         b.keys.append(13)
-        b.run_until(b'?', 10)
-        b.corrupt = 11
-        b.keys.append(13)
-        b.run_until(b'BOOT FAILED', 12)
-        b.corrupt = 0
-        b.keys.extend(b'x' + key_record(0x53ff))
-        b.run_until(b'~', 15)
-        self.assertEqual(b.requests.count((11, 0)), 3)
+        b.run_until(b'~', 20)
+        self.assertEqual(b.tx[-2:], b'N~')
+        self.assertNotIn(b'!', b.tx)
+        self.assertEqual(b.saved[0], (2, b'ABC.IMG'))
+        self.assertEqual(bytes(b.lcd[0x54:0x68]).rstrip(), b'ABC.IMG')
 
     def test_uart_retry_after_boot_failure(self):
         image = floppy('''

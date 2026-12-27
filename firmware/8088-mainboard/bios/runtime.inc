@@ -15,6 +15,16 @@ RT_UART equ 2
 RT_HZ equ 18                    ; integer hint; exact period is 65536 PIT clocks
 RT_DIVISOR equ 0                  ; PIT encodes divisor 65536 as zero
 
+; RUNTIME_ENTER saves ES. Select the bank without changing flags or AX.
+; The return address replaces the extra saved ES previously needed by LOAD_BANK.
+runtime_select_bank:
+    push ax
+    mov ax, 0
+    mov es, ax
+    mov es, [es:BIOS_BANK_POINTER]
+    pop ax
+    ret
+
 ; Restore the BIOS IRQ handlers without touching disk or UART state. IF=0.
 ; Clobbers AX. All other routines preserve registers unless documented.
 runtime_vectors:

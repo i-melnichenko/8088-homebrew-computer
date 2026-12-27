@@ -4,7 +4,10 @@ CPU 8086
 ORG 100h
 
 %define APP_NAME 'QB'
-%define PROGRAM 'B:\QB.OVL'
+%ifndef QB_HOME
+    %define QB_HOME 'B:'
+%endif
+%define PROGRAM QB_HOME,'\QB.OVL'
 %define PAGE_VECTOR 61h
 %define RESTORE_CONSOLE restore_dos
 
@@ -47,7 +50,7 @@ default_library:
 
 %include "smart-launch.inc"
 
-library db ' /L B:\QB.QLB '
+library db ' /L ',QB_HOME,'\QB.QLB '
 LIBRARY_LEN equ $ - library
 
 ; After EXEC the ROM may still be reconnecting. A resumed 80-column

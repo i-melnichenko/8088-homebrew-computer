@@ -66,9 +66,9 @@ debug_trap:
     mov [4], ax
     mov ax, [es:DBG_VECTOR+2]
     mov [6], ax
-    and word [ss:bp+6], 0FCFFh
+    and word [bp+6], 0FCFFh
     mov ax, [es:DBG_IF]
-    or [ss:bp+6], ax
+    or [bp+6], ax
     mov byte [es:DBG_STEPPING], 0
     mov al, DBG_TRAP
     call debug_enter
@@ -78,7 +78,7 @@ debug_trap:
 debug_enter:
     test al, DBG_TRAP                 ; already stopped at an instruction boundary
     jnz .check
-    cmp word [ss:bp+4], ROM_SEGMENT
+    cmp word [bp+4], ROM_SEGMENT
     je .later
     cmp byte [es:DBG_TIMER], 0
     jne .later
@@ -347,11 +347,11 @@ debug_enter:
     mov [es:DBG_VECTOR+2], ax
     mov word [4], debug_trap
     mov [6], cs
-    mov ax, [ss:bp+6]
+    mov ax, [bp+6]
     and ax, 0200h
     mov [es:DBG_IF], ax
-    and word [ss:bp+6], 0FDFFh       ; no intervening maskable IRQ
-    or word [ss:bp+6], 0100h
+    and word [bp+6], 0FDFFh       ; no intervening maskable IRQ
+    or word [bp+6], 0100h
     push cs
     pop ds
 .done:

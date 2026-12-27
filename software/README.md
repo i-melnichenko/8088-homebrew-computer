@@ -6,12 +6,13 @@ to its `build/` directory.
 | System | Build | Image | Needs |
 | --- | --- | --- | --- |
 | [HOME8088](home8088/README.md) | `make os` | `home8088.img` | 128 KiB |
-| [MS-DOS 3.31](msdos3/README.md) | `make msdos3` | `msdos331.img` | 640 KiB, local DOS disk |
+| [MS-DOS 3.31 on C](msdos3/README.md#hard-disk-c) | `make msdos3-hdd` | `hdd-331-all.img` | 640 KiB, DOS, program originals and a host C compiler |
+| [MS-DOS 3.31 on A](msdos3/README.md#system-floppy) | `make msdos3-floppy` | `msdos331.img` | 640 KiB, local DOS disk |
 | [QNX 2.21](qnx/README.md), experimental | `make qnx` | `qnx221.img` | 512 KiB, local QNX disk |
 
-All use the same BIOS and need a working PIC and PIT. Boot from
-[microSD](../firmware/smart-io-module/README.md#microsd) or with
-[boardctl](../tools/boardctl/README.md#boot-a-disk-image) over UART. Only MS-DOS uses drive B.
+`make msdos3` builds both DOS images. All systems need a working PIC and PIT. Boot from
+[microSD](../firmware/smart-io-module/README.md#microsd) or, with a floppy image, over UART
+with [boardctl](../tools/boardctl/README.md#boot-a-disk-image).
 
 ## Private files
 
@@ -22,7 +23,7 @@ HOME8088 and the standard emulator tests work without it.
 | --- | --- | --- |
 | [MS-DOS 3.31](msdos3/README.md#build) | `msdos331/` | `MSDOS331-1440K.json` |
 | [QNX 2.21](qnx/README.md#build) | `qnx221/` | `qnx221-original.img` |
-| [Norton Commander 2.00](msdos3/programs/nc/README.md) | `nc/` | Optional `NC.EXE` |
+| [Norton Commander 2.00](msdos3/programs/nc/README.md) | `nc/` | `NC.EXE` (optional for the floppy) |
 | [QuickBASIC 4.5](msdos3/programs/quickbasic/README.md) | `quickbasic/` | 12 distribution files |
 | [Digger](msdos3/programs/digger/README.md) | `digger/` | `DIGGER.COM`, `DIGGER.TXT` |
 | [Prince of Persia 1.3](msdos3/programs/pop/README.md) | `pop/` | `PRINCE.EXE`, `*.DAT` |

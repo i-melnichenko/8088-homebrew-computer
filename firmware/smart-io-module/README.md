@@ -1,7 +1,7 @@
 # Smart IO firmware
 
 ESP32-S3 firmware for the [Smart I/O Module](../../docs/smart-io-module.md): BLE keyboard,
-40×25 and 80×25 text, 320×200 graphics, two floppy images on microSD, UTC clock and Wi-Fi updates.
+40×25 and 80×25 text, 320×200 graphics, two floppy images and a hard disk image on microSD, UTC clock and Wi-Fi updates.
 Set the [jumpers and wiring](../../docs/smart-io-module.md#jumpers) first.
 
 ## Flash over USB
@@ -22,24 +22,24 @@ contain secrets.
 
 Requires a BLE HID keyboard with passkey entry and eight-byte reports or Boot mode.
 
-1. Switch off the previous keyboard, power up and stay in the BIOS menu.
+1. Switch off the previous keyboard, power up and leave the computer at the POST prompt.
 2. Put the new keyboard in pairing mode within 90 seconds. A saved keyboard has the first
    10 seconds to itself.
-3. Type the six digits from the TFT **on that keyboard** and press **Enter**. If asked,
+3. Type the six digits from the display **on that keyboard** and press **Enter**. If asked,
    tap **Shift**. Wait for `Keyboard saved`.
 
 The saved keyboard reconnects at any time. To pair again, power-cycle the board.
 
 - US layout. **Alt** with keypad digits enters a CP437 code, **Ctrl+Pause** or
   **Ctrl+Scroll Lock** is Ctrl+Break.
-- **Ctrl+Alt+Del** [reboots from drive A](../8088-mainboard/docs/bios-api.md#warm-boot)
-  after OS boot. Either Delete key works, including keypad Del with Num Lock on.
-- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs,
-  not in the BIOS menu and not in games that read held keys.
+- **Ctrl+Alt+Del** requests a [warm boot](../8088-mainboard/docs/bios-api.md#warm-boot)
+  from A or C after the OS starts. Either Delete key works, including keypad Del with Num Lock on.
+- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs.
+  BIOS Setup and games that read held keys disable repeat.
 - **F11** toggles the [frame counter](#frame-counter), **F12** opens the
   [debugger](../8088-mainboard/README.md#f12-debugger). With Ctrl or Alt they go to the
   program.
-- **Info → Keyboard** in the BIOS menu shows the interrupt route.
+- **Info → Keyboard** in BIOS Setup shows the interrupt route.
 
 ## Screen
 
@@ -56,18 +56,41 @@ programs can show zero.
 ## microSD
 
 1. Copy raw 360 KB, 720 KB or 1.44 MB floppy images to the root of a FAT32 card. Names have up to 16
-   ASCII characters including `.img`, the list shows 16 images.
+   ASCII characters including `.img`, BIOS Setup shows the first 16 images.
 2. Insert the card with power off.
-3. In the BIOS menu open **Drive A → Select image**, for a second disk also **Drive B**.
+3. Press **F2** or **Del** during POST and open **Drive A → Select image**.
+   For a second disk also open **Drive B**.
    A file can be in only one drive.
-4. Press Esc and choose **Boot**.
+4. Return to the main screen and choose **Exit & restart → Restart**. Press Enter at POST.
 
-A and B can hold different sizes. The drive page shows the [capacity](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
-Keep original images at their exact size and use a copy or select **Read only**.
+[SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS changes A and B and creates,
+renames and deletes floppy and hard disk images on the card. `SMARTIO.TMP` is an unfinished
+new one, the next new image replaces it.
+
+A and B can hold different sizes. The exact file size selects the
+[format](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.
 
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:
 keep a backup and let them finish before power-off.
+
+### Hard disk C
+
+In BIOS Setup open **Drive C → Select image** and select a hard disk image in the
+root of the card. The BIOS boots from C only when A is empty.
+
+- Only BIOS Setup changes C, because DOS keeps the disk layout in memory.
+  `SMARTIO STATUS` shows the current image.
+- Any size up to 504 MB. Of a larger file the first 504 MB are used. The list shows 16 files
+  larger than a floppy image.
+- `make -C firmware/8088-mainboard msdos3-hdd` builds a [bootable disk](../../software/msdos3/README.md#hard-disk-c)
+  with DOS and all programs, `make -C firmware/8088-mainboard hard-disk` an empty file for
+  `FDISK` and `FORMAT`. [SMARTIO](../../software/msdos3/README.md#smart-io-utility) creates
+  formatted disks of up to 256 MB.
+- Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
+  shows **Unavailable**. Copy the file again to an empty card.
+- The FAT read-only attribute protects the image. It is also read-only if its partition table does
+  not show how many [heads and sectors](../8088-mainboard/docs/bios-api.md#hard-disk-c) the disk has.
 
 ## Wi-Fi
 
@@ -85,7 +108,7 @@ After a module restart the first successful synchronization is required again.
 ## Update over Wi-Fi
 
 1. Save your work and run `SMARTIO OTA`.
-2. When the TFT shows **READY**, upload within five minutes:
+2. When the display shows **READY**, upload within five minutes:
 
    ```sh
    pio run -t ota

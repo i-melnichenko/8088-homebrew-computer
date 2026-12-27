@@ -1,4 +1,4 @@
-; SMARTIO.COM for MS-DOS 3: drive B, Wi-Fi, UTC clock and updates of the Smart IO
+; SMARTIO.COM for MS-DOS 3: drives, images, Wi-Fi, UTC clock and updates of the Smart IO
 ; module while DOS is running. No arguments open the menu, usage is below.
 ; Every request goes through INT 60h, port C0h belongs to the BIOS.
 BITS 16
@@ -36,6 +36,8 @@ bad_usage:
 ; AH=module status.
 smart_fail:
     call smart_error
+; SI=message, DI=advice or 0.
+fail_advice:
     test di, di
     jz fail
     call puts_line
@@ -137,12 +139,12 @@ cmd_status:
     call no_more
     call read_drives
     jc smart_fail
-    mov dl, 'A'
-    mov bx, drives
+    mov byte [drive], 0
+.next:
     call print_drive
-    mov dl, 'B'
-    mov bx, drives + DRIVE_SIZE
-    call print_drive
+    inc byte [drive]
+    cmp byte [drive], DRIVES
+    jb .next
     call read_net
     jc smart_fail
     call print_net
@@ -201,15 +203,13 @@ cmd_time:
 
 cmd_list:
     call no_more
-    call read_drives
+    call all_images
     jc smart_fail
-    call read_images
-    jc smart_fail
-    mov si, images + 1
-    mov cl, [images]
+    mov si, images
+    xor dx, dx
 .next:
-    push cx
-    call image_tag                   ; DI=tag or 0
+    push dx
+    call list_tag                    ; DI=tag or 0
     mov dx, NAME_SIZE + 1
     call puts_field
     push si
@@ -221,12 +221,18 @@ cmd_list:
     call newline
     pop si
     add si, NAME_SIZE
-    pop cx
-    dec cl
-    jnz .next
+    pop dx
+    inc dx
+    cmp dx, [count]
+    jb .next
     jmp done
 
-; B, B name.img [/R | /W], B /R, B /W, B /E
+; The same for A: B, B name.img [/R | /W], B /R, B /W, B /E
+cmd_a:
+    mov byte [drive], 0
+    jmp short cmd_drive
+cmd_b:
+    mov byte [drive], 1
 cmd_drive:
     call next_word
     jc .show
@@ -242,22 +248,18 @@ cmd_drive:
     call next_word
     jc .find
     call access_switch               ; BX=action
-    cmp bx, BIOS_SMART_B_EJECT
+    cmp bl, BIOS_SMART_EJECT
     je bad_usage
     call no_more
 .find:
     push bx
-    call read_images
-    jc smart_fail
-    call find_image                  ; BX=index
-    mov si, not_found
-    jc fail
-    or bx, BIOS_SMART_B_SELECT
-    call drive_action
-    jc smart_fail
+    mov di, name
+    xor bx, bx
+    call mount_image
+    jc .failed
     pop bx
     test bx, bx
-    jz .show_b
+    jz .print
     jmp short .change
 .action:
     call access_switch
@@ -265,59 +267,57 @@ cmd_drive:
 .change:
     call drive_action
     jc smart_fail
-    jmp short .show_b
+    jmp short .print
+.failed:
+    cmp ah, IMAGES_LOST
+    jne smart_fail
+    mov si, not_found
+    jmp fail
 .show:
-    call read_drives
+    call read_floppies
     jc smart_fail
-.show_b:
-    mov dl, 'B'
-    mov bx, drives + DRIVE_SIZE
+.print:
     call print_drive
     jmp done
 
-; `word_text` -> BX=action for drive B.
+; `word_text` -> BX=action.
 access_switch:
     cmp byte [word_text], '/'
     jne bad_usage
     cmp byte [word_text+2], 0
     jne bad_usage
     mov al, [word_text+1]
-    mov bx, BIOS_SMART_B_READONLY
+    mov bx, BIOS_SMART_READONLY
     cmp al, 'R'
     je .done
-    mov bx, BIOS_SMART_B_WRITABLE
+    mov bx, BIOS_SMART_WRITABLE
     cmp al, 'W'
     je .done
-    mov bx, BIOS_SMART_B_EJECT
+    mov bx, BIOS_SMART_EJECT
     cmp al, 'E'
     jne bad_usage
 .done:
     ret
 
-; `name` -> BX=index in the image list, CF=1 if absent. Case does not matter.
-find_image:
-    xor bx, bx
-    mov dx, images + 1
+; ZF=1 and CF=0 if the names at SI and DI are equal. Case does not matter.
+; Clobbers AX.
+same_name:
+    push si
+    push di
 .next:
-    cmp bl, [images]
-    jae .absent
-    mov si, dx
-    mov di, name
-.char:
+    mov al, [di]
+    inc di
+    call upcase
+    mov ah, al
     lodsb
     call upcase
-    cmp al, [di]
-    jne .other
-    inc di
+    cmp al, ah
+    jne .done
     test al, al
-    jnz .char
-    ret                              ; CF clear after TEST
-.other:
-    inc bx
-    add dx, NAME_SIZE
-    jmp short .next
-.absent:
-    stc
+    jnz .next
+.done:
+    pop di
+    pop si
     ret
 
 cmd_wifi:
@@ -525,6 +525,15 @@ net_fail:
 cmd_ota:
     call no_more
     mov si, ota_question
+    call confirm
+    mov si, ota_next
+    call puts
+    call ota_start
+    jc smart_fail
+    jmp ota_wait
+
+; SI=question. Leave the program unless the answer is Y.
+confirm:
     call puts
     mov ah, 1
     int 21h
@@ -535,11 +544,7 @@ cmd_ota:
     cmp al, 'Y'
     mov al, 1
     jne exit
-    mov si, ota_next
-    call puts
-    call ota_start
-    jc smart_fail
-    jmp ota_wait
+    ret
 
 ; Output through DOS.
 
@@ -632,11 +637,14 @@ length:
     pop si
     ret
 
-; DL=letter, BX=drive record.
+; The record of `drive`, fresh from the module.
 print_drive:
+    mov dl, [drive]
+    add dl, 'A'
     call putc
     mov si, colon
     call puts
+    call drive_record                ; BX
     mov si, tag_none
     cmp byte [bx], DRIVE_EMPTY
     je .last
@@ -674,13 +682,16 @@ print_net:
     jmp puts_line
 
 %include "smart.inc"
+%include "new.inc"
+%include "images.inc"
 %include "screen.inc"
 %include "menu.inc"
+%include "manager.inc"
 
 commands:
     dw name_status, cmd_status, name_list, cmd_list
-    dw name_time, cmd_time
-    dw name_b, cmd_drive, name_b_colon, cmd_drive
+    dw name_time, cmd_time, name_new, cmd_new, name_ren, cmd_ren, name_del, cmd_del
+    dw name_a, cmd_a, name_a_colon, cmd_a, name_b, cmd_b, name_b_colon, cmd_b
     dw name_wifi, cmd_wifi, name_ota, cmd_ota, name_help, cmd_help, 0
 wifi_commands:
     dw name_scan, wifi_scan, name_on, wifi_on, name_off, wifi_off
@@ -688,6 +699,11 @@ wifi_commands:
 name_status:  db 'STATUS',0
 name_time:    db 'TIME',0
 name_list:    db 'LIST',0
+name_new:     db 'NEW',0
+name_ren:     db 'REN',0
+name_del:     db 'DEL',0
+name_a:       db 'A',0
+name_a_colon: db 'A:',0
 name_b:       db 'B',0
 name_b_colon: db 'B:',0
 name_wifi:    db 'WIFI',0
@@ -700,13 +716,18 @@ name_join:    db 'JOIN',0
 name_forget:  db 'FORGET',0
 
 usage:
-    db 'Drive B, Wi-Fi and updates of the Smart IO module.',13,10,13,10
+    db 'Drives, images, Wi-Fi and updates of the Smart IO module.',13,10,13,10
     db 'SMARTIO                     Open the menu',13,10
     db 'SMARTIO STATUS              Show drives and Wi-Fi',13,10
     db 'SMARTIO TIME                Set DOS date and time from Smart IO (UTC)',13,10
     db 'SMARTIO LIST                List images on the microSD card',13,10
     db 'SMARTIO B name.IMG [/R]     Put an image in drive B, /R read only',13,10
     db 'SMARTIO B /R | /W | /E      Read only, read/write or eject',13,10
+    db '                            The same for A. Set drive C in BIOS Setup',13,10
+    db 'SMARTIO NEW name.IMG size   Create a floppy of 360, 720 or 1440 KB',13,10
+    db '                            or a hard disk of 5 to 256 MB',13,10
+    db 'SMARTIO REN old.IMG new.IMG Rename an image',13,10
+    db 'SMARTIO DEL name.IMG        Delete an image and all files in it',13,10
     db 'SMARTIO WIFI SCAN           List networks',13,10
     db 'SMARTIO WIFI JOIN network   Ask for the password, connect and save',13,10
     db 'SMARTIO WIFI ON | OFF       Connect to the saved network, disconnect',13,10
@@ -734,10 +755,10 @@ connected_to:   db ' to ',0
 section .bss
 ; Zero-filled by neither NASM nor DOS. Initialize before the first use.
 word_text: resb WORD_MAX + 1
-name:      resb WORD_MAX + 1
 tries:     resb 1
-images:    resb 1 + 16 * NAME_SIZE
-drives:    resb 2 * DRIVE_SIZE
+images:    resb LIST_MAX * NAME_SIZE
+drive:     resb 1                        ; 0..2 for A..C
+drives:    resb (DRIVES + 1) * DRIVE_SIZE ; two fixed-size replies, A/B and C
 net:       resb 64
 clock:     resb 12
 command:   resb COMMAND_SIZE

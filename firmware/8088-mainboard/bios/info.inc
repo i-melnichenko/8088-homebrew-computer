@@ -106,7 +106,7 @@ info_items_end:
 INFO_ITEM_COUNT equ (info_items_end - info_items) / 2
 ; Keep all Info fields above the shortcut row.
 %if UI_FIRST_ROW + INFO_ITEM_COUNT > UI_BOTTOM
-    %error TFT Info pane overflows the menu
+    %error Info pane overflows the menu
 %endif
 
 info_bios: db 'BIOS: ', BIOS_VERSION, 0

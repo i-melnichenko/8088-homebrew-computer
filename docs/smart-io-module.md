@@ -1,6 +1,6 @@
 # Smart I/O Module
 
-ESP32-S3 module with a BLE keyboard, TFT, microSD and Wi-Fi, PCB Rev 1.2.
+ESP32-S3 module with a BLE keyboard, TFT display, microSD and Wi-Fi, PCB Rev 1.2.
 [KiCad project](../hardware/kicad/smart-io-module/smart-io-module.kicad_pro),
 [slot standard](expansion-module-standard.md),
 [firmware guide](../firmware/smart-io-module/README.md).
@@ -18,7 +18,7 @@ Change jumpers with power off.
 | JP7 (back) | TFT supply 5 V | Open. Use it instead of JP6 only if the display accepts 5 V |
 
 **Bridging JP6 and JP7 together shorts the 3.3 V and 5 V rails.** Rev 1.0 and 1.1
-have no JP5 to JP7, their TFT supply is fixed at 3.3 V.
+have no JP5 to JP7 and supply the TFT with a fixed 3.3 V.
 
 ## Wiring
 
@@ -88,8 +88,8 @@ is in ESP32 RAM. Text uses 8×8 or 4×8 glyphs in 25 rows of 9 or 10 pixels.
 | --- | --- | --- |
 | E0 | 46, 54 | Clear, home and select 40×25 or 80×25 text respectively, including from graphics |
 | E0 | 55, 56 | Resume 40×25 or 80×25 text after F5h reconnect. Retain the page when the width matches |
-| E0 | 57 | Hold the current TFT snapshot while the BIOS prepares a menu frame |
-| E0 | 58 | Release the hold and allow the next complete snapshot to reach the TFT |
+| E0 | 57 | Keep the current frame on the display while the BIOS prepares the next one |
+| E0 | 58 | Release the hold so the display can show the next complete frame |
 | E0 | 00..27 | Set column 0..39 in text or mode 04h |
 | E0 | 80..A7 | Set column 40..79 in 80-column text only |
 | E0 | 28..40 | Set row 0..24 in text or mode 04h |
@@ -178,13 +178,14 @@ Wait for each tagged reply before advancing.
 | F6 | 7F | Start or restart a transaction |
 | 11 | A1 | List available images |
 | 15 | A1 | Query or configure drives |
-| 13, 14, 1B | A1 | Read, write or packed read by LBA on drive A |
-| 16, 17, 18 | A1 | Read, write or packed read by LBA on drive B |
-| 12, 1A | A1 | Open an image in A by zero-based index, read-only or read/write, without saving the choice |
+| 1B, 14 | A1 | Read or write by LBA on drive A |
+| 18, 17 | A1 | Read or write by LBA on drive B |
+| 19 | A1 | Read the parameters of hard disk C |
+| 10, 1B, 14 | A1 | Check, read or write on hard disk C, with a long argument |
 | 2x | A2 | Bits 11–8 of the argument, zero for list |
 | 3x | A3 | Bits 7–4 |
-| 4x | 5s | Bits 3–0, execute and return status |
-| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte for list, configuration, mount or ordinary read |
+| 4x | 5s | Bits 3–0, execute and return status. For 10 the reply is Ds |
+| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte. Sector reads are packed |
 | 2h, 3l | Bh, Cl | Send high and low nibbles of one byte for write, checking both echoes |
 | 51 | Ds | Commit a complete write and wait for status |
 
@@ -196,40 +197,70 @@ Wait for each tagged reply before advancing.
 | 7, 8, 9 | Write protected, write failure, CRC mismatch |
 | A, B, C | Image used by the other drive, settings failure, empty drive |
 | D, E | Clock synchronization pending, clock unavailable |
+| F | [Image command](#new-images) unfinished, repeat it |
 
-**List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes.
+**List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes. The last digit
+of the argument is 0 for floppy images or 1 for hard disks, the upper two are the page:
+000 returns the first 16 floppies, 010 the next 16. A page with fewer names is the last
+one, an empty page returns status 3. The module looks at the first 512 files on the card.
 
-**Drives (15)** with argument 000 queries both drives. Otherwise bit 8 selects A (0) or
-B (1), bits 9–11 are zero and the low byte is the action:
+**Drives (15)** with argument 000 queries A and B. Otherwise the upper digit selects A (0),
+B (1) or C (2) and the low byte is the action:
 
 | Low byte | Action |
 | --- | --- |
-| 10–1F | Select image by zero-based index in the most recent list |
+| 00 | Query C with argument 200 |
+| 10–1F | Select image by zero-based index in the most recent page of the list |
 | 20 | Set read-only |
 | 30 | Set read/write |
 | 40 | Eject |
 
-It returns 36 bytes, A then B. Each drive has a mode byte and a 17-byte name.
+The reply is 36 bytes. A and B return one record each, A first. A request for C returns
+two identical records for the current disk.
+The module checks the new image and saves the selection before switching its sector map.
+Each record has a mode byte and a 17-byte name.
 The low nibble is 0 for empty, 1 for read-only, 2 for read/write or 3 for
 unavailable. The high nibble is 0 for 1.44 MB, 1 for 360 KB or 2 for 720 KB.
 Empty and unavailable drives always have a zero high nibble. A read-only
 360 KB disk therefore returns 11h. The BIOS strips the high nibble for INT 60h
 and reports the geometry through [INT 13h](../firmware/8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
 
-The module saves only name and access in NVS under `smart-floppy`, keys `a` and
-`b`. It determines capacity from the file length on every open and checks the
+The module saves only name and access in NVS under `smart-floppy`, keys `a`, `b` and `c`.
+It determines capacity from the file length on every open and checks the
 LBA against the selected file before seeking.
 
-**Mount (12, 1A)** closes both images, requires a 1.44 MB image with a boot
-signature and returns sector zero. The BIOS uses 15 for all three formats.
+**Hard disk (19)** with argument 000 reads the parameters of C before the OS starts.
+After a module restart, a sector request reopens the same image from the saved `c` key.
+The reply has 37 bytes. Words carry the low byte first.
 
-**Read** returns 512 bytes as nibbles or in the
-[packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads), which the BIOS
-always uses. All replies end with CRC-16/CCITT-FALSE, low byte first.
+| Offset | Content |
+| --- | --- |
+| 0 | Cylinders, 3..1024 |
+| 2 | Heads |
+| 3 | 0000, FFFF, 00 |
+| 8 | Control byte, 08 with more than eight heads |
+| 9 | Zero |
+| 12 | Last cylinder |
+| 14 | Sectors per track |
+| 15 | 0 no image, 1 read-only, 2 read/write, 3 unavailable |
+| 16 | Number of sectors, 32 bits |
+| 20 | Name[17] |
+
+The first 16 bytes are a fixed disk parameter table with the access mode in its
+reserved last byte. Without a usable image bytes 0–14 and 16–19 are zero.
+
+**Long argument:** a sector of C has seven digits, sent as 2x 3x 2x 3x 2x 3x 4x: the
+drive number 2 and a 24-bit LBA. LBA 012345 is 22 30 21 32 23 34 45. **Check (10)** reads
+the sector from the card without a data phase.
+
+**Read** returns 512 bytes in the
+[packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads). All replies end
+with CRC-16/CCITT-FALSE, low byte first.
 
 **Write:** after status 50 send 512 bytes and the CRC, then 51 once all 1,028 nibble
 echoes match. The CRC starts with a little-endian address word, LBA for A and
-LBA OR 1000 for B. The command argument is the plain LBA. The module writes the
+LBA OR 1000 for B. For C it starts with the 32-bit argument, 02000000 OR LBA. For A
+and B the command argument is the plain LBA. The module writes the
 sector, syncs and reads it back before D0. If the final reply is lost, the BIOS drops
 its cache and reports a failure without repeating the write.
 
@@ -244,7 +275,7 @@ nor a video session. Sizes and states are decimal, strings are NUL-padded.
 | OUT after F6h | Direction | Payload before CRC |
 | --- | --- | --- |
 | 1Ch | Read | 64 bytes. State, SSID[33], IPv4 text[16], signal text[14] |
-| 1Dh | Write | 98 bytes. Action, SSID[33], password[64] |
+| 1Dh | Write | 98 bytes. Action, SSID[33], password[64], or an [image command](#new-images) |
 | 1Eh | Read | 409 bytes. Count followed by 12 records of SSID[33] and a locked flag (0 or 1) |
 | 1Fh | Read | 12 bytes. UTC time, date and BIOS ticks at the same instant |
 
@@ -270,6 +301,49 @@ when offline. Both statuses end the request without a data phase.
 
 During an [update](../firmware/smart-io-module/README.md#update-over-wi-fi) the module
 answers only F6 with 1C.
+
+### New images
+
+Command 1Dh with action 7 creates a blank image on the card:
+
+| Offset | Content |
+| --- | --- |
+| 0 | 7 |
+| 1 | Level |
+| 2 | Size in KB, 32 bits, low byte first |
+| 6 | Name[17] |
+| 23 | Reserved, 75 bytes |
+
+- **Sizes:** 360, 720 and 1440 for a floppy, 5120..262144 for a hard disk, which is cut
+  to whole cylinders of 16 heads and 63 sectors.
+- **Levels:** 1 starts, 32 is the full size, 33 gives the file its name. Send them in order
+  with the same size and name. Until then the file is `SMARTIO.TMP`. Lower levels make it
+  shorter, 0 removes it.
+- A request works for about two seconds. Status F asks for the same command again.
+- **Errors:** A the name is taken, B the card is full, C the hard disk is in more
+  than 128 fragments, 6 wrong size, name or order.
+- A floppy is erased as a whole. On the hard disk only the partition table, boot sector,
+  FATs and root directory are written, free sectors keep what the card held.
+
+### Delete and rename
+
+Command 1Dh with action 8 deletes an image, with action 9 renames it:
+
+| Offset | Content |
+| --- | --- |
+| 0 | 8 or 9 |
+| 1 | Zero, 5 bytes |
+| 6 | Name[17] |
+| 23 | New name[17], zero for action 8 |
+| 40 | Zero, 58 bytes |
+
+- The name does not have to be in the last list. After a success read the list again
+  before you select an image.
+- A hard disk is shortened from its end, each request works for about two seconds. Status F
+  asks for the same command again. An interrupted one leaves a shorter file with the same
+  name, delete it again.
+- **Errors:** D drive A, B or C holds the image, 4 no such image, 7 the file to delete has
+  the read-only attribute, A the new name is taken, 6 invalid name.
 
 ## Bill of materials
 

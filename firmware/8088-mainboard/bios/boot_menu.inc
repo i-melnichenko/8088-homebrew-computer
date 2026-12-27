@@ -1,6 +1,6 @@
 ; Never access the card from a keyboard EVENT acknowledgement. The monitor
 ; queues one job and lets the display finish before taking the mailbox.
-JOB_DRIVES equ 0                   ; read both drives for the main menu
+JOB_DRIVES equ 0                   ; read the drives for the main menu
 JOB_DRIVE  equ 1                   ; read them again and open one
 JOB_BOOT   equ 2
 JOB_LIST   equ 3
@@ -45,7 +45,7 @@ drive_open:
     mov al, JOB_DRIVE
     jmp boot_queue
 
-boot_drive_a:
+boot_disk:
     mov byte [es:SD_JOB], JOB_BOOT
     mov al, ERR_SYSTEM
     test byte [ss:RT_FLAGS], RT_TIMER
@@ -65,12 +65,12 @@ boot_idle:
 
 ; SS is the working bank throughout the monitor (before PC relocation).
 ; Return the selected slot's mode in AL and its record offset in BX.
+; Clobbers AH.
 drive_status:
-    mov bx, SD_DRIVES
-    cmp byte [es:SD_DRIVE], 0
-    je .slot
-    add bx, SD_RECORD
-.slot:
+    mov al, SD_RECORD
+    mul byte [es:SD_DRIVE]
+    add ax, SD_DRIVES
+    mov bx, ax
     mov al, [ss:bx]
     ret
 
@@ -80,6 +80,8 @@ dialog_ready:
     cmp byte [es:VIDEO_ACTIVE], 1
     jne .done
     cmp ah, [es:UI_PAGE]
+    jne .done
+    cmp byte [es:MENU_DIRTY], 0
     jne .done
     cmp byte [es:UI_PENDING], 0
 .done:
@@ -227,15 +229,24 @@ boot_step:
     mov bl, al
     mov bh, [es:SD_DRIVE]
 .query:
+    push bx
     mov al, SD_CONFIG
     call boot_request
+    pop bx
     jc boot_error
+    cmp bh, SD_DRIVE_C
+    mov bx, 0
+    je .query                        ; the reply about C has other records
     ; A query also restores the NVS selections on a fresh ESP32, without
     ; scanning the catalog.
     RUNTIME_ENTER
     call sd_publish
+    mov al, 0                        ; malformed A/B records have no module status
+    jc .published
+    call hd_query
+.published:
     RUNTIME_LEAVE
-    jc .protocol
+    jc boot_error
     mov byte [es:SD_KNOWN], SD_VALID
     mov al, PAGE_MENU
     cmp byte [es:SD_JOB], JOB_DRIVES
@@ -245,6 +256,8 @@ boot_step:
     mov al, PAGE_DRIVE
     jmp boot_page
 .list:
+    mov bl, [es:SD_DRIVE]
+    shr bl, 1                        ; 1=hard disks, for C
     mov al, SD_LIST
     call boot_request
     jc boot_error
@@ -261,33 +274,31 @@ boot_step:
     xor al, al
     jmp boot_error
 .boot:
-    mov al, ERR_EMPTY
-    cmp byte [ss:SD_DRIVES], 0
-    je boot_error
+    xor bx, bx
     cmp byte [ss:SD_DRIVES], SD_MISSING
     je .missing
+    cmp byte [ss:SD_DRIVES], 0
+    jne .first
+    mov al, ERR_EMPTY
+    cmp byte [ss:HD_MODE], 0
+    je boot_error
+    mov byte [es:MENU_SELECTED], SD_DRIVE_C
+    mov byte [es:SD_DRIVE], SD_DRIVE_C
+    cmp byte [ss:HD_MODE], SD_MISSING
+    jae .missing
+    mov word [ss:SD_HIGH], SD_C_TAG
+.first:
     ; The catalog or a B operation may have overwritten the sector buffer.
-    ; Always fetch A:0 and check its signature before moving BIOS state.
-    xor bx, bx
+    ; Always fetch the first sector and check its signature before moving BIOS state.
     mov al, SD_PACKED
     call boot_request
+    mov word [ss:SD_HIGH], 0         ; keeps CF
     jc boot_error
     mov al, ERR_BOOT
     cmp word [ss:PC_SECTOR + 510], 0AA55h
     jne boot_error
-    mov di, SD_FILENAME
-    mov si, SD_DRIVES + 1
-    mov cx, SD_NAME
-    push ds
-    push ss
-    pop ds
-    rep movsb
-    pop ds
     mov byte [ss:PC_SD], 1
     mov byte [ss:PC_SD_BOOT], 1
-    mov al, [ss:SD_DRIVES]
-    dec al
-    mov [ss:PC_WRITABLE], al
     mov byte [ss:PC_MOUNTED], 1
     mov byte [ss:PC_CACHE_VALID], 0
     mov al, 1
@@ -381,13 +392,13 @@ sd_copy_name:
 ; Shared with the 18-cell pane of the monitor, so keep them that short.
 sd_title: db 'DRIVES',0
 sd_wait: db 'Accessing microSD...',0
-sd_loading: db 'Booting drive A...',0
+sd_loading: db 'Booting disk...',0
 sd_errors: dw sd_link, sd_none, sd_fat, sd_empty, sd_image, sd_io, sd_update, sd_locked
            dw sd_io, sd_link, sd_in_use, sd_save, sd_no_disk, sd_invalid_boot, sd_require
 sd_link: db 'Smart IO not ready',0
 sd_none: db 'SD card not ready',0
 sd_fat: db 'Cannot mount FAT',0
-sd_empty: db 'No floppy images',0
+sd_empty: db 'No images',0
 sd_hint: db 'Put .IMG in root',0
 sd_image: db 'Image unavailable',0
 sd_io: db 'SD transfer failed',0
@@ -398,6 +409,6 @@ sd_eject_hint: db 'Eject other drive',0
 sd_save: db 'Settings error',0
 sd_no_disk: db 'No disk inserted',0
 sd_invalid_boot: db 'Invalid boot image',0
-sd_boot_hint: db 'Select image for A',0
+sd_boot_hint: db 'Select boot image',0
 sd_require: db 'Need IRQ0 timer',0
 sd_blank: db 0

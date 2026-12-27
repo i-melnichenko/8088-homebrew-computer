@@ -36,7 +36,7 @@ UI_RAM_PHASE          equ 0190h       ; pass displayed alongside progress
 UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
 DIAG_ITEM             equ 0192h       ; selection in Diagnostics
 RAM_RETURN_PAGE       equ 0193h       ; Diagnostics for local tests, main menu for UART
-POST_PASSED           equ 0194h       ; all RAM and IRQ paths verified
+POST_PASSED           equ 0194h       ; consecutive RAM and both IRQ paths verified
 WARM_PENDING          equ 0195h       ; restart at a safe foreground boundary
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
@@ -51,14 +51,14 @@ SMART_START_TICK      equ 01A5h       ; low word of RT_TICKS
 SMART_SESSION         equ 01A7h       ; acknowledged F1/F5, zero when disconnected
 SMART_REQUEST         equ 01A8h       ; requested mailbox session, independent of input
 SMART_DRAIN           equ 01A9h       ; finish pending key before video
-SD_DRIVE              equ 01AAh       ; drive in the pane and on its page: 0=A, 1=B
+SD_DRIVE              equ 01AAh       ; drive in the pane and on its page: 0=A, 1=B, 2=C
 SD_ITEM               equ 01ABh
 SD_JOB                equ 01ACh
 SD_STATUS             equ 01ADh
 SD_COUNT              equ 01AEh
+RESTART_PENDING       equ 01AFh       ; finish a UART key reply before reset
+RAM_SKIPPED           equ 01B0h       ; responding banks outside the verified prefix
 ; Monitor-only video work fits below IRQ test state, including during RAM test.
-; The mounted filename survives relocation for the OS status display.
-SD_FILENAME           equ 01AFh       ; 16 printable bytes + NUL
 UI_LINE               equ 01C0h       ; one 40-character menu row
 UI_ROWS               equ 01E8h       ; 25 pending row bits, low row first
 UI_PAGE               equ 01ECh
@@ -129,11 +129,10 @@ PAGE_IMAGES equ 9
 PAGE_SD_BUSY equ 10
 PAGE_SD_ERROR equ 11
 PAGE_DRIVE equ 12
-MENU_BOOT_INDEX equ 0
-MENU_DRIVE_B_INDEX equ 2
-MENU_DIAGNOSTICS_INDEX equ 3
-MENU_INFO_INDEX equ 4
-MENU_ITEMS equ MENU_INFO_INDEX + 1
+PAGE_EXIT equ 13
+MENU_DIAGNOSTICS_INDEX equ 3         ; follows drives A, B and C
+MENU_EXIT_INDEX equ 5
+MENU_ITEMS equ MENU_EXIT_INDEX + 1
 DIAG_ITEMS equ 2
 
 %include "uart/constants.inc"

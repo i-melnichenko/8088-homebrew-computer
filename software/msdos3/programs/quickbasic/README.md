@@ -10,13 +10,16 @@ BRUN45.EXE   BRUN45.LIB   QB.BI        QB.LIB
 QB.QLB       QB45QCK.HLP  QB45ENER.HLP QB45ADVR.HLP
 ```
 
-[Build and mount](../../README.md#programs-on-b) `qb45.img` with read/write access. It needs
-the Smart IO TFT.
+On the [system HDD](../../README.md#programs-on-c), enter `QB`. For floppy use,
+[build and mount](../../README.md#programs-on-b) `qb45.img` in B. QuickBASIC needs the
+Smart IO display and a writable disk to save or compile.
 
 ## Compile and run
 
+Enter `CD \QB45` on C or `B:` for the program floppy. Run the compiler from that
+directory so it uses the QuickBASIC linker and libraries.
+
 ```dos
-B:
 BUILD BUBBLE
 BUBBLE
 ```
@@ -42,7 +45,8 @@ Start `QB` or `QB BUBBLE.BAS`.
 | F10 twice, then Esc | Redraw a blank screen |
 | F1 | Help |
 
-`QB` loads `B:\QB.QLB` for `INTERRUPTX` unless you pass `/L`.
+`QB` loads `C:\QB45\QB.QLB` on the HDD or `B:\QB.QLB` on the floppy for `INTERRUPTX`
+unless you pass `/L`.
 
 ## Adaptation
 

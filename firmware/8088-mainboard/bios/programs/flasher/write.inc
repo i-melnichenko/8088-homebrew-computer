@@ -123,8 +123,7 @@ eeprom_write:
     mov al, 18
     jmp monitor_reply
 
-; Copied with the standalone RAM flasher. A cache of the last attempted block
-; fits after its code and is never referenced through the ROM segment.
+; Reset on each handoff. Only the retry metadata needs initial values.
 eeprom_next: dw 0
 eeprom_started: db 0
 eeprom_last_valid: db 0
@@ -133,4 +132,3 @@ eeprom_last_status: db 0
 eeprom_failed_at: dw 0
 eeprom_last_address: dw 0
 eeprom_last_length: dw 0
-eeprom_last_data: times 124 db 0
