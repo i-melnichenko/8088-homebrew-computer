@@ -156,13 +156,13 @@ ota_wait:
     jmp short .retry
 .normal:
     test dh, dh
-    jnz .restart                     ; back in the normal firmware
+    jnz restart                      ; back in the normal firmware
 .retry:
     dec byte [tries]
     jnz .next
     bios_uart_print err_link
     bios_uart_print line_end
-.restart:
+restart:
     cli
     jmp 0FFFFh:0000h
 

@@ -198,6 +198,7 @@ Wait for each tagged reply before advancing.
 | 7, 8, 9 | Write protected, write failure, CRC mismatch |
 | A, B, C | Image used by the other drive, settings failure, empty drive |
 | D, E | Clock synchronization pending, clock unavailable |
+| F | [New image](#new-images) unfinished, repeat the command |
 
 **List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes.
 
@@ -269,7 +270,7 @@ nor a video session. Sizes and states are decimal, strings are NUL-padded.
 | OUT after F6h | Direction | Payload before CRC |
 | --- | --- | --- |
 | 1Ch | Read | 64 bytes. State, SSID[33], IPv4 text[16], signal text[14] |
-| 1Dh | Write | 98 bytes. Action, SSID[33], password[64] |
+| 1Dh | Write | 98 bytes. Action, SSID[33], password[64], or a [new image](#new-images) |
 | 1Eh | Read | 409 bytes. Count followed by 12 records of SSID[33] and a locked flag (0 or 1) |
 | 1Fh | Read | 12 bytes. UTC time, date and BIOS ticks at the same instant |
 
@@ -295,6 +296,29 @@ when offline. Both statuses end the request without a data phase.
 
 During an [update](../firmware/smart-io-module/README.md#update-over-wi-fi) the module
 answers only F6 with 1C.
+
+### New images
+
+Command 1Dh with action 7 creates a blank image on the card:
+
+| Offset | Content |
+| --- | --- |
+| 0 | 7 |
+| 1 | Level |
+| 2 | Size in KB, 32 bits, low byte first |
+| 6 | Name[17] |
+| 23 | Reserved, 75 bytes |
+
+- **Sizes:** 360, 720 and 1440 for a floppy, 5120..262144 for `C.IMG`. The hard disk is cut
+  to whole cylinders of 16 heads and 63 sectors.
+- **Levels:** 1 starts, 32 is the full size, 33 gives the file its name. Send them in order
+  with the same size and name. Until then the file is `SMARTIO.TMP`. Lower levels make it
+  shorter, 0 removes it.
+- A request works for about two seconds. Status F asks for the same command again.
+- **Errors:** A the name is taken, B the card is full, C `C.IMG` is in more than 128
+  fragments, 6 wrong size, name or order.
+- A floppy is erased as a whole. On the hard disk only the partition table, boot sector,
+  FATs and root directory are written, free sectors keep what the card held.
 
 ## Bill of materials
 

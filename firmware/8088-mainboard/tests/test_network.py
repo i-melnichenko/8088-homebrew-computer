@@ -24,6 +24,11 @@ class NetworkBoard(CardBoard):
         self.failure = 0
         super().__init__(**options)
 
+    def submit(self, record):
+        """Status of a complete command."""
+        self.actions.append(record)
+        return 0
+
     def output(self, cpu, port, size, value, user):
         if port == 0xc0 and getattr(self, 'op', 0) in (12, 13, 14):
             if self.stage == 4 and 0x40 <= value <= 0x4f:
@@ -51,10 +56,9 @@ class NetworkBoard(CardBoard):
                     assert value == 0x51
                     crc = binascii.crc_hqx(b'\x57\x0f' + self.stream[:-2], 0xffff)
                     assert self.stream[-2:] == crc.to_bytes(2, 'little')
-                    self.actions.append(bytes(self.stream[:-2]))
                     self.stage = 0
                     self.next_cmd = 0x60
-                    reply = 0xd0
+                    reply = 0xd0 | self.submit(bytes(self.stream[:-2]))
                 else:
                     assert value >> 4 == 2 + self.index % 2
                     if self.index % 2:

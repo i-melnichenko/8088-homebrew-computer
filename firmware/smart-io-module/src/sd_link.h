@@ -10,7 +10,10 @@ constexpr unsigned blockSize = 512, sectors = 2880, maxImages = 16, nameSize = 1
 constexpr unsigned listSize = 1 + maxImages * nameSize;
 enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid,
                         Protected, WriteError, BadCRC, InUse, SaveError, NoDisk,
-                        ClockPending, NoClock };
+                        ClockPending, NoClock,
+                        // For a new image.
+                        NameTaken = InUse, CardFull = SaveError, Fragmented = NoDisk,
+                        Unfinished = 15 };
 enum Operation : uint8_t { Check = 0, List = 1, Mount = 2, Read = 3, Write = 4,
                            Configure = 5, ReadB = 6, WriteB = 7, PackedReadB = 8,
                            HardDisk = 9,
@@ -22,7 +25,21 @@ constexpr uint16_t driveBTag = 0x1000; // part of the write CRC, outside the 12-
 // drive number 2 and a 24-bit LBA.
 constexpr unsigned shortArgument = 3, longArgument = 7;
 constexpr uint32_t driveC = 0x2000000, lbaMask = 0xffffff;
+
+// A network command with this action works on a new image. It takes the file
+// to a level: 0 removes it, 32 is the full size, 33 gives it its name.
+// Unfinished asks for the same command again.
+constexpr uint8_t newImage = 7, fullLevel = 32;
+struct ImageCommand {
+    uint8_t action, level;
+    uint8_t kb[4];
+    char name[nameSize];
+    uint8_t reserved[sizeof(network::Command) - 6 - nameSize];
+};
+static_assert(sizeof(ImageCommand) == sizeof(network::Command), "both share one request");
+
 void begin();
+Result createImage(const ImageCommand &command);
 Result request(uint8_t op, uint16_t arg, uint8_t *buffer);
 Result hardDisk(uint8_t op, uint32_t lba, uint8_t *buffer);
 Result hardDiskParameters(uint8_t *buffer);
@@ -81,6 +98,11 @@ class Link {
     Result commit() {
         if (digits == longArgument) return hardDisk(op, arg & lbaMask, bytes);
         if (op != NetCommand) return request(op, arg, bytes);
+        if (bytes[0] == newImage) {
+            ImageCommand image;
+            memcpy(&image, bytes, sizeof image);
+            return createImage(image);
+        }
         network::Command command;
         memcpy(&command, bytes, sizeof command);
         if (!command.valid()) return Invalid;

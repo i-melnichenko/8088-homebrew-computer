@@ -6,6 +6,7 @@
 #include "diskio_impl.h"
 #include "spi_bus.h"
 #include "drives.h"
+#include "new_image.h"
 #include "nvs.h"
 
 namespace floppy {
@@ -287,6 +288,22 @@ struct {
     uint8_t mode;
 } hard;
 
+// Fails if the file is in too many pieces.
+bool mapFile(FIL &file, uint32_t sectors) {
+    const uint32_t begun = started, step = fs.csize;
+    hard.map.clear();
+    for (uint32_t at = 0; at < sectors; at += step) {
+        started = millis();
+        // One sector into a cluster selects it without reading any data. The
+        // BIOS gives up after five seconds.
+        if (started - begun >= 4000 ||
+            f_lseek(&file, FSIZE_t(at + 1) * blockSize) != FR_OK ||
+            !hard.map.add(fs.database + (file.clust - 2) * step, min(step, sectors - at)))
+            return false;
+    }
+    return true;
+}
+
 // The file stays closed: its clusters are fixed, and only the sectors of the
 // map are read or written.
 void openHardDisk() {
@@ -302,18 +319,8 @@ void openHardDisk() {
     hard.mode = Missing;
     static FIL file;
     if (f_open(&file, path, FA_READ) != FR_OK) return;
-    const uint32_t sectors = info.fsize / blockSize, step = fs.csize;
-    hard.map.clear();
-    const uint32_t begun = started;
-    bool mapped = true;
-    for (uint32_t at = 0; mapped && at < sectors; at += step) {
-        started = millis();
-        // One sector into a cluster selects it without reading any data. The
-        // BIOS gives up after five seconds.
-        mapped = started - begun < 4000 &&
-                 f_lseek(&file, FSIZE_t(at + 1) * blockSize) == FR_OK &&
-                 hard.map.add(fs.database + (file.clust - 2) * step, min(step, sectors - at));
-    }
+    const uint32_t sectors = info.fsize / blockSize;
+    const bool mapped = mapFile(file, sectors);
     f_close(&file);
     uint32_t first;
     static uint8_t mbr[blockSize];
@@ -323,6 +330,87 @@ void openHardDisk() {
         hard.mode = certain && !(info.fattrib & AM_RDO) ? ReadWrite : ReadOnly;
 }
 bool hardDiskReady() { return hard.mode == ReadOnly || hard.mode == ReadWrite; }
+
+// A new image grows under this name. What an interrupted one left behind is
+// removed before the next.
+constexpr char unfinishedName[] = "SMARTIO.TMP";
+struct {
+    FIL file;
+    NewImage content;
+    uint32_t kb;
+    char name[nameSize];
+    bool opened, old;
+
+    uint32_t size() const { return f_size(&file) / blockSize; }
+} fresh;
+
+// Follow the clusters up to this sector and allocate the missing ones.
+bool walk(FIL &file, uint32_t sector) {
+    uint32_t at = f_tell(&file) / blockSize;
+    if (at > sector) at = 0;
+    do {
+        started = millis();
+        at = min(at + 128 * fs.csize, sector);
+        if (f_lseek(&file, FSIZE_t(at) * blockSize) != FR_OK ||
+            f_tell(&file) != FSIZE_t(at) * blockSize) return false;
+    } while (at < sector);
+    return true;
+}
+
+// Every request leaves a file that matches its directory entry.
+Result resize(uint32_t target) {
+    FIL &file = fresh.file;
+    const uint32_t begun = millis(), step = 128 * fs.csize;
+    bool full = false;
+    while (!full && fresh.size() != target && millis() - begun < 2000) {
+        const uint32_t size = fresh.size();
+        started = millis();
+        if (size > target) {
+            // FatFs frees the clusters one by one, 256 MB can have 65,000.
+            const uint32_t part = 32 * step;
+            if (!walk(file, size - target > part ? size - part : target) ||
+                f_truncate(&file) != FR_OK) return WriteError;
+        } else if (size < fresh.content.written()) {
+            static uint8_t sector[blockSize];
+            UINT n = 0;
+            fresh.content.sector(size, sector);
+            if (f_write(&file, sector, blockSize, &n) != FR_OK) return WriteError;
+            full = n != blockSize;
+        } else {
+            full = !walk(file, min(size + step, target));
+            if (f_error(&file)) return WriteError;
+        }
+    }
+    started = millis();
+    if (f_sync(&file) != FR_OK) return WriteError;
+    return full ? CardFull : fresh.size() == target ? Ok : Unfinished;
+}
+
+Result startImage(const ImageCommand &c, const char *path, const char *unfinished) {
+    const uint32_t kb = tableWord(c.kb);
+    const NewImage content(kb);
+    const bool hardDisk = !strcasecmp(c.name, hardDiskName);
+    if (!content.sectors()) return Invalid;
+    if (hardDisk != content.hardDisk()) return hardDisk ? NameTaken : Invalid;
+    FILINFO info;
+    const FRESULT found = f_stat(path, &info);
+    if (found != FR_NO_FILE)
+        return found == FR_OK ? NameTaken : found == FR_INVALID_NAME ? Invalid : ReadError;
+    fresh.opened = false;
+    if (f_open(&fresh.file, unfinished, FA_OPEN_ALWAYS | FA_READ | FA_WRITE) != FR_OK) return WriteError;
+    fresh.opened = fresh.old = true;
+    fresh.content = content;
+    fresh.kb = kb;
+    memcpy(fresh.name, c.name, nameSize);
+    return Ok;
+}
+
+Result finishImage(const char *path, const char *unfinished) {
+    if (fresh.size() != fresh.content.sectors()) return Invalid;
+    if (fresh.content.hardDisk() && !mapFile(fresh.file, fresh.size())) return Fragmented;
+    fresh.opened = false;
+    return f_close(&fresh.file) == FR_OK && f_rename(unfinished, path) == FR_OK ? Ok : WriteError;
+}
 } // namespace
 
 void begin() {
@@ -346,6 +434,39 @@ Result hardDisk(uint8_t op, uint32_t lba, uint8_t *data) {
     if (op != Write) return readCard(0, data, sector, 1) == RES_OK ? Ok : ReadError;
     if (hard.mode != ReadWrite) return Protected;
     return writeCard(0, data, sector, 1) == RES_OK ? Ok : WriteError;
+}
+
+Result createImage(const ImageCommand &c) {
+    started = millis();
+    Selection name = {ReadWrite, {}};
+    memcpy(name.name, c.name, nameSize);
+    if (!name.valid() || c.level > fullLevel + 1) return Invalid;
+    Result status = volume();
+    if (status != Ok) return status;
+    char path[sizeof root + nameSize], unfinished[sizeof root + sizeof unfinishedName];
+    snprintf(path, sizeof path, "%s%s", root, c.name);
+    snprintf(unfinished, sizeof unfinished, "%s%s", root, unfinishedName);
+    if (!fresh.opened || fresh.kb != tableWord(c.kb) || strcasecmp(fresh.name, c.name)) {
+        if (c.level != 1) return c.level ? Invalid : Ok;
+        status = startImage(c, path, unfinished);
+        if (status != Ok) return status;
+    }
+    if (c.level > fullLevel) return finishImage(path, unfinished);
+    const uint32_t total = fresh.content.sectors();
+    if (fresh.old) {
+        status = resize(0);
+        fresh.old = status == Unfinished;
+        // The count is unknown if the card has none.
+        if (status == Ok && fs.free_clst < fs.n_fatent && fs.free_clst < total / fs.csize) return CardFull;
+    }
+    if (status == Ok) status = resize(c.level == fullLevel ? total : total / fullLevel * c.level);
+    if (status == Ok && !c.level) {
+        fresh.opened = false;
+        if (f_close(&fresh.file) != FR_OK || f_unlink(unfinished) != FR_OK) return WriteError;
+    }
+    // FatFs refuses a file after an error.
+    if (status == WriteError) fresh.opened = false;
+    return status;
 }
 
 Result request(uint8_t op, uint16_t arg, uint8_t *dst) {

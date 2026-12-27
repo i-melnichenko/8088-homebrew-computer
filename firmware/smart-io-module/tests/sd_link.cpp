@@ -70,6 +70,15 @@ Result hardDiskParameters(uint8_t *dst) {
     writeParameters(dst, {1024, 16, 63}, 2);
     return Ok;
 }
+
+static unsigned imageRequests;
+static ImageCommand lastImage;
+static Result imageResult;
+Result createImage(const ImageCommand &command) {
+    ++imageRequests;
+    lastImage = command;
+    return imageResult;
+}
 }
 
 int main() {
@@ -332,6 +341,18 @@ int main() {
     strcpy(command.profile.password, "testpass");
     assert(action(0) == 0xd0 && submitted == 2);
     assert(!memcmp(&lastCommand, &command, sizeof command));
+
+    // A new image has its own record in the same request. Every status reaches
+    // the host with bit 7 set.
+    ImageCommand image = {newImage, 32, {0, 0, 4}, "C.IMG", {}};
+    memcpy(&command, &image, sizeof command);
+    assert(action(1) == (0xd0 | BadCRC) && !imageRequests);
+    for (Result result : {Ok, NameTaken, Unfinished}) {
+        imageResult = result;
+        assert(action(0) == (0xd0 | result) && !link.active());
+        assert(!memcmp(&lastImage, &image, sizeof image));
+    }
+    assert(imageRequests == 3 && submitted == 2);
 
     // The updater accepts only a status read. Freeze its snapshot for
     // the whole response even if the HTTP upload starts mid-transfer.

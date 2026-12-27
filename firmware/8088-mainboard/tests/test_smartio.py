@@ -6,6 +6,7 @@ from test_dos_drives import double_density, file_bytes
 from test_msdos3 import IMAGE, VERSION
 from test_network import NetworkBoard, status
 from test_sd_boot import KeyboardIRQ, UTC_CLOCK, pc
+from test_smart_keyboard import key_record
 
 ENTER, ESC, UP, DOWN = 13, 27, 5, 6
 HOME = status(3, b'Home Wi-Fi', b'192.168.4.20', b'-50 dBm')
@@ -20,10 +21,14 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
     """A card with several images for B and a module that can restart."""
     def __init__(self, **options):
         self.disks = {}
+        self.hard_names = []
         self.coming = deque()        # statuses to report before the lasting one
         self.lasting = status()
         self.updater = False
         self.strays = []
+        self.levels = []             # of a new image, as requested
+        self.level = 0
+        self.new_statuses = {}       # level -> statuses before it succeeds
         super().__init__(**options)
 
     @property
@@ -33,6 +38,29 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
     @network.setter
     def network(self, value):
         self.lasting = value
+
+    def submit(self, record):
+        if record[0] != 7:
+            return super().submit(record)
+        level, kb, name = record[1], int.from_bytes(record[2:6], 'little'), record[6:23].rstrip(b'\0')
+        self.levels.append(level)
+        assert not any(record[23:])
+        if (kb not in (360, 720, 1440) and not 5120 <= kb <= 262144) or not name[0] or b':' in name:
+            return 6
+        if self.new_statuses.get(level):
+            return self.new_statuses[level].pop(0)
+        if level == 1 and name in self.names + self.hard_names:
+            return 10
+        assert level <= self.level + 1, (level, self.level)
+        self.level, self.new = level, (kb, name)
+        if level == 33:
+            self.level = 0
+            if name == b'C.IMG':
+                self.hard_names.append(name)
+            else:
+                self.names.insert(1, name)       # the card is not sorted
+                self.disks[name] = double_density(kb)
+        return 0
 
     def configure(self):
         before = self.saved[1][1]
@@ -222,11 +250,144 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.assertEqual(b.cpu.mem_read(0x449, 2), b'\x03\x50')  # 80x25 again
         self.assertIn(VERSION, b.command('VER', PROMPT))
 
+    def test_menu_creates_a_floppy(self):
+        b = self.boot()
+        self.menu(b)
+        page = self.press(b, DOWN)
+        self.assertTrue(page[4].startswith(' ► New image'))
+        self.assertEqual(self.right(page, (2,)), ['Empty disk images'])
+        page = self.press(b, ENTER)
+        self.assertEqual(page[0], ' NEW IMAGE')
+        self.assertEqual([page[r][3:19].rstrip() for r in range(2, 20, 2)],
+                         ['Floppy 360 KB', 'Floppy 720 KB', 'Floppy 1.44 MB', 'Hard disk 10 MB',
+                          'Hard disk 20 MB', 'Hard disk 32 MB', 'Hard disk 64 MB',
+                          'Hard disk 128 MB', 'Hard disk 256 MB'])
+        self.assertEqual(self.right(page, (2, 3)), ['Formatted floppy', 'For drive A or B.'])
+        page = self.press(b, DOWN, ENTER)
+        self.assertEqual(page[0], ' NEW IMAGE: NAME')
+        self.assertEqual(page[3], ' Floppy 720 KB')
+        self.press(b, ENTER)                 # it needs a name
+        self.assertFalse(b.levels)
+        page = self.press(b, *b'new disk 1234567', 8, 8, 8, 8)
+        self.assertEqual(page[6], '  NEW DISK_')
+        self.assertEqual(page[24], ' Enter Create' + ' '*16 + 'Esc Cancel')
+        b.new_statuses = {7: [15, 15]}       # the module needs more time
+        page = self.press(b, ENTER, wait=9000000)
+        self.assertEqual(b.levels, [*range(1, 8), 7, *range(7, 34)])
+        self.assertEqual(b.new, (720, b'NEW DISK.IMG'))
+        self.assertEqual(page[0], ' DRIVE B: SELECT IMAGE')
+        self.assertEqual(page[3], ' ► NEW DISK.IMG')
+        page = self.press(b, ENTER)
+        self.assertEqual(self.right(page, (3, 6)), ['NEW DISK.IMG', 'Read / write'])
+        self.press(b, ESC)
+        b.type_keys([ESC])
+        b.run_until(b'A>')
+        self.assertIn(b'1 File(s) copied', b.command('COPY HELLO.TXT B:', PROMPT))
+        self.assertEqual(len(b.image_b), 737280)
+
+    def test_menu_creates_a_hard_disk(self):
+        b = self.boot()
+        self.menu(b)
+        self.press(b, DOWN, ENTER)
+        page = self.press(b, UP)
+        self.assertEqual(self.right(page, (2, 3)), ['Formatted disk C', 'Stored as C.IMG.'])
+        page = self.press(b, ENTER, wait=9000000)
+        self.assertEqual((b.levels, b.new), ([*range(1, 34)], (262144, b'C.IMG')))
+        self.assertEqual(page[0], ' RESTART?')
+        self.assertEqual(b.colors[:40], b'\x4f'*40)
+        self.assertTrue(page[2].startswith(' ► Cancel'))
+        self.assertEqual(self.right(page, (2, 4)), ['C.IMG is ready', 'after a restart.'])
+        page = self.press(b, ENTER)
+        self.assertEqual(page[0], ' SMART IO')
+        page = self.press(b, ENTER, ENTER, wait=2000000)
+        self.assertEqual(page[0], ' NEW IMAGE' + ' '*24 + 'ERROR')
+        self.assertEqual(self.right(page, (2, 4, 5)),
+                         ['C.IMG exists', 'What to do:', 'Rename it on a PC'])
+        self.assertEqual(b.levels[33:], [1, 0])
+        b.hard_names.clear()
+        self.press(b, ENTER, wait=9000000)
+        b.tx.clear()
+        b.type_keys([DOWN, ENTER])
+        b.run_until(b'8088 ROM monitor ready')
+        b.advance(300000)
+        self.assertEqual(b.hard_queries, 2)  # the BIOS looks for C again
+
+    def test_menu_cancels_a_new_image(self):
+        b = self.boot()
+        self.menu(b)
+        self.press(b, DOWN, ENTER, DOWN, DOWN, ENTER, *b'work', wait=2000000)
+        b.type_keys([ENTER])
+        for _ in range(100):
+            b.advance(50000)
+            if b.levels[-1:] == [9]:
+                break
+        page = b.tft()
+        self.assertEqual(page[0], ' NEW IMAGE' + ' '*25 + 'BUSY')
+        self.assertEqual(page[3], ' Floppy 1.44 MB')
+        self.assertEqual(page[6], ' WORK.IMG')
+        self.assertRegex(page[9], '^ █{7,9}░{23,25} +2[1-8]%$')
+        self.assertEqual(page[24], ' '*29 + 'Esc Cancel')
+        page = self.press(b, *b'x', ESC, wait=9000000)
+        top = max(b.levels)
+        self.assertLess(top, 20)
+        self.assertEqual(b.levels, [*range(1, top + 1), *range(top - 1, -1, -1)])
+        self.assertEqual(page[0], ' NEW IMAGE')
+        self.assertNotIn(b'WORK.IMG', b.names)
+        b.levels.clear()                     # the next attempt runs into a full card
+        b.new_statuses = {3: [11]}
+        page = self.press(b, ENTER, *b'work', ENTER, wait=3000000)
+        self.assertEqual(b.levels, [1, 2, 3, 2, 1, 0])
+        self.assertEqual(self.right(page, (2, 5)), ['Card is full', 'Delete some files'])
+        b.names = [b'%d.IMG' % n for n in range(16)]
+        page = self.press(b, ENTER, *b'work', ENTER, wait=3000000)
+        self.assertEqual(self.right(page, (2, 5)), ['Too many images', 'The list holds 16'])
+        self.assertEqual(len(b.levels), 6)
+        b.names = [b'MSDOS331.IMG']
+        page = self.press(b, ENTER, *b'a:b', ENTER, wait=3000000)
+        self.assertEqual(self.right(page, (2, 5)), ['Invalid name', 'Use A-Z and 0-9'])
+        # Nothing of the name may reach the next network command.
+        b.network = status(1)
+        self.press(b, ESC, DOWN, ENTER, ENTER, wait=2000000)
+        self.assertEqual(b.actions, [action(1)])
+
+    def test_new_image_commands(self):
+        b = self.boot()
+        out = self.run_command(b, 'SMARTIO NEW work 360')
+        self.assertIn(b'\rCreating WORK.IMG:   0%\rCreating WORK.IMG:   3%', out)
+        self.assertIn(b' 96%\rCreating WORK.IMG: 100%\r\nReady. To use it enter SMARTIO B WORK.IMG\r\n', out)
+        self.assertEqual(b.new, (360, b'WORK.IMG'))
+        self.assertIn(b'WORK.IMG', self.run_command(b, 'SMARTIO B WORK.IMG'))
+        self.assertIn(b'File not found', b.command('DIR B:', PROMPT))
+        out = self.run_command(b, 'SMARTIO NEW Work.img 1440', code=1)
+        self.assertIn(b'Name is taken\r\nUse another name\r\n', out)
+        self.assertIn(b'Enter REBOOT to use drive C', self.run_command(b, 'SMARTIO NEW C 40'))
+        self.assertEqual(b.new, (40960, b'C.IMG'))
+        b.levels.clear()
+        for bad in ('', ' WORK.IMG', ' 360', ' W.IMG 1.44', ' W.IMG 65536', ' W.IMG 720 /R',
+                    ' ABCDEFGHIJKLM 360', ' ABCDEFGHIJKLM.IMG 360'):
+            with self.subTest(command=bad):
+                self.assertIn(b'SMARTIO STATUS', self.run_command(b, 'SMARTIO NEW' + bad, code=1))
+        self.assertFalse(b.levels)
+        for bad in ('C.IMG 257', 'C.IMG 4', 'C.IMG 65535', 'W.IMG 361', 'C: 32'):
+            with self.subTest(command=bad):
+                self.assertIn(b'SMARTIO STATUS', self.run_command(b, 'SMARTIO NEW ' + bad, code=1))
+        self.assertEqual(b.levels, [1, 0] * 5)
+        b.levels.clear()
+        b.tx.clear()
+        b.type_keys(b'SMARTIO NEW ABCDEFGHIJKL 720\r')
+        b.run_until(b' 12%')
+        b.type_keys(key_record(0x2e03))      # Ctrl+C
+        b.run_until(PROMPT, 220)
+        self.assertIn(b'\r\nCancelled\r\n', b.tx)
+        self.assertEqual((b.levels[-1], b.new), (0, (720, b'ABCDEFGHIJKL.IMG')))
+        self.assertLess(max(b.levels), 33)
+        self.assertIn(VERSION, b.command('VER', PROMPT))
+
     def test_menu_scans_and_joins(self):
         b = self.boot()
         self.menu(b)
         b.network = HOME
-        page = self.press(b, DOWN, wait=1500000)
+        page = self.press(b, DOWN, DOWN, wait=1500000)
         self.assertEqual(self.right(page, (3, 6, 10, 13)),
                          ['Connected', 'Home Wi-Fi', '192.168.4.20', '-50 dBm'])
         b.networks = [(b'Guest', 0), (b'Z'*32, 1), (b'Bad\x07\xc3', 1)]
@@ -267,7 +428,7 @@ class SmartIOUtilityTest(unittest.TestCase):
     def test_menu_other_network_forget_and_cancel(self):
         b = self.boot()
         self.menu(b)
-        self.press(b, DOWN, ENTER)
+        self.press(b, DOWN, DOWN, ENTER)
         page = self.press(b, UP, ENTER)
         self.assertEqual(page[0], ' WI-FI: NETWORK NAME')
         self.press(b, *b'My Netz', 8)

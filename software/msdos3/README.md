@@ -48,17 +48,19 @@ tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
 
 ## Hard disk C
 
-1. Create a blank image and copy it to the root of the card as `C.IMG`:
+1. Boot DOS from A and enter `SMARTIO NEW C.IMG 32` for a disk of 32 MB, or choose
+   **New image** in the `SMARTIO` menu. The disk is already partitioned and formatted.
+2. Restart with `REBOOT` and boot from A again. DOS now has drive C.
+3. Enter `SYS C:`, then `COPY A:*.* C:` for `COMMAND.COM` and the DOS tools.
+4. To start from C, choose **Drive A → Eject** in the BIOS menu, then **Boot**.
 
-   ```sh
-   make -C firmware/8088-mainboard hard-disk HARD_DISK_MB=32
-   ```
+Sizes go from 5 to 256 MB. DOS does not start from a larger disk. For files only, up to
+504 MB, create the image on the host, copy it to the root of the card as `C.IMG` and run
+`FDISK` and `FORMAT C:`:
 
-2. Boot DOS from A and run `FDISK`. Press Enter at each question to create one partition
-   of the whole disk. `FDISK` then restarts the computer.
-3. Enter `FORMAT C: /S`.
-4. Copy the DOS tools with `COPY A:*.* C:`.
-5. To start from C, choose **Drive A → Eject** in the BIOS menu, then **Boot**.
+```sh
+make -C firmware/8088-mainboard hard-disk HARD_DISK_MB=504
+```
 
 With a disk in A the computer starts from A. While DOS runs from C, drive A stays empty, B can be
 changed with `SMARTIO`. `FDISK` warns that other DOS versions may not read a partition above 32 MB.
@@ -80,10 +82,10 @@ Before replacing a writable image, [back it up](../README.md#private-files).
 
 ## Smart IO utility
 
-`SMARTIO` changes drive B, sets up Wi-Fi, sets the DOS clock and updates the module. Without arguments it
-opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
+`SMARTIO` changes drive B, creates disk images, sets up Wi-Fi, sets the DOS clock and updates
+the module. Without arguments it opens a menu. A failed command sets ERRORLEVEL 1.
 
-![SMARTIO on the emulated Smart IO TFT: main menu, image list, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
+![SMARTIO menu: main page, image list, new image, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
 
 | Command | Action |
 | --- | --- |
@@ -92,6 +94,8 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 | `SMARTIO LIST` | List images on the card |
 | `SMARTIO B DATA.IMG` | Put an image in B, `/R` for read only |
 | `SMARTIO B /R`, `/W`, `/E` | Read only, read/write, eject |
+| `SMARTIO NEW GAMES.IMG 720` | Create a formatted floppy image of 360, 720 or 1440 KB on the card |
+| `SMARTIO NEW C.IMG 32` | Create [hard disk C](#hard-disk-c) of 5 to 256 MB |
 | `SMARTIO WIFI SCAN` | List networks, `key` marks a password |
 | `SMARTIO WIFI JOIN network` | Ask for the password, connect and save |
 | `SMARTIO WIFI ON`, `OFF`, `FORGET` | Connect to the saved network, disconnect, erase it |
@@ -100,6 +104,8 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 - Close files on B before a change. Keep a BAT file that changes B on A.
 - Change drive A in the BIOS menu.
 - Select names with a space in the menu.
+- A new image never replaces a file. Its name has up to 12 characters before `.IMG`.
+  Esc in the menu or Ctrl+C stops and removes it.
 
 ### Date and time
 

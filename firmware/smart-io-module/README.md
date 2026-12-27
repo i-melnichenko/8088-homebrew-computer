@@ -62,6 +62,9 @@ programs can show zero.
    A file can be in only one drive.
 4. Press Esc and choose **Boot**.
 
+[SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS creates blank floppy images
+and hard disk C on the card. `SMARTIO.TMP` is an unfinished one, the next new image replaces it.
+
 A and B can hold different sizes. The drive page shows the [capacity](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
 Keep original images at their exact size and use a copy or select **Read only**.
 
@@ -76,9 +79,10 @@ menu. **Boot** starts it when drive A is empty and shows it below drive A.
 
 - Any size up to 504 MB. Of a larger file the first 504 MB are used. A file the size of a
   floppy image is not a hard disk.
-- `make -C firmware/8088-mainboard hard-disk` creates a blank one of 32 MB.
-  [Set it up](../../software/msdos3/README.md#hard-disk-c) with `FDISK` and `FORMAT`.
-- Copy it to a card with enough free space in one piece. With more than 128 fragments the menu
+- [SMARTIO](../../software/msdos3/README.md#hard-disk-c) creates a formatted one of up to
+  256 MB. `make -C firmware/8088-mainboard hard-disk` creates an empty file on the host for
+  `FDISK` and `FORMAT`.
+- Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
   shows **Unavailable**. Copy the file again to an empty card.
 - The FAT read-only attribute protects it. It is also read-only if its partition table does
   not show how many [heads and sectors](../8088-mainboard/docs/bios-api.md#hard-disk-c) the disk has.

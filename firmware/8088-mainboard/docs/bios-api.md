@@ -447,7 +447,7 @@ access port C0h themselves.
 | 01h | Read 273 bytes | Image count and 16 names of 17 bytes |
 | 05h | Read 36 bytes | Mode and name of A, then B. BX=0 only reads them |
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
-| 0Dh | Write 98 bytes | Wi-Fi or OTA command |
+| 0Dh | Write 98 bytes | Wi-Fi, OTA or new image command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
 | 0Fh | Read 12 bytes | UTC time, date and ticks from one sample. Leaves BIOS ticks unchanged |
 
@@ -455,9 +455,10 @@ access port C0h themselves.
   list, 0120h read-only, 0130h read/write, 0140h ejects. Flush buffers and close files
   on B first. Changes to A return 86h.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
-  [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols. Erase the
-  password in your buffer after the call.
-- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Eh, 80h for
+  [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols and
+  [new images](../../../docs/smart-io-module.md#new-images). Erase the password in your
+  buffer after the call.
+- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Fh, 80h for
   no valid answer or 86h for an invalid call. After 80h read the state again, the change
   may have been applied.
 

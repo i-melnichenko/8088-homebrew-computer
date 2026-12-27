@@ -1,4 +1,4 @@
-; SMARTIO.COM for MS-DOS 3: drive B, Wi-Fi, UTC clock and updates of the Smart IO
+; SMARTIO.COM for MS-DOS 3: drive B, new images, Wi-Fi, UTC clock and updates of the Smart IO
 ; module while DOS is running. No arguments open the menu, usage is below.
 ; Every request goes through INT 60h, port C0h belongs to the BIOS.
 BITS 16
@@ -36,6 +36,8 @@ bad_usage:
 ; AH=module status.
 smart_fail:
     call smart_error
+; SI=message, DI=advice or 0.
+fail_advice:
     test di, di
     jz fail
     call puts_line
@@ -674,12 +676,13 @@ print_net:
     jmp puts_line
 
 %include "smart.inc"
+%include "new.inc"
 %include "screen.inc"
 %include "menu.inc"
 
 commands:
     dw name_status, cmd_status, name_list, cmd_list
-    dw name_time, cmd_time
+    dw name_time, cmd_time, name_new, cmd_new
     dw name_b, cmd_drive, name_b_colon, cmd_drive
     dw name_wifi, cmd_wifi, name_ota, cmd_ota, name_help, cmd_help, 0
 wifi_commands:
@@ -688,6 +691,7 @@ wifi_commands:
 name_status:  db 'STATUS',0
 name_time:    db 'TIME',0
 name_list:    db 'LIST',0
+name_new:     db 'NEW',0
 name_b:       db 'B',0
 name_b_colon: db 'B:',0
 name_wifi:    db 'WIFI',0
@@ -700,13 +704,15 @@ name_join:    db 'JOIN',0
 name_forget:  db 'FORGET',0
 
 usage:
-    db 'Drive B, Wi-Fi and updates of the Smart IO module.',13,10,13,10
+    db 'Drive B, new images, Wi-Fi and updates of the Smart IO module.',13,10,13,10
     db 'SMARTIO                     Open the menu',13,10
     db 'SMARTIO STATUS              Show drives and Wi-Fi',13,10
     db 'SMARTIO TIME                Set DOS date and time from Smart IO (UTC)',13,10
     db 'SMARTIO LIST                List images on the microSD card',13,10
     db 'SMARTIO B name.IMG [/R]     Put an image in drive B, /R read only',13,10
     db 'SMARTIO B /R | /W | /E      Read only, read/write or eject',13,10
+    db 'SMARTIO NEW name.IMG size   Create a floppy image of 360, 720 or 1440 KB',13,10
+    db 'SMARTIO NEW C.IMG size      Create hard disk C of 5 to 256 MB',13,10
     db 'SMARTIO WIFI SCAN           List networks',13,10
     db 'SMARTIO WIFI JOIN network   Ask for the password, connect and save',13,10
     db 'SMARTIO WIFI ON | OFF       Connect to the saved network, disconnect',13,10
@@ -734,7 +740,6 @@ connected_to:   db ' to ',0
 section .bss
 ; Zero-filled by neither NASM nor DOS. Initialize before the first use.
 word_text: resb WORD_MAX + 1
-name:      resb WORD_MAX + 1
 tries:     resb 1
 images:    resb 1 + 16 * NAME_SIZE
 drives:    resb 2 * DRIVE_SIZE
