@@ -258,7 +258,7 @@ pc_lcd_status:
     call pc_boot_source
     jnz .hard_disk
     mov si, pc_lcd_sd
-    cmp byte [es:PC_WRITABLE], 1
+    cmp byte [es:SD_DRIVES], SD_RW
     jne .sd_mode
     mov si, pc_lcd_sd_writable
     jmp short .sd_mode
@@ -288,15 +288,13 @@ pc_lcd_status:
     jmp short .done
 .filename:
     call pc_boot_source
+    mov si, SD_DRIVES + 1
     jz .image
-    mov si, pc_lcd_hd_name
-    call lcd_write_line
-    jmp short .done
+    mov si, HD_MODE + 1
 .image:
     push ds
-    push es
-    pop ds
-    mov si, SD_FILENAME
+    LOAD_BANK dx
+    mov ds, dx
     call lcd_write_line
     pop ds
 .done:
@@ -309,7 +307,6 @@ pc_lcd_sd: db 'MICROSD A: READ ONLY', 0
 pc_lcd_sd_writable: db 'MICROSD A: READ/WR', 0
 pc_lcd_hd: db 'MICROSD C: READ ONLY', 0
 pc_lcd_hd_writable: db 'MICROSD C: READ/WR', 0
-pc_lcd_hd_name: db 'C.IMG', 0
 pc_lcd_disk_readonly: db 'DISK A: READ ONLY', 0
 pc_lcd_disk_writable: db 'DISK A: READ/WRITE', 0
 pc_lcd_blank: db 0

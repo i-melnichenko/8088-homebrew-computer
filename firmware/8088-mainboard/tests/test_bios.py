@@ -645,7 +645,7 @@ class MonitorV2Test(unittest.TestCase):
                 status = board.screen()
                 self.assertEqual(status[1].strip(), f'RAM: {mask.bit_count() * 128} KiB')
                 board.lcd_operations = []
-                for key in (1, 3, 2, 2, 2, 2, 3, 3, 3, 4):  # Info, RAM test, blind Enter, Esc
+                for key in (1, 1, 3, 2, 2, 2, 2, 2, 3, 3, 3, 4):  # Info, RAM test, blind Enter, Esc
                     board.key(key)
                     self.assertEqual(board.screen(), status)
                 self.assertEqual(board.transact(RAM_TEST, b'\0')[1], 0)
@@ -669,7 +669,8 @@ class MonitorV2Test(unittest.TestCase):
                 flags = int(re.search(r';IRQ (\d+)', summary)[1])
                 mask = int(re.search(r';RAM mask ([0-9A-F]+)', summary)[1], 16)
                 work = int(re.search(r';work (\d)', summary)[1])
-                board.key(1)  # wrap to Info
+                board.key(1)  # wrap to Exit & restart
+                board.key(1)  # Info
                 board.advance(500000)
                 page = board.tft()
                 self.assertNotIn('LCD', ''.join(page))

@@ -21,7 +21,6 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
     """A card with several images for B and a module that can restart."""
     def __init__(self, **options):
         self.disks = {}
-        self.hard_names = []
         self.coming = deque()        # statuses to report before the lasting one
         self.lasting = status()
         self.updater = False
@@ -49,26 +48,26 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
             return 6
         if self.new_statuses.get(level):
             return self.new_statuses[level].pop(0)
-        if level == 1 and name in self.names + self.hard_names:
+        if level == 1 and name in [*self.names, *self.hard_disks]:
             return 10
         assert level <= self.level + 1, (level, self.level)
         self.level, self.new = level, (kb, name)
         if level == 33:
             self.level = 0
-            if name == b'C.IMG':
-                self.hard_names.append(name)
+            if kb >= 5120:
+                self.hard_disks[name] = bytearray(5120 * 1024)  # enough here
             else:
                 self.names.insert(1, name)       # the card is not sorted
                 self.disks[name] = double_density(kb)
         return 0
 
     def configure(self):
-        before = self.saved[1][1]
+        before = [name for _, name in self.saved]
         result = super().configure()
-        after = self.saved[1][1]
-        if after != before:
-            self.disks[before] = bytes(self.image_b)
-            self.image_b[:] = self.disks.get(after, bytes(1474560))
+        for image, old, (_, new) in zip((self.image, self.image_b), before, self.saved):
+            if new != old:
+                self.disks[old] = bytes(image)
+                image[:] = self.disks.get(new, bytes(1474560))
         return result
 
     def output(self, cpu, port, size, value, user):
@@ -84,9 +83,9 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
 
 @unittest.skipUnless(IMAGE.exists(), 'build MS-DOS 3.31 with make msdos3')
 class SmartIOUtilityTest(unittest.TestCase):
-    def boot(self, b=(2, b'TEST.IMG')):
+    def boot(self, b=(2, b'TEST.IMG'), **options):
         system = IMAGE.read_bytes()
-        board = ModuleBoard(image=system, saved=[(1, b'OLD.IMG'), b])
+        board = ModuleBoard(image=system, saved=[(1, b'OLD.IMG'), b], **options)
         for name in (b'TEST.IMG', b'ABC.IMG'):
             files = [(name.decode()[:-4] + '.TXT', name + b'\r\n')]
             board.disks[name] = pc.image_builder.build_fat12(system[:512], files)
@@ -138,7 +137,7 @@ class SmartIOUtilityTest(unittest.TestCase):
         b.network = HOME
         out = self.run_command(b, 'SMARTIO STATUS')
         self.assertIn(b'A: OLD.IMG           Read only\r\n', out)
-        self.assertIn(b'B: TEST.IMG          Read / write\r\n', out)
+        self.assertIn(b'B: TEST.IMG          Read / write\r\nC: -\r\n', out)
         self.assertIn(b'Wi-Fi: Connected to Home Wi-Fi, 192.168.4.20, -50 dBm\r\n', out)
         out = self.run_command(b, 'smartio list')
         self.assertIn(b'OLD.IMG           drive A\r\n', out)
@@ -163,12 +162,52 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.assertEqual(b.saved[1], (2, b'ABC.IMG'))
         self.assertIn(b'No such image', self.run_command(b, 'SMARTIO B NONE.IMG', code=1))
         out = self.run_command(b, 'SMARTIO B OLD.IMG', code=1)
-        self.assertIn(b'Image is in use\r\nDrive A holds it', out)
+        self.assertIn(b'Image is in use\r\nOther drive has it', out)
         self.assertEqual(b.saved[1], (2, b'ABC.IMG'))
         self.assertIn(b'B: -', self.run_command(b, 'SMARTIO B /E'))
         self.assertEqual(b.saved, [(1, b'OLD.IMG'), (0, b'')])
         b.error = 1
         self.assertIn(b'SD card not ready', self.run_command(b, 'SMARTIO LIST', code=1))
+
+    def test_drive_a_changes_under_dos(self):
+        b = self.boot()
+        old = bytes(b.image)
+        self.assertIn(b'A: ABC.IMG           Read / write', self.run_command(b, 'SMARTIO A ABC.IMG'))
+        self.assertEqual(b.saved, [(2, b'ABC.IMG'), (2, b'TEST.IMG')])
+        out = b.command('DIR A:', PROMPT)    # COMMAND.COM is still in memory
+        self.assertIn(b'ABC      TXT', out)
+        self.assertNotIn(b'COMMAND', out)
+        self.assertIn(b'1 File(s) copied', b.command('COPY B:TEST.TXT A:', PROMPT))
+        self.assertEqual(file_bytes(b.image, b'TEST    TXT'), b'TEST.IMG\r\n')
+        self.assertEqual(b.disks[b'OLD.IMG'], old)
+        self.assertFalse(b.absent_accesses)
+
+    def test_drive_a_access_and_errors(self):
+        b = self.boot()
+        self.assertIn(b'A: OLD.IMG           Read / write', self.run_command(b, 'SMARTIO A /W'))
+        self.assertIn(b'1 File(s) copied', b.command('COPY B:TEST.TXT A:', PROMPT))
+        self.assertIn(b'Read only', self.run_command(b, 'SMARTIO A: /R'))
+        b.command('DEL A:TEST.TXT', b'Abort, Retry, Fail?')
+        b.command('A', PROMPT)
+        self.assertEqual(file_bytes(b.image, b'TEST    TXT'), b'TEST.IMG\r\n')
+        self.assertIn(b'Image is in use', self.run_command(b, 'SMARTIO A TEST.IMG', code=1))
+        self.assertEqual(b.saved, [(1, b'OLD.IMG'), (2, b'TEST.IMG')])
+
+    def test_drive_c_is_query_only(self):
+        b = self.boot(hard=bytes(5 << 20), hard_mode=1)
+        b.hard_disks[b'WORK.IMG'] = bytearray(5 << 20)
+        out = self.run_command(b, 'SMARTIO LIST')
+        self.assertIn(b'ABC.IMG           \r\n', out)
+        self.assertIn(b'\r\nC.IMG             drive C\r\nWORK.IMG          hard disk\r\n', out)
+        self.assertIn(b'C: C.IMG             Read only\r\n', self.run_command(b, 'SMARTIO STATUS'))
+        self.assertIn(b'No such image', self.run_command(b, 'SMARTIO B WORK.IMG', code=1))
+        b.requests.clear()
+        for args in ('C', 'C: WORK.IMG', 'C /R', 'C /W', 'C: /E'):
+            self.assertIn(b'Set drive C in BIOS Setup', self.run_command(b, 'SMARTIO ' + args, code=1))
+        self.assertFalse(any(op == 5 for op, _ in b.requests))
+        self.assertEqual((b.hard_name, b.hard_mode), (b'C.IMG', 1))
+        b.names.clear()                      # only hard disks on the card
+        self.assertIn(b'WORK.IMG', self.run_command(b, 'SMARTIO LIST'))
 
     def test_dos_follows_the_disk_in_b(self):
         b = self.boot()
@@ -219,10 +258,15 @@ class SmartIOUtilityTest(unittest.TestCase):
         b = self.boot()
         page = self.menu(b)
         self.assertEqual(page[0], ' SMART IO')
-        self.assertTrue(page[2].startswith(' ► Drive B'))
+        self.assertEqual([page[r][:19].rstrip() for r in range(2, 12, 2)],
+                         [' ► Drive A', '   Drive B', '   New image', '   Wi-Fi',
+                          '   OTA update'])
+        self.assertEqual(self.right(page, (2, 3, 5, 6)),
+                         ['Image', 'OLD.IMG', 'Access', 'Read only'])
+        self.assertEqual(page[24], ' Enter Open' + ' '*20 + 'Esc Exit')
+        page = self.press(b, DOWN)
         self.assertEqual(self.right(page, (2, 3, 5, 6)),
                          ['Image', 'TEST.IMG', 'Access', 'Read / write'])
-        self.assertEqual(page[24], ' Enter Open' + ' '*20 + 'Esc Exit')
         self.press(b, ENTER)
         page = self.press(b, ENTER)
         self.assertEqual(page[0], ' DRIVE B: SELECT IMAGE')
@@ -232,7 +276,7 @@ class SmartIOUtilityTest(unittest.TestCase):
         page = self.press(b, UP, ENTER)      # the image in A stays there
         self.assertEqual(page[0], ' DRIVE B' + ' '*26 + 'ERROR')
         self.assertEqual(self.right(page, (2, 4, 5)),
-                         ['Image is in use', 'What to do:', 'Drive A holds it'])
+                         ['Image is in use', 'What to do:', 'Other drive has it'])
         self.assertEqual(b.colors[2*40+21], 0x74)
         self.press(b, ENTER)
         page = self.press(b, DOWN, ENTER)
@@ -253,8 +297,8 @@ class SmartIOUtilityTest(unittest.TestCase):
     def test_menu_creates_a_floppy(self):
         b = self.boot()
         self.menu(b)
-        page = self.press(b, DOWN)
-        self.assertTrue(page[4].startswith(' ► New image'))
+        page = self.press(b, DOWN, DOWN)
+        self.assertTrue(page[6].startswith(' ► New image'))
         self.assertEqual(self.right(page, (2,)), ['Empty disk images'])
         page = self.press(b, ENTER)
         self.assertEqual(page[0], ' NEW IMAGE')
@@ -287,35 +331,55 @@ class SmartIOUtilityTest(unittest.TestCase):
 
     def test_menu_creates_a_hard_disk(self):
         b = self.boot()
+        queries = b.hard_queries
         self.menu(b)
-        self.press(b, DOWN, ENTER)
+        self.press(b, DOWN, DOWN, ENTER)
         page = self.press(b, UP)
-        self.assertEqual(self.right(page, (2, 3)), ['Formatted disk C', 'Stored as C.IMG.'])
+        self.assertEqual(self.right(page, (2, 3)), ['Formatted disk', 'For drive C.'])
+        page = self.press(b, ENTER, *b'games')
+        self.assertEqual((page[0], page[3]), (' NEW IMAGE: NAME', ' Hard disk 256 MB'))
         page = self.press(b, ENTER, wait=9000000)
-        self.assertEqual((b.levels, b.new), ([*range(1, 34)], (262144, b'C.IMG')))
-        self.assertEqual(page[0], ' RESTART?')
-        self.assertEqual(b.colors[:40], b'\x4f'*40)
-        self.assertTrue(page[2].startswith(' ► Cancel'))
-        self.assertEqual(self.right(page, (2, 4)), ['C.IMG is ready', 'after a restart.'])
-        page = self.press(b, ENTER)
-        self.assertEqual(page[0], ' SMART IO')
-        page = self.press(b, ENTER, ENTER, wait=2000000)
+        self.assertEqual((b.levels, b.new), ([*range(1, 34)], (262144, b'GAMES.IMG')))
+        self.assertEqual(page[0], ' HARD DISK CREATED')
+        self.assertEqual(page[6], ' GAMES.IMG')
+        self.assertEqual(page[9], ' Select it in BIOS Setup under Drive C.')
+        self.assertEqual(page[24], ' Enter Back' + ' '*20 + 'Esc Back')
+        self.assertEqual((b.hard_mode, b.hard_queries), (0, queries))
+        self.assertFalse(any(op == 5 and arg >= 0x200 for op, arg in b.requests))
+        self.assertEqual(self.press(b, ENTER)[0], ' SMART IO')
+        self.press(b, ENTER, ENTER, *b'games')
+        page = self.press(b, ENTER, wait=2000000)
         self.assertEqual(page[0], ' NEW IMAGE' + ' '*24 + 'ERROR')
-        self.assertEqual(self.right(page, (2, 4, 5)),
-                         ['C.IMG exists', 'What to do:', 'Rename it on a PC'])
+        self.assertEqual(self.right(page, (2, 5)), ['Name is taken', 'Use another name'])
         self.assertEqual(b.levels[33:], [1, 0])
-        b.hard_names.clear()
-        self.press(b, ENTER, wait=9000000)
+
+    def test_new_disk_can_be_selected_in_setup_after_reboot(self):
+        b = self.boot()
+        self.run_command(b, 'SMARTIO NEW WORK.IMG 32')
+        self.assertEqual((b.hard_mode, b.hard_name), (0, b''))
         b.tx.clear()
-        b.type_keys([DOWN, ENTER])
+        b.words.clear()
+        b.type_keys(b'REBOOT\r')
         b.run_until(b'8088 ROM monitor ready')
-        b.advance(300000)
-        self.assertEqual(b.hard_queries, 2)  # the BIOS looks for C again
+        b.advance(900000)
+        self.assertIn('F2 or DEL', b.tft()[23])
+        b.navigate([0x13])
+        b.navigate([DOWN, DOWN, ENTER])
+        b.navigate([ENTER])
+        self.assertIn('► WORK.IMG', b.tft()[2])
+        b.navigate([ENTER])
+        self.assertEqual((b.hard_mode, b.hard_name), (2, b'WORK.IMG'))
+        b.navigate([ESC])
+        b.restart()
+        b.type_keys(b' ')
+        b.run_until(PROMPT, 220)
+        self.assertEqual(b.cpu.mem_read(0x475, 1), b'\1')
+        self.assertIn(b'C: WORK.IMG          Read / write\r\n', self.run_command(b, 'SMARTIO STATUS'))
 
     def test_menu_cancels_a_new_image(self):
         b = self.boot()
         self.menu(b)
-        self.press(b, DOWN, ENTER, DOWN, DOWN, ENTER, *b'work', wait=2000000)
+        self.press(b, DOWN, DOWN, ENTER, DOWN, DOWN, ENTER, *b'work', wait=2000000)
         b.type_keys([ENTER])
         for _ in range(100):
             b.advance(50000)
@@ -360,15 +424,16 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.assertIn(b'File not found', b.command('DIR B:', PROMPT))
         out = self.run_command(b, 'SMARTIO NEW Work.img 1440', code=1)
         self.assertIn(b'Name is taken\r\nUse another name\r\n', out)
-        self.assertIn(b'Enter REBOOT to use drive C', self.run_command(b, 'SMARTIO NEW C 40'))
-        self.assertEqual(b.new, (40960, b'C.IMG'))
+        self.assertIn(b'Hard disk created. Select it in BIOS Setup under Drive C.\r\n',
+                      self.run_command(b, 'SMARTIO NEW tools 40'))
+        self.assertEqual(b.new, (40960, b'TOOLS.IMG'))
         b.levels.clear()
         for bad in ('', ' WORK.IMG', ' 360', ' W.IMG 1.44', ' W.IMG 65536', ' W.IMG 720 /R',
-                    ' ABCDEFGHIJKLM 360', ' ABCDEFGHIJKLM.IMG 360'):
+                    ' ABCDEFGHIJKLM 360', ' ABCDEFGHIJKLM.IMG 360', ' W.IMG 1441', ' W.IMG 5120'):
             with self.subTest(command=bad):
                 self.assertIn(b'SMARTIO STATUS', self.run_command(b, 'SMARTIO NEW' + bad, code=1))
         self.assertFalse(b.levels)
-        for bad in ('C.IMG 257', 'C.IMG 4', 'C.IMG 65535', 'W.IMG 361', 'C: 32'):
+        for bad in ('W.IMG 257', 'W.IMG 4', 'W.IMG 0', 'W.IMG 361', 'C: 32'):
             with self.subTest(command=bad):
                 self.assertIn(b'SMARTIO STATUS', self.run_command(b, 'SMARTIO NEW ' + bad, code=1))
         self.assertEqual(b.levels, [1, 0] * 5)
@@ -387,7 +452,7 @@ class SmartIOUtilityTest(unittest.TestCase):
         b = self.boot()
         self.menu(b)
         b.network = HOME
-        page = self.press(b, DOWN, DOWN, wait=1500000)
+        page = self.press(b, *[DOWN]*3, wait=1500000)
         self.assertEqual(self.right(page, (3, 6, 10, 13)),
                          ['Connected', 'Home Wi-Fi', '192.168.4.20', '-50 dBm'])
         b.networks = [(b'Guest', 0), (b'Z'*32, 1), (b'Bad\x07\xc3', 1)]
@@ -428,7 +493,7 @@ class SmartIOUtilityTest(unittest.TestCase):
     def test_menu_other_network_forget_and_cancel(self):
         b = self.boot()
         self.menu(b)
-        self.press(b, DOWN, DOWN, ENTER)
+        self.press(b, UP, UP, ENTER)
         page = self.press(b, UP, ENTER)
         self.assertEqual(page[0], ' WI-FI: NETWORK NAME')
         self.press(b, *b'My Netz', 8)
@@ -504,7 +569,7 @@ class SmartIOUtilityTest(unittest.TestCase):
         b.commands.clear()
         b.run_until(b'8088 ROM monitor ready')
         b.advance(300000)
-        self.assertIn('Press any other key to boot drive A', b.tft()[24])
+        self.assertIn('Press any other key to boot', b.tft()[24])
         b.type_keys(b' ')
         b.run_until(b'A>', 220)
         self.assertIn(VERSION, b.tx)

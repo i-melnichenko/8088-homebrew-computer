@@ -146,7 +146,7 @@ class HardDiskTest(unittest.TestCase):
         done:
         ''', bytes(20400 * 512), geometry=(2, 17))
         self.assertEqual(b.hard_requests, [])
-        self.assertEqual(b.hard_queries, 2)    # as often as the menu reads the drives
+        self.assertEqual(b.hard_queries, 1)    # direct boot reads each drive once
 
     def test_transfer_bounds(self):
         # 5 cylinders, 4 heads, 17 sectors: 340 sectors.
@@ -379,18 +379,16 @@ class HardDiskTest(unittest.TestCase):
                 cmp word [bx+2], {lba >> 16}
                 jne fail
             '''
-        b = self.run_program(code, bytes(4 * 1008 * 512), lambda b: setattr(b, 'hard', Sparse()))
+        b = self.run_program(code, bytes(4 * 1008 * 512), lambda b: b.hard_disks.update({b'C.IMG': Sparse()}))
         self.assertEqual(b.hard_requests, [(11, 0x9ffff), (11, 0xa0000), (11, 1032191)])
 
     def test_boot_order(self):
         hard = boot_sector('HARD').ljust(340 * 512, b'\0')
         b = CardBoard(hard=hard, geometry=(4, 17), saved=[EMPTY, B])
-        b.advance(320000)
-        self.assertEqual([r[21:].rstrip() for r in b.tft()[2:10]],
-                         ['Drive A', 'Empty', '', 'Access', '-', '', 'Drive C', 'Read / write'])
+        self.assertFalse(b.requests)
         b.keys.append(13)
         b.run_until(b'HARD')
-        self.assertEqual(b.requests, [(5, 0)]*2)
+        self.assertEqual(b.requests, [(5, 0)])
         self.assertEqual(set(b.hard_requests), {(11, 0)})
         self.assertEqual(bytes(b.lcd[0x14:0x28]).rstrip(), b'MICROSD C: READ/WR')
         self.assertEqual(bytes(b.lcd[0x54:0x68]).rstrip(), b'C.IMG')
@@ -410,16 +408,133 @@ class HardDiskTest(unittest.TestCase):
         self.assertEqual(b.tft()[2][21:], 'Image unavailable')
         self.assertEqual(b.hard_requests, [])
 
+    def test_menu_selects_the_disk(self):
+        # 20 and 100 MB, cut to whole cylinders like the images of the module.
+        disk = lambda text, cylinders: boot_sector(text).ljust(cylinders * 1008 * 512, b'\0')
+        b = CardBoard(hard=disk('HARD', 40), geometry=(16, 63), saved=[EMPTY, B])
+        b.hard_disks[b'WORK.IMG'] = bytearray(disk('WORK', 203))
+        b.navigate([0x13])
+        b.navigate([6, 6])
+        pane = lambda: [r[21:].rstrip() for r in b.tft()[2:10]]
+        self.assertIn('► Drive C', b.tft()[6])
+        self.assertEqual(pane(), ['Image', 'C.IMG', '', 'Access', 'Read / write', '',
+                                  'Capacity', '20 MB'])
+        b.navigate([13])
+        self.assertEqual(b.tft()[0], ' DRIVE C')
+        b.navigate([13])
+        page = b.tft()
+        self.assertEqual(page[0], ' DRIVE C: SELECT IMAGE')
+        self.assertEqual(page[2:5], [' ► C.IMG' + ' '*24 + 'mounted', '   WORK.IMG', ''])
+        self.assertEqual(b.requests[-1], (1, 1))
+        # Nothing runs from C yet, so the BIOS takes the choice at once.
+        b.navigate([6, 13])
+        self.assertEqual(b.tft()[0], ' DRIVE C')
+        self.assertEqual(pane(), ['Image', 'WORK.IMG', '', 'Access', 'Read / write', '',
+                                  'Capacity', '100 MB'])
+        self.assertEqual((b.hard_mode, b.hard_name), (2, b'WORK.IMG'))
+        b.navigate([6, 13])
+        self.assertEqual((pane()[4], b.hard_mode), ('Read only', 1))
+        b.navigate([13])
+        self.assertEqual((pane()[4], b.hard_mode), ('Read / write', 2))
+        b.navigate([6, 13])
+        self.assertEqual(pane(), ['Image', 'Empty', '', 'Access', '-', '', '', ''])
+        b.navigate([27])
+        self.assertEqual(pane()[:2], ['Image', 'Empty'])
+        b.navigate([13])
+        b.navigate([13])
+        b.navigate([6, 13])
+        b.navigate([27])
+        self.assertEqual(pane()[:2], ['Image', 'WORK.IMG'])
+        b.restart()
+        self.assertEqual(b.saved, [EMPTY, B])
+        b.keys.append(13)
+        b.run_until(b'WORK')
+        self.assertEqual(bytes(b.lcd[0x14:0x28]).rstrip(), b'MICROSD C: READ/WR')
+        self.assertEqual(bytes(b.lcd[0x54:0x68]).rstrip(), b'WORK.IMG')
+        self.assertFalse(b.absent_accesses)
+
+    def test_menu_without_hard_disk_images(self):
+        b = CardBoard(saved=[A, B])
+        b.navigate([0x13])
+        b.navigate([6, 6, 13])
+        self.assertEqual(b.tft()[3][21:].rstrip(), 'Empty')
+        b.navigate([13])
+        self.assertTrue(b.tft()[0].endswith(' ERROR'))
+        self.assertEqual(b.tft()[2][21:], 'No images')
+        self.assertEqual(b.saved, [A, B])
+
+    def test_program_can_only_query_c(self):
+        b = CardBoard(image=floppy('''
+            mov di, 1000h
+            mov ax, 0b01h
+            mov bx, 1                ; hard disks
+            int 60h
+            jc fail
+            cmp word [di], 4302h     ; two names, C
+            jne fail
+            call read
+            %assign arg 0211h
+            %rep 4
+            mov ax, 0b05h
+            mov bx, arg
+            int 60h
+            jnc fail
+            cmp ah, 86h
+            jne fail
+            %assign arg (arg & 0fff0h) + 10h
+            %endrep
+            call read
+            mov ax, 0b05h
+            mov bx, 0200h
+            int 60h
+            jc fail
+            cmp word [di], 4302h
+            jne fail
+            cmp word [di+18], 4302h
+            jne fail
+            mov ax, 0b05h            ; the drives A and B stay what they were
+            xor bx, bx
+            int 60h
+            jc fail
+            cmp word [di], 4f02h
+            jne fail
+            cmp word [di+18], 5402h
+            jne fail
+            mov dl, 1                ; and neither of them has changed
+            mov ah, 16h
+            int 13h
+            jc fail
+            jmp done
+        read:
+            mov ax, 0201h
+            mov bx, 2000h
+            mov cx, 2
+            mov dx, 80h
+            int 13h
+            jc fail
+            cmp word [2000h], 1      ; the second sector of the first disk
+            jne fail
+            ret
+        done:
+        '''), hard=pattern(340), geometry=(4, 17), saved=[A, B])
+        b.hard_disks[b'WORK.IMG'] = bytearray(pattern(680)[::-1])
+        b.keys.append(13)
+        b.run_until(b'~', limit=40)
+        self.assertNotIn(b'!', b.tx)
+        self.assertEqual((b.hard_mode, b.hard_name), (2, b'C.IMG'))
+        self.assertEqual([arg for op, arg in b.requests if op == 5 and arg >= 0x200], [0x200])
+
     def test_blank_and_unavailable_disk(self):
         b = CardBoard(hard=bytes(340 * 512), geometry=(4, 17), saved=[EMPTY, B])
         b.navigate([13])
         self.assertEqual(b.hard_requests, [(11, 0)])
         self.assertTrue(b.tft()[0].endswith(' ERROR'))
         b = CardBoard(hard=b'', hard_mode=3, saved=[EMPTY, B])
-        b.advance(320000)
-        self.assertEqual([r[21:].rstrip() for r in b.tft()[8:10]], ['Drive C', 'Unavailable'])
         b.navigate([13])
-        self.assertEqual(b.tft()[2][21:], 'No disk inserted')
+        self.assertIn('► Drive C', b.tft()[6])
+        self.assertEqual(b.tft()[2][21:], 'Image unavailable')
+        b.navigate([13])
+        self.assertEqual(b.tft()[0], ' DRIVE C')
 
     ABSENT = '''
         cmp byte [475h], 0
@@ -434,7 +549,7 @@ class HardDiskTest(unittest.TestCase):
 
     def test_card_without_a_hard_disk(self):
         b = self.run_program(self.ABSENT, b'', hard_mode=0)
-        self.assertEqual((b.hard_queries, b.requests[0], b.requests.count((5, 0))), (2, (5, 0), 2))
+        self.assertEqual((b.hard_queries, b.requests[0], b.requests.count((5, 0))), (1, (5, 0), 1))
 
     def test_uart_has_no_hard_disk(self):
         # The menu has already found C. The OS on the UART disk must not see it.
@@ -444,7 +559,7 @@ class HardDiskTest(unittest.TestCase):
             xor ax, ax                   ; keep polling the UART
             int 16h
         '''))
-        s.board = b = CardBoard(hard=pattern(340), geometry=(4, 17), saved=[EMPTY, B])
+        s.board = b = CardBoard(wait_for_menu=True, hard=pattern(340), geometry=(4, 17), saved=[EMPTY, B])
         self.assertGreater(b.hard_queries, 0)
         s.boot()
         s.until(b'~', limit=30)
@@ -477,7 +592,7 @@ class HardDiskTest(unittest.TestCase):
         b.keys.append(13)
         b.run_until(b'~')
         self.assertNotIn(b'!', b.tx)
-        self.assertEqual(b.requests, [(5, 0)]*2)
+        self.assertEqual(b.requests, [(5, 0)])
 
 
 @unittest.skipUnless(IMAGE.exists(), 'build DOS with make msdos3')

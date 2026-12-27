@@ -68,6 +68,7 @@ Result hardDisk(uint8_t op, uint32_t lba, uint8_t *data) {
 }
 Result hardDiskParameters(uint8_t *dst) {
     writeParameters(dst, {1024, 16, 63}, 2);
+    memcpy(dst + hardDiskSize, "WORK.IMG\0\0\0\0\0\0\0\0", nameSize);
     return Ok;
 }
 
@@ -118,6 +119,10 @@ int main() {
     receive(listSize);
     assert(!link.active());
     assert(requests == 1 && bytes[0] == 1 && !memcmp(bytes+1, "DISK.IMG", 9));
+    assert(start(List, listHardDisks) == 0x50 && operation == List && argument == 1);
+    receive(listSize);
+    assert(!link.active() && requests == 2);
+    requests = 1;
     assert(start(Read, 2879) == 0x50);
     receive(blockSize);
     assert(!link.active());
@@ -231,8 +236,9 @@ int main() {
         return send(0x40 | (address & 15));
     };
     assert(start(HardDisk, 0) == 0x50);
-    receive(hardDiskSize);
+    receive(hardDiskSize + nameSize);
     assert(!link.active() && bytes[1] == 4 && bytes[2] == 16 && bytes[14] == 63 && bytes[15] == 2);
+    assert(!strcmp(reinterpret_cast<char *>(bytes + hardDiskSize), "WORK.IMG"));
     assert(start(HardDisk, 1) == (0x50 | Invalid));
     assert(startHard(PackedRead, 0x20fbfff) == 0x50);
     assert(hardRequests == 1 && operation == PackedRead && hardSector == 0xfbfff);
@@ -278,6 +284,9 @@ int main() {
     assert(start(Configure, 0x11f) == 0x50);
     receive(configSize);
     assert(!link.active() && requests == before+1 && argument == 0x11f);
+    assert(start(Configure, configureC | 0x10) == 0x50);
+    receive(configSize);
+    assert(!link.active() && requests == before+2 && argument == 0x210);
 
     before = requests;
     using namespace network;

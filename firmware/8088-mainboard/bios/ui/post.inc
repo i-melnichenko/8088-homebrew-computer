@@ -257,8 +257,8 @@ ui_post:
 .skip_text: db 'SKIP',0
 .timer_required: db 'Disk boot requires IRQ0.',0
 .paused:         db 'POST failed. Boot paused.',0
-.keys:           db 'Press',UI_TOGGLE,'F2 or DEL',UI_TOGGLE,'to enter BIOS menu',0
-.boot:           db 'Press',UI_TOGGLE,'any other key',UI_TOGGLE,'to boot drive A',0
+.keys:           db 'Press',UI_TOGGLE,'F2 or DEL',UI_TOGGLE,'to enter BIOS Setup',0
+.boot:           db 'Press',UI_TOGGLE,'any other key',UI_TOGGLE,'to boot',0
 
 ; BL=row, ES:DI=blank row. Four five-cell digits with two-cell gaps.
 ; The zero and eight share their top, bottom and vertical strokes.

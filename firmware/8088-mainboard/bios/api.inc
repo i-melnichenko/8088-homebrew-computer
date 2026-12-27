@@ -698,17 +698,14 @@ api_smart:
     je api_error                     ; INT 13h has the size of C
     cmp al, SD_CONFIG
     je .drives
-    xor bx, bx
+    and bx, 1                        ; floppy or hard disk images
     cmp al, SD_LIST
     je .start
     mov bx, NET_MARKER
     jmp short .start
 .drives:
-    ; Zero reads both assignments. The OS runs from A, so only B may change.
-    test bx, bx
-    jz .start
-    cmp bh, 1
-    jne api_error
+    cmp bx, SD_DRIVE_C << 8          ; C is query-only outside BIOS Setup
+    ja api_error
 .start:
     push cx
     push ax
@@ -725,7 +722,7 @@ api_smart:
 .invalidate:
     cmp al, SD_CONFIG
     jne .request
-    call sd_invalidate               ; B can change even if its reply is lost
+    call sd_invalidate               ; a disk can change even if its reply is lost
     mov al, SD_CONFIG
 .request:
     call sd_exchange
@@ -742,6 +739,8 @@ api_smart:
     je .ok
     cmp dl, SD_CONFIG
     jne .copy
+    cmp byte [bp - 3], SD_DRIVE_C    ; C has its own record layout
+    je .copy
     push cx
     call sd_publish
     pop cx
@@ -763,9 +762,14 @@ api_smart:
     mov al, 80h                      ; no answer or a damaged reply
     cmp dl, SD_CONFIG
     jne .status
-    cmp word [bp - 4], 0
+    mov bx, [bp - 4]
+    test bx, bx
+    jz .status
+    mov bl, bh
+    xor bh, bh
+    cmp bl, SD_DRIVE_C
     je .status
-    mov byte [es:PC_CHANGED + 1], 1  ; B may already hold another image
+    mov byte [es:PC_CHANGED + bx], 1 ; it may already hold another image
 .status:
     mov [bp - 1], al
     or word [bp + 6], 1

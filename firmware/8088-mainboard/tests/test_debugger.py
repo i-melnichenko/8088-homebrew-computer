@@ -205,7 +205,7 @@ class DebugTest(fw.FirmwareTest):
         self.assertIn('F2 or DEL', b.tft()[23])
         b.keys.append(0x13)
         b.advance(300000)
-        self.assertIn('► Boot','\n'.join(b.tft()))
+        self.assertIn('► Drive A','\n'.join(b.tft()))
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_f12_and_resume(self):

@@ -94,10 +94,16 @@ pc_disk:
     mov ah, 80h
     jmp .error
 .transfer:
-    test dl, dl
-    jz .drive_a
     RUNTIME_ENTER
     mov al, [es:SD_DRIVES + SD_RECORD]
+    test dl, dl
+    jnz .mode
+    mov al, [es:PC_WRITABLE]
+    inc ax                      ; SD_RO or SD_RW
+    cmp byte [es:PC_SD], 0
+    je .mode
+    mov al, [es:SD_DRIVES]      ; empty after a start from C
+.mode:
     RUNTIME_LEAVE
     cmp al, SD_RW
     je .ready
@@ -107,18 +113,6 @@ pc_disk:
     jnz .protected
 .ready:
     mov al, [bp - 2]
-    jmp short .read
-.drive_a:
-    test ah, 1
-    jz .read
-    RUNTIME_ENTER
-    mov al, [es:PC_WRITABLE]
-    RUNTIME_LEAVE
-    cmp al, 1
-    ja .not_ready               ; started from C with an empty A
-    jb .protected
-    mov al, [bp - 2]
-.read:
     call pc_is_booted
     jnc .not_ready
     call pc_geometry
@@ -509,22 +503,18 @@ pc_transfer_sector:
     pop ax
     cmp byte [es:PC_MOUNTED], 1
     jne .error
-    test dh, dh
-    jnz .dispatch               ; B and C checked by pc_disk, never sent to UART
-    test ax, SD_B_TAG
-    jnz .dispatch
-    cmp bl, 2
-    jne .dispatch
-    cmp byte [es:PC_WRITABLE], 1
-    jne .protected
-.dispatch:
     cmp byte [es:PC_SD], 0
-    je .start
-    call sd_sector
+    je .uart
+    call sd_sector              ; pc_disk has checked the access mode
     jmp .complete
-.start:
+.uart:
     test ax, SD_B_TAG
     jnz .error
+    cmp bl, 2
+    jne .start
+    cmp byte [es:PC_WRITABLE], 1
+    jne .protected
+.start:
     mov [es:PC_LBA], ax
     inc word [es:PC_REQUEST]
     mov word [es:PC_RECEIVED], 0

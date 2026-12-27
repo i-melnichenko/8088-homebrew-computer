@@ -47,26 +47,32 @@ is not sent there.
 POST probes sample patterns only. The full RAM test is in the menu. If RAM0 fails, the
 board prints `RAM0 REQUIRED - HALTED` over UART and stops.
 
-POST waits for a key. **F2** or **Del** opens the menu. Any other key boots drive A if
-all five banks and both IRQ tests passed.
+POST waits for a key, including after a restart from Setup. **F2** or **Del** opens
+BIOS Setup. Any other key starts the disk if all five banks and both IRQ tests passed.
+A failed POST keeps the results on screen and still accepts **F2** and **Del**.
 
-## BIOS menu
+The BIOS starts the microSD image in A. Only an empty A lets it start
+[hard disk C](../smart-io-module/README.md#hard-disk-c). A missing or invalid image
+opens Setup on the affected drive. B and UART are never fallback targets.
 
-Up and Down select, the bottom row shows what Enter and Esc do.
-A question opens with **Cancel** selected.
+## BIOS Setup
 
-![Main menu and drive pages](../../docs/renders/bios-drives.png)
+Up and Down select an item. The bottom row shows what Enter and Esc do.
+Each drive change is saved immediately. **Esc** on the main screen opens the same
+confirmation as **Exit & restart**. **Cancel** returns to Setup and keeps the changes.
+
+![BIOS Setup, drive pages and restart confirmation](../../docs/renders/bios-drives.png)
 
 | Item | Function |
 | --- | --- |
-| **Boot** | Start the microSD image in A, or [hard disk C](../smart-io-module/README.md#hard-disk-c) if A is empty. It never falls back to B or UART |
-| **Drive A**, **Drive B** | **Select image**, **Access mode** (read only or read/write), **Eject**. The module saves each change. [Card setup](../smart-io-module/README.md#microsd) |
+| **Drive A**, **Drive B**, **Drive C** | **Select image**, **Access mode** (read only or read/write), **Eject**. [Card setup](../smart-io-module/README.md#microsd) |
 | **Diagnostics** | **Memory test**, **IRQ test** |
 | **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |
+| **Exit & restart** | Choose **Restart** to run POST and wait for a key. **Cancel** is selected by default |
 
 With a saved network the ESP32 provides [UTC date and time](docs/bios-api.md#int-1ah--clock)
-at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) manages
-drive B, Wi-Fi, the clock and module updates.
+at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) changes
+floppies, creates images and manages Wi-Fi, the clock and module updates.
 
 ### Diagnostics
 

@@ -28,9 +28,11 @@ menu:
     mov byte [net+NET_SSID], 0
     mov byte [net+NET_ADDRESS], 0
     mov byte [net+NET_SIGNAL], 0
-    mov byte [drives], DRIVE_EMPTY
-    mov byte [drives + DRIVE_SIZE], DRIVE_EMPTY
-    call read_drives
+    mov di, drives
+    mov cx, (DRIVES + 1) * DRIVE_SIZE
+    xor al, al                       ; DRIVE_EMPTY
+    rep stosb
+    call read_floppies
     jnc .redraw
     call set_fault
 .redraw:
@@ -73,7 +75,7 @@ poll_net:
     je .shown
     cmp bx, page_main
     jne .none
-    cmp word [page_main + PAGE.select], 2
+    cmp word [page_main + PAGE.select], MAIN_WIFI
     jne .none
 .shown:
     call ticks
@@ -133,6 +135,8 @@ handle_key:
     je edit_key
     cmp al, 13
     je .enter
+    cmp bx, page_created
+    je .done
     call count_items                 ; CX
     cmp ah, 48h
     je .up
@@ -203,10 +207,10 @@ count_items:
 
 main_enter:
     mov ax, page_drive
-    test bx, bx
-    jz .open
+    mov [drive], bl
+    sub bx, MAIN_NEW
+    jc .open
     mov ax, page_new
-    dec bx
     jz .open
     mov ax, page_wifi
     dec bx
@@ -218,21 +222,24 @@ main_enter:
     jmp open_page
 
 drive_enter:
+    push bx
+    call drive_record
+    mov al, [bx]
+    pop bx
     cmp bl, 1
     jb .select
-    mov al, [drives + DRIVE_SIZE]
     je .access
-    mov bx, BIOS_SMART_B_EJECT
+    mov bl, BIOS_SMART_EJECT
     cmp al, DRIVE_EMPTY
     jne .change
 .none:
     mov ah, 0Ch                      ; no disk inserted
     jmp set_fault
 .access:
-    mov bx, BIOS_SMART_B_READONLY
+    mov bl, BIOS_SMART_READONLY
     cmp al, DRIVE_WRITABLE
     je .change
-    mov bx, BIOS_SMART_B_WRITABLE
+    mov bl, BIOS_SMART_WRITABLE
     cmp al, DRIVE_EMPTY
     je .none
 .change:
@@ -240,14 +247,19 @@ drive_enter:
     jc set_fault
     ret
 .select:
-    call read_images
+    call drive_images
     jc set_fault
-    ; Start on the image that B holds now.
+    ; Start on the image that the drive holds now. No other drive can hold
+    ; one of the same kind and name.
+    mov al, tag_b - tag_a
+    mul byte [drive]
+    add ax, tag_a
+    mov dx, ax
     xor bx, bx
     mov si, images + 1
 .next:
     call image_tag
-    cmp di, tag_b
+    cmp di, dx
     je .open
     add si, NAME_SIZE
     inc bx
@@ -260,7 +272,7 @@ drive_enter:
     jmp open_page
 
 images_enter:
-    or bx, BIOS_SMART_B_SELECT
+    or bl, BIOS_SMART_SELECT
     mov word [current], page_drive
     jmp short drive_enter.change
 
@@ -273,24 +285,18 @@ new_enter:
     mov [new_size+2], ax
     call new_clear
     mov bx, page_name
-    call new_floppy
-    jc edit_open
-    mov si, hard_disk                ; the only name of a hard disk
-    mov di, name
-    mov cx, hard_disk.end - hard_disk
-    rep movsb
+    jmp edit_open
 new_start:
     call new_extension
     mov word [current], page_create
     mov word [new_show], new_draw
     call new_create
     jc .failed
-    mov bx, page_restart
-    mov word [bx+PAGE.select], 0
-    call new_floppy
-    jnc open_page
+    mov bx, page_created
+    cmp byte [drive], DRIVE_C
+    je open_page
     ; Offer the new floppy for drive B.
-    call read_images
+    call drive_images
     jc .unread
     call find_image                  ; BX
     jnc drive_enter.open
@@ -328,15 +334,9 @@ new_draw:
 .done:
     ret
 
-restart_enter:
-    mov word [current], page_main
-    test bx, bx
-    jz .done
-    mov ah, 0Dh                      ; write the DOS buffers
-    int 21h
-    jmp restart
-.done:
-    ret
+created_enter:
+    mov bx, page_main
+    jmp open_page
 
 wifi_enter:
     cmp bl, NET_FORGET - 1
@@ -462,6 +462,10 @@ edit_enter:
 ; Drawing.
 
 draw:
+    mov al, [drive]
+    add al, 'A'
+    mov [title_drive + 6], al
+    mov [title_images + 6], al
     mov di, page
     mov bp, INK_BAR << 8 | ' '
     mov bx, [current]
@@ -597,11 +601,14 @@ pane_fault:
 
 pane_main:
     mov bx, [bx+PAGE.select]
-    cmp bl, 1
-    jb pane_drive
+    cmp bl, MAIN_NEW
+    jae .other
+    mov [drive], bl
+    jmp short pane_drive
+.other:
     mov si, hint_new
     je pane_text
-    cmp bl, 2
+    cmp bl, MAIN_WIFI
     je pane_net
     mov si, hint_update
 ; SI=lines, each an attribute and ASCIZ, then 0.
@@ -625,9 +632,6 @@ pane_forget:
 pane_ota:
     mov si, hint_ota
     jmp short pane_text
-pane_restart:
-    mov si, hint_restart
-    jmp short pane_text
 pane_new:
     mov si, hint_floppy
     cmp word [bx+PAGE.select], NEW_FLOPPIES
@@ -642,7 +646,7 @@ pane_drive:
     mov si, label_access
     mov di, CELL(5, PANE_COL)
     call label
-    mov bx, drives + DRIVE_SIZE
+    call drive_record                ; BX
     mov si, tag_none
     mov dx, si
     cmp byte [bx], DRIVE_EMPTY
@@ -847,6 +851,12 @@ draw_create:
     mov di, CELL(6, 1)
     call put
     mov di, CELL(9, 1)
+    cmp word [current], page_created
+    jne .progress
+    mov si, new_hard_hint
+    mov ah, INK_TEXT
+    jmp put
+.progress:
     mov ax, INK_VALUE << 8 | 0B0h
     mov cx, NEW_FULL
     rep stosw
@@ -872,13 +882,13 @@ field:
 %macro menu_page 8
     dw %1, %2, %3, %4, %5, %6, %7, %8 << 8 | ' ', 0
 %endmacro
-page_main:     menu_page title_main, items_main, 4, pane_main, main_enter, 0, verb_exit, INK_BAR
+page_main:     menu_page title_main, items_main, MAIN_ITEMS, pane_main, main_enter, 0, verb_exit, INK_BAR
 page_drive:    menu_page title_drive, items_drive, 3, pane_drive, drive_enter, page_main, verb_back, INK_BAR
 page_images:   menu_page title_images, 0, verb_mount, draw_images, images_enter, page_drive, verb_back, INK_BAR
 page_new:      menu_page title_new, items_new, NEW_SIZES, pane_new, new_enter, page_main, verb_back, INK_BAR
 page_name:     menu_page title_name, 0, verb_create, draw_name, edit_enter, page_new, verb_cancel, INK_BAR
 page_create:   menu_page title_new, 0, 0, draw_create, 0, 0, verb_cancel, INK_BAR
-page_restart:  menu_page title_restart, items_restart, 2, pane_restart, restart_enter, page_main, verb_cancel, INK_ALERT
+page_created:  menu_page title_created, 0, verb_back, draw_create, created_enter, page_main, verb_back, INK_BAR
 page_wifi:     menu_page title_wifi, items_wifi, 5, pane_net, wifi_enter, page_main, verb_back, INK_BAR
 page_networks: menu_page title_networks, 0, verb_connect, draw_networks, networks_enter, page_wifi, verb_back, INK_BAR
 page_ssid:     menu_page title_ssid, 0, verb_next, draw_ssid, edit_enter, page_wifi, verb_cancel, INK_BAR
@@ -886,37 +896,42 @@ page_password: menu_page title_password, 0, verb_connect, draw_password, edit_en
 page_forget:   menu_page title_forget, items_forget, 2, pane_forget, forget_enter, page_wifi, verb_cancel, INK_ALERT
 page_ota:      menu_page title_ota, items_ota, 2, pane_ota, ota_enter, page_main, verb_cancel, INK_ALERT
 
-items_main:   dw item_drive, verb_open, item_new, verb_open, item_wifi, verb_open, item_ota, verb_open
+items_main:   dw item_a, verb_open, item_b, verb_open
+MAIN_NEW      equ ($ - items_main) / 4
+              dw item_new, verb_open
+MAIN_WIFI     equ ($ - items_main) / 4
+              dw item_wifi, verb_open, item_ota, verb_open
+MAIN_ITEMS    equ ($ - items_main) / 4
 items_drive:  dw item_select, verb_open, item_access, verb_toggle, item_eject, item_eject
 items_new:    dw item_360, verb_next, item_720, verb_next, item_1440, verb_next
 NEW_FLOPPIES  equ ($ - items_new) / 4
-              dw item_10m, verb_create, item_20m, verb_create, item_32m, verb_create
-              dw item_64m, verb_create, item_128m, verb_create, item_256m, verb_create
+              dw item_10m, verb_next, item_20m, verb_next, item_32m, verb_next
+              dw item_64m, verb_next, item_128m, verb_next, item_256m, verb_next
 NEW_SIZES     equ ($ - items_new) / 4
 new_sizes:    dd 360, 720, 1440
               dd 10 * 1024, 20 * 1024, 32 * 1024, 64 * 1024, 128 * 1024, 256 * 1024
 %if $ - new_sizes != NEW_SIZES * 4
     %error Every new image needs a text and a size
 %endif
-items_restart: dw verb_cancel, verb_cancel, item_restart, item_restart
 items_wifi:   dw item_scan, verb_scan, item_saved, verb_connect, item_leave, item_leave
               dw item_forget, verb_open, item_other, verb_open
 items_forget: dw verb_cancel, verb_cancel, item_forget, verb_forget
 items_ota:    dw verb_cancel, verb_cancel, item_start, item_start
 
 title_main:     db 'SMART IO',0
-title_drive:    db 'DRIVE B',0
-title_images:   db 'DRIVE B: SELECT IMAGE',0
+title_drive:    db 'DRIVE A',0           ; draw sets the letter
+title_images:   db 'DRIVE A: SELECT IMAGE',0
 title_new:      db 'NEW IMAGE',0
 title_name:     db 'NEW IMAGE: NAME',0
-title_restart:  db 'RESTART?',0
+title_created:  db 'HARD DISK CREATED',0
 title_wifi:     db 'WI-FI',0
 title_networks: db 'WI-FI: SELECT NETWORK',0
 title_ssid:     db 'WI-FI: NETWORK NAME',0
 title_password: db 'WI-FI: PASSWORD',0
 title_forget:   db 'FORGET NETWORK?',0
 title_ota:      db 'OTA UPDATE?',0
-item_drive:     db 'Drive B',0
+item_a:         db 'Drive A',0
+item_b:         db 'Drive B',0
 item_new:       db 'New image',0
 item_wifi:      db 'Wi-Fi',0
 item_ota:       db 'OTA update',0
@@ -932,7 +947,6 @@ item_32m:       db 'Hard disk 32 MB',0
 item_64m:       db 'Hard disk 64 MB',0
 item_128m:      db 'Hard disk 128 MB',0
 item_256m:      db 'Hard disk 256 MB',0
-item_restart:   db 'Restart',0
 item_scan:      db 'Scan networks',0
 item_saved:     db 'Connect saved',0
 item_leave:     db 'Disconnect',0
@@ -969,20 +983,13 @@ hint_no_password: db '8-63 characters, empty if none',0
 hint_new:
     db INK_VALUE, 'Empty disk images',0
     db INK_TEXT, 'Floppies for A, B',0
-    db INK_TEXT, 'or hard disk C.',0, 0
+    db INK_TEXT, 'and disks for C.',0, 0
 hint_floppy:
     db INK_VALUE, 'Formatted floppy',0
     db INK_TEXT, 'For drive A or B.',0, 0
 hint_hard_disk:
-    db INK_VALUE, 'Formatted disk C',0
-    db INK_TEXT, 'Stored as C.IMG.',0, 0
-hint_restart:
-    db INK_VALUE, 'C.IMG is ready',0
-    db INK_TEXT, 'DOS finds drive C',0
-    db INK_TEXT, 'after a restart.',0
-    db INK_TEXT, 'Then SYS C: and',0
-    db INK_TEXT, 'COPY COMMAND.COM',0
-    db INK_TEXT, 'C: install DOS.',0, 0
+    db INK_VALUE, 'Formatted disk',0
+    db INK_TEXT, 'For drive C.',0, 0
 hint_update:
     db INK_VALUE, 'Smart IO firmware',0
     db INK_TEXT, 'Upload an update',0

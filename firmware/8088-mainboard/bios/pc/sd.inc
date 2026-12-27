@@ -7,6 +7,7 @@ SD_CONFIG     equ 5
 SD_WRITE_B    equ 7
 SD_PACKED_B   equ 8
 SD_HARD       equ 9
+SD_DRIVE_C    equ 2             ; in the upper byte of an SD_CONFIG argument
 SD_C_TAG      equ 0200h         ; upper address word of C: drive 2, LBA bits 23..16
 SD_B_TAG      equ 1000h         ; bit 12 distinguishes B in cache and write CRC
 SD_RO         equ 1
@@ -338,7 +339,7 @@ sd_record_size:
     mov cx, NET_CLOCK_SIZE
     cmp al, NET_CLOCK
     je .found
-    mov cx, HD_SIZE
+    mov cx, HD_SIZE + SD_NAME
     cmp al, SD_HARD
     je .found
     stc
@@ -508,6 +509,11 @@ hd_query:
     mov di, HD_TABLE
     mov cx, HD_SIZE / 2
     rep movsw
+    mov al, [HD_TABLE + 15]
+    mov di, HD_MODE
+    stosb
+    mov cl, SD_NAME
+    rep movsb
     pop ds
 .done:
     ret
@@ -682,7 +688,7 @@ HD_FILES equ 63 + 1 + 2 * 256 + 32   ; the same for a first partition with FAT16
 %if UI_FIRST_ROW + SD_MAX >= UI_BOTTOM
     %error The image list must fit without paging
 %endif
-%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > SD_DRIVES || SD_DRIVES + 2 * SD_RECORD > RT_RING || SD_HIGHS + 2 * SD_SLOTS > HD_TABLE
+%if SD_DATA + SD_SLOTS * 512 > SRAM_STACK_BOTTOM || SD_TAGS + 2 * SD_SLOTS > SD_DRIVES || SD_DRIVES + 3 * SD_RECORD > RT_RING || SD_HIGHS + 2 * SD_SLOTS > HD_TABLE
     %error SD cache exceeds reserved BIOS memory
 %endif
 

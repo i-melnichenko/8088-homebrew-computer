@@ -15,7 +15,7 @@ class PostTest(unittest.TestCase):
         self.assertEqual(page[3].split(), ['▐███▌', '█', '█', '▐███▌', '▐███▌'])
         self.assertEqual(page[7].strip(), 'H O M E B R E W   C O M P U T E R')
         self.assertEqual(page[9], ' Power-On Self Test' + ('BIOS ' + fw.BIOS_VERSION + ' Rev2').rjust(20))
-        self.assertEqual(page[23].strip(), 'Press F2 or DEL to enter BIOS menu')
+        self.assertEqual(page[23].strip(), 'Press F2 or DEL to enter BIOS Setup')
         self.assertEqual(b.colors[1*40+8], 0x0b)
         self.assertEqual(b.colors[23*40+9], 0x0b)
         self.assertLess(max(b.colors), 16)  # black background, no menu bars
@@ -47,7 +47,7 @@ class PostTest(unittest.TestCase):
             self.assertTrue(page[row].endswith(' OK'))
             self.assertEqual(b.colors[row*40+38], 0x0a)
         self.assertFalse(page[22])
-        self.assertEqual(page[24].strip(), 'Press any other key to boot drive A')
+        self.assertEqual(page[24].strip(), 'Press any other key to boot')
         self.assertEqual(b.colors[24*40+9], 0x0b)
         # Replay the live output just before the PIC, PIT and UART probes.
         for port, last in ((0x20, 15), (0x43, 17), (0x3fc, 19)):
@@ -86,7 +86,7 @@ class PostTest(unittest.TestCase):
         self.assertEqual(b.tft(), original)
         self.assertIn('SMART IO CONNECTED', b.screen()[2])
         b.navigate([0x13])
-        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
 
     def test_gap_in_ram_and_no_timer_wait_without_blocking_uart(self):
         b = VideoBoard(ram_mask=0b1011, wait_for_menu=False)
@@ -149,13 +149,13 @@ class PostTest(unittest.TestCase):
         self.assertNotIn(0xf6, b.commands)
         b.keys.append(0x11)  # Del
         b.advance(300000)
-        self.assertIn('► Boot', b.tft()[2])
+        self.assertIn('► Drive A', b.tft()[2])
         self.assertEqual(b.commands.count(0xf6), 2)  # the menu reads the drives and C
         b.online = False
         b.advance(300000)
         b.online = True
         b.advance(300000)
-        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
 
     def test_f2_and_delete_enter_setup_on_pass_and_failure(self):
         class SetupBoard(VideoBoard):
@@ -172,9 +172,33 @@ class PostTest(unittest.TestCase):
                 b = SetupBoard(ram_mask=mask, pic=True, pit='running', irq_delivery='working',
                                wait_for_menu=False)
                 self.assertEqual(b.words.count((14, 0x58)), 2)
-                self.assertEqual(b.tft()[0], ' MAIN MENU')
-                self.assertIn('► Boot', b.tft()[2])
+                self.assertEqual(b.tft()[0], ' BIOS SETUP')
+                self.assertIn('► Drive A', b.tft()[2])
                 self.assertEqual(b.commands.count(0xf6), 2)
+
+    def test_exit_confirmation_and_restart(self):
+        b = CardBoard(image=floppy(''), saved=[(1, b'OLD.IMG'), (0, b'')])
+        b.navigate([0x13])
+        b.navigate([5, 13])
+        self.assertEqual(b.tft()[0], ' RESTART COMPUTER?')
+        self.assertEqual(b.colors[:40], b'\x4f'*40)
+        self.assertIn('► Cancel', b.tft()[2])
+        self.assertIn('Settings saved', b.tft()[2])
+        b.navigate([13])
+        self.assertIn('► Exit & restart', b.tft()[12])
+        b.navigate([27, 6, 13])  # cannot confirm before the prompt reaches the display
+        self.assertIn('► Restart', b.tft()[4])
+        b.navigate([27])
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
+        b.navigate([27])
+        self.assertIn('► Cancel', b.tft()[2])
+        b.navigate([6])
+        self.assertEqual(b.key(3), b'\0\0')  # UART acknowledgment precedes the reset
+        b.advance(1600000)
+        self.assertEqual(b.tft()[24].strip(), 'Press any other key to boot')
+        self.assertEqual(b.requests, [(5, 0)])  # only the original Setup query
+        b.navigate([13], cycles=650000)
+        self.assertEqual(b.text(), b'~')
 
     def test_missing_a_reports_error_once_and_never_tries_b(self):
         b = CardBoard(saved=[(0, b''), (1, b'TEST.IMG')], wait_for_menu=False)
@@ -184,7 +208,7 @@ class PostTest(unittest.TestCase):
         self.assertTrue(b.tft()[0].endswith(' ERROR'))
         self.assertEqual(b.tft()[2][21:], 'No disk inserted')
         b.navigate([27])
-        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
 
     def test_late_video_waits_for_a_setup_key(self):
         class LateBoard(VideoBoard):
@@ -207,7 +231,7 @@ class PostTest(unittest.TestCase):
         self.assertEqual(b.transact(fw.KEYBOARD_MODE, b'\1')[0], 0)
         self.assertEqual(b.transact(fw.KEYBOARD_EVENT, b'\0\x3c')[0], 0)
         b.advance(700000)
-        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
 
     def test_uart_delete_after_error_and_explicit_ram_test(self):
         b = VideoBoard(wait_for_menu=False)
@@ -215,7 +239,7 @@ class PostTest(unittest.TestCase):
         self.assertEqual(b.tft(), self.first_frame(b))
         self.assertEqual(b.transact(fw.KEYBOARD_EVENT, b'\0\x53')[0], 0)
         b.advance(300000)
-        self.assertIn('► Boot', b.tft()[2])
+        self.assertIn('► Drive A', b.tft()[2])
         b = VideoBoard(wait_for_menu=False)
         self.assertEqual(b.transact(fw.RAM_TEST, b'\1\xa5')[0], 0)
         b.advance(300000)

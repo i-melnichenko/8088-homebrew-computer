@@ -20,6 +20,7 @@ enum Operation : uint8_t { Check = 0, List = 1, Mount = 2, Read = 3, Write = 4,
                            MountRW = 10, PackedRead = 11,
                            NetStatus = 12, NetCommand = 13, NetCatalog = 14, Clock = 15 };
 constexpr unsigned configSize = 2 * (1 + nameSize);
+constexpr uint16_t listHardDisks = 1, configureC = 0x200; // arguments of List and Configure
 constexpr uint16_t driveBTag = 0x1000; // part of the write CRC, outside the 12-bit LBA
 // An argument has three digits. The address of a sector on C has seven, the
 // drive number 2 and a 24-bit LBA.
@@ -167,7 +168,7 @@ public:
                     if (op == NetStatus) length = sizeof(network::Status);
                     if (op == NetCatalog) length = sizeof(network::Catalog);
                     if (op == Clock) length = rtc::size;
-                    if (op == HardDisk) length = hardDiskSize;
+                    if (op == HardDisk) length = hardDiskSize + nameSize;
                     uint16_t sum = crc(bytes, length, 0xffff);
                     bytes[length++] = uint8_t(sum);
                     bytes[length++] = uint8_t(sum >> 8);

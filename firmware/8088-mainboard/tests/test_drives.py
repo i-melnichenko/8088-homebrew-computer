@@ -87,9 +87,10 @@ class DrivesTest(unittest.TestCase):
                 image = bytearray(image[:size * 1024])
                 image[9*512], image[-512] = 0x5a, 0x55
                 b = CardBoard(image=image, saved=[(2, b'OLD.IMG'), (0, b'')])
-                b.navigate([6])
+                b.navigate([0x13])
                 self.assertIn(f'{size} KB', b.tft()[9])
-                b.navigate([5, 13])
+                b.restart()
+                b.keys.append(13)
                 b.run_until(b'~', limit=20)
                 self.assertEqual(b.image[-512], 0x77)
                 self.assertEqual(len(b.image), size*1024)
@@ -238,19 +239,19 @@ class DrivesTest(unittest.TestCase):
         ''')[:368640], image_b=bytes(737280), saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')])
         for invalid in [b'\2', b'\2\1', b'\1\3', b'\0\1\0']:
             self.assertEqual(b.transact(fw.DISK_MOUNT, invalid), b'\x0c')
-        b.navigate([6, 6])
+        b.navigate([0x13, 6])
         self.assertIn('720 KB', b.tft()[9])
-        b.navigate([5, 5, 13])
+        b.restart()
+        b.keys.append(13)
         b.run_until(b'~', limit=20)
         self.assertEqual(b.requests[-2:], [(8, 1439), (7, 1439)])
 
     def test_select_toggle_restore_and_eject(self):
-        board = CardBoard(lcd_present=False)
+        board = CardBoard(lcd_present=False, wait_for_menu=True)
         self.assertEqual(len(board.tft()), 25)
         self.assertEqual([r[21:] for r in board.tft()[2:10]],
-                         ['Drive A', 'Empty', '', 'Access', '-', '', '', ''])
-        board.navigate([6])
-        self.assertIn('► Drive A', board.tft()[4])
+                         ['Image', 'Empty', '', 'Access', '-', '', '', ''])
+        self.assertIn('► Drive A', board.tft()[2])
         self.assertEqual(board.tft()[2][21:], 'Image')
         self.assertIn('Empty', board.tft()[3])
         board.navigate([13])
@@ -276,13 +277,8 @@ class DrivesTest(unittest.TestCase):
 
         board = CardBoard(saved=board.saved)
         board.names.reverse()
-        page = board.tft()           # Boot already names the image in A
-        self.assertIn('► Boot', page[2])
-        self.assertEqual([page[r][21:] for r in (2, 3, 5, 6)],
-                         ['Drive A', 'TEST.IMG', 'Access', 'Read only'])
-        self.assertFalse(any(row[21:] for row in page[7:24]))
-        self.assertEqual(board.requests, [(5, 0)])
-        board.navigate([6])
+        board.navigate([0x13])
+        self.assertIn('► Drive A', board.tft()[2])
         self.assertIn('TEST.IMG', board.tft()[3])
         self.assertIn('Read only', board.tft()[6])
         self.assertIn('1.44 MB', board.tft()[9])
@@ -305,40 +301,39 @@ class DrivesTest(unittest.TestCase):
             b.image_b[:512] = b.image[:512]
             b.transact(fw.KEYBOARD_MODE, b'\2')
             b.transact(fw.DISK_MOUNT, b'\1')
+            b.advance(100000)
             start = len(b.words)
             b.navigate([13])
             self.assertEqual(b.words[start:].count((14, 0x46)), 1)
             self.assertEqual(b.words[start:].count((14, 0x58)), 1)
             page = b.tft()
-            self.assertTrue(page[0].startswith(' MAIN MENU') and page[0].endswith(' ERROR'))
+            self.assertTrue(page[0].startswith(' BIOS SETUP') and page[0].endswith(' ERROR'))
             self.assertEqual(b.colors[32:40], b'\x1f' + b'\x4f'*7)
-            self.assertIn('► Boot', page[2])
+            self.assertIn('► Drive A', page[2])
             self.assertEqual(page[2][21:], message)
             self.assertEqual(b.colors[2*40+21], 0x74)
             self.assertEqual(page[4][21:], 'What to do:')
-            self.assertEqual(page[5][21:], 'Select image for A')
-            self.assertEqual(page[24], ' Enter Boot')
-            self.assertEqual(b.requests, [(5, 0)]*2)
+            self.assertEqual(page[5][21:], 'Select boot image')
+            self.assertEqual(page[24], ' Enter Open' + ' '*20 + 'Esc Back')
+            self.assertEqual(b.requests, [(5, 0)])
             self.assertEqual(b.transact(fw.DISK_POLL)[1], 0)
-            b.navigate([13])         # the hint says Boot, so Enter tries again
-            self.assertEqual(b.tft(), page)
-            self.assertEqual(b.requests, [(5, 0)]*3)
-            b.navigate([27])         # Esc shows the drive again
-            self.assertEqual(b.tft()[0], ' MAIN MENU')
-            self.assertEqual([b.tft()[r][21:] for r in (2, 3, 6)],
-                             ['Drive A', name.decode() or 'Empty', 'Unavailable' if name else '-'])
             b.navigate([13])
-            b.navigate([6])          # an arrow moves on from the error
-            self.assertEqual(b.tft()[0], ' MAIN MENU')
-            self.assertIn('► Drive A', b.tft()[4])
+            self.assertEqual(b.tft()[0], ' DRIVE A')
+            self.assertEqual(b.requests, [(5, 0)]*2)
+            b.navigate([27])
+            self.assertEqual(b.tft()[0], ' BIOS SETUP')
+            self.assertEqual([b.tft()[r][21:] for r in (2, 3, 6)],
+                             ['Image', name.decode() or 'Empty', 'Unavailable' if name else '-'])
+            b.navigate([6])
+            self.assertIn('► Drive B', b.tft()[4])
 
     def test_conflict_locked_file_and_failed_query(self):
         saved = [(1, b'OLD.IMG'), (2, b'TEST.IMG')]
-        b = CardBoard(saved=saved.copy(), protected=True)
-        b.navigate([6, 13])
+        b = CardBoard(saved=saved.copy(), protected=True, wait_for_menu=True)
+        b.navigate([13])
         b.navigate([6, 13])
         self.assertEqual(b.tft()[2][21:], 'Image is read only')
-        self.assertIn('► Drive A', b.tft()[4])
+        self.assertIn('► Drive A', b.tft()[2])
         self.assertEqual(b.saved, saved)
         b.navigate([27, 6, 13])
         b.navigate([13])
@@ -347,21 +342,24 @@ class DrivesTest(unittest.TestCase):
         self.assertEqual(b.tft()[5][21:], 'Eject other drive')
         self.assertEqual(b.saved, saved)
         b.corrupt = 5
-        b.navigate([27, 5, 5, 13])
-        self.assertIn('► Boot', b.tft()[2])
+        b.navigate([27, 5, 13])
+        self.assertIn('► Drive A', b.tft()[2])
         self.assertEqual(b.tft()[2][21:], 'Smart IO not ready')
         self.assertNotIn((11, 0), b.requests)
 
     def test_drive_pane_replaces_the_longer_info(self):
         b = CardBoard(saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')])
+        b.navigate([0x13])
         pane = {'Drive A': ['Image', 'OLD.IMG', '', 'Access', 'Read only', '', 'Capacity', '1.44 MB'],
                 'Drive B': ['Image', 'TEST.IMG', '', 'Access', 'Read / write', '', 'Capacity', '1.44 MB'],
-                'Boot': ['Drive A', 'OLD.IMG', '', 'Access', 'Read only', '', '', '']}
-        for keys, item in [([5, 5, 5], 'Drive B'), ([6, 6, 5, 5, 5], 'Drive A'), ([5, 5, 6], 'Boot')]:
-            b.navigate(keys[:-1] if item == 'Boot' else keys, 500000)
-            if item == 'Boot':
+                'Drive C': ['Image', 'Empty', '', 'Access', '-', '', '', ''],
+                'Exit & restart': ['Boot order', 'Drive A first,', 'then C if A', 'is empty.'] + ['']*4}
+        for keys, item in [([5, 5, 5, 5], 'Drive C'), ([6, 6, 5, 5, 5], 'Drive B'),
+                           ([6, 6, 6, 5, 5, 5, 5], 'Drive A'), ([5, 5, 6], 'Exit & restart')]:
+            b.navigate(keys[:-1], 500000)
+            if item == 'Exit & restart':
                 self.assertIn('► Info', b.tft()[10])
-                b.navigate(keys[-1:], 500000)
+            b.navigate(keys[-1:], 500000)
             page = b.tft()
             self.assertEqual([r[3:19].strip() for r in page if '►' in r], [item])
             self.assertEqual([r[21:] for r in page[2:24]], pane[item] + ['']*14)
@@ -369,16 +367,16 @@ class DrivesTest(unittest.TestCase):
 
     def test_short_requests_publish_only_the_destination(self):
         b = CardBoard()
-        for keys, heading in [([6], 'MAIN MENU'), ([13], 'DRIVE A'),
+        for keys, heading in [([0x13], 'BIOS SETUP'), ([13], 'DRIVE A'),
                               ([13], 'DRIVE A: SELECT IMAGE'), ([13], 'DRIVE A'),
-                              ([27], 'MAIN MENU')]:
+                              ([27], 'BIOS SETUP')]:
             start = len(b.words)
             b.navigate(keys)
             words = b.words[start:]
             self.assertEqual(words[0], (14, 0x57))
             self.assertEqual(words[-1], (14, 0x58))
             self.assertEqual(words.count((14, 0x58)), 1)
-            self.assertEqual(words.count((14, 0x46)), int(keys[-1] in (13, 27)))
+            self.assertEqual(words.count((14, 0x46)), 1)
             self.assertEqual(b.tft()[0], ' ' + heading)
         self.assertEqual(b.saved[0][1], b'OLD.IMG')
 
@@ -387,8 +385,8 @@ class DrivesTest(unittest.TestCase):
         b.corrupt = 5
         b.navigate([0x13, 6], 900000)  # F2, then Down while the query runs
         page = b.tft()
-        self.assertEqual(page[0], ' MAIN MENU')
-        self.assertIn('► Drive A', page[4])
+        self.assertEqual(page[0], ' BIOS SETUP')
+        self.assertIn('► Drive B', page[4])
         self.assertEqual(page[2][21:], 'Smart IO not ready')
         self.assertFalse(any(row[21:] for row in page[3:24]))
         self.assertEqual(b.colors[2*40+21], 0x74)
@@ -399,16 +397,17 @@ class DrivesTest(unittest.TestCase):
         self.assertEqual(b.tft(), page)
         b.navigate([6, 6, 13])         # nothing else depends on the drives
         self.assertEqual(b.tft()[0], ' DIAGNOSTICS')
-        b.navigate([27, 5, 5])
+        b.navigate([27, 5, 5, 5])
         b.corrupt = 0
         b.navigate([13])
         self.assertEqual(b.tft()[0], ' DRIVE A')
-        b.navigate([27, 5])
-        self.assertIn('► Boot', b.tft()[2])
+        b.navigate([27])
+        self.assertIn('► Drive A', b.tft()[2])
         self.assertEqual(b.tft()[3][21:], 'OLD.IMG')
 
     def test_restarted_module_refreshes_the_menu_once(self):
         b = CardBoard(saved=[(2, b'OLD.IMG'), (1, b'TEST.IMG')])
+        b.navigate([0x13])
         page = b.tft()
         b.online = False
         b.advance(300000)
@@ -420,7 +419,7 @@ class DrivesTest(unittest.TestCase):
         self.assertEqual(b.tft()[:6], page[:6])
         self.assertEqual(b.tft()[6][21:], 'Unavailable')
         # The drive page keeps its view while the module is away.
-        b.navigate([6, 6, 13])
+        b.navigate([6, 13])
         page = b.tft()
         b.online = False
         b.advance(300000)
@@ -445,7 +444,7 @@ class DrivesTest(unittest.TestCase):
         self.assertEqual(b.screen()[2].strip(), 'WAITING FOR SMART IO')
         b.online = True
         b.advance(900000)
-        self.assertEqual(b.tft()[0], ' MAIN MENU')
+        self.assertEqual(b.tft()[0], ' BIOS SETUP')
         self.assertEqual(b.tft()[3][21:], 'OLD.IMG')
 
     def test_bios_count_status_cache_and_write_isolation(self):
@@ -516,7 +515,7 @@ class DrivesTest(unittest.TestCase):
         b.run_until(b'~', limit=12)
         self.assertEqual(b.image, image)
         self.assertEqual(b.image_b[-1024:], b'\xaa' + b'\x55'*1023)
-        self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (11, 2878), (11, 2879),
+        self.assertEqual(b.requests, [(5, 0), (11, 0), (11, 2878), (11, 2879),
                                       (8, 2878), (8, 2879), (7, 2878), (7, 2879)])
         self.assertFalse(b.absent_accesses)
 
@@ -544,7 +543,7 @@ class DrivesTest(unittest.TestCase):
         b.packed = False
         b.keys.append(13)
         b.run_until(b'~', limit=12)
-        self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (8, 0)])
+        self.assertEqual(b.requests, [(5, 0), (11, 0), (8, 0)])
 
     def test_verify_reads_the_card_without_a_buffer(self):
         image = floppy('''
@@ -581,7 +580,7 @@ class DrivesTest(unittest.TestCase):
         b.packed = False                # the module refuses the next read
         b.keys.append(13)
         b.run_until(b'~', limit=12)
-        self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (8, 2878), (8, 2879), (8, 0)])
+        self.assertEqual(b.requests, [(5, 0), (11, 0), (8, 2878), (8, 2879), (8, 0)])
         self.assertEqual(b.cpu.mem_read(0, 0x40), vectors)
 
     def test_disk_table_is_restored_by_int19(self):
@@ -627,7 +626,7 @@ class DrivesTest(unittest.TestCase):
         b = CardBoard(image=image, saved=[(2, b'OLD.IMG'), (1, b'TEST.IMG')])
         b.keys.append(13)
         b.run_until(b'~', limit=15)
-        self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0), (8, 0), (11, 0)])
+        self.assertEqual(b.requests, [(5, 0), (11, 0), (8, 0), (11, 0)])
 
     def test_bios_b_empty_missing_or_protected(self):
         for mode, name, status in [(0, b'', 0x80), (2, b'GONE.IMG', 0x80), (1, b'TEST.IMG', 3)]:
@@ -644,4 +643,4 @@ class DrivesTest(unittest.TestCase):
             b = CardBoard(image=image, saved=[(2, b'OLD.IMG'), (mode, name)])
             b.keys.append(13)
             b.run_until(b'~', limit=10)
-            self.assertEqual(b.requests, [(5, 0), (5, 0), (11, 0)])
+            self.assertEqual(b.requests, [(5, 0), (11, 0)])

@@ -22,7 +22,7 @@ contain secrets.
 
 Requires a BLE HID keyboard with passkey entry and eight-byte reports or Boot mode.
 
-1. Switch off the previous keyboard, power up and stay in the BIOS menu.
+1. Switch off the previous keyboard, power up and leave the computer at the POST prompt.
 2. Put the new keyboard in pairing mode within 90 seconds. A saved keyboard has the first
    10 seconds to itself.
 3. Type the six digits from the TFT **on that keyboard** and press **Enter**. If asked,
@@ -32,14 +32,14 @@ The saved keyboard reconnects at any time. To pair again, power-cycle the board.
 
 - US layout. **Alt** with keypad digits enters a CP437 code, **Ctrl+Pause** or
   **Ctrl+Scroll Lock** is Ctrl+Break.
-- **Ctrl+Alt+Del** [reboots from drive A](../8088-mainboard/docs/bios-api.md#warm-boot)
-  after OS boot. Either Delete key works, including keypad Del with Num Lock on.
-- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs,
-  not in the BIOS menu and not in games that read held keys.
+- **Ctrl+Alt+Del** requests a [warm boot](../8088-mainboard/docs/bios-api.md#warm-boot)
+  from A or C after the OS starts. Either Delete key works, including keypad Del with Num Lock on.
+- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs.
+  BIOS Setup and games that read held keys disable repeat.
 - **F11** toggles the [frame counter](#frame-counter), **F12** opens the
   [debugger](../8088-mainboard/README.md#f12-debugger). With Ctrl or Alt they go to the
   program.
-- **Info → Keyboard** in the BIOS menu shows the interrupt route.
+- **Info → Keyboard** in BIOS Setup shows the interrupt route.
 
 ## Screen
 
@@ -58,12 +58,14 @@ programs can show zero.
 1. Copy raw 360 KB, 720 KB or 1.44 MB floppy images to the root of a FAT32 card. Names have up to 16
    ASCII characters including `.img`, the list shows 16 images.
 2. Insert the card with power off.
-3. In the BIOS menu open **Drive A → Select image**, for a second disk also **Drive B**.
+3. Press **F2** or **Del** during POST and open **Drive A → Select image**.
+   For a second disk also open **Drive B**.
    A file can be in only one drive.
-4. Press Esc and choose **Boot**.
+4. Return to the main screen and choose **Exit & restart → Restart**. Press Enter at POST.
 
-[SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS creates blank floppy images
-and hard disk C on the card. `SMARTIO.TMP` is an unfinished one, the next new image replaces it.
+[SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS changes A and B and creates
+blank floppy and hard disk images on the card. `SMARTIO.TMP` is an unfinished one, the next new
+image replaces it.
 
 A and B can hold different sizes. The drive page shows the [capacity](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
 Keep original images at their exact size and use a copy or select **Read only**.
@@ -74,14 +76,16 @@ keep a backup and let them finish before power-off.
 
 ### Hard disk C
 
-An image named `C.IMG` in the root of the card is hard disk C. It needs no selection in the
-menu. **Boot** starts it when drive A is empty and shows it below drive A.
+In BIOS Setup open **Drive C → Select image** and select a hard disk image in the
+root of the card. The BIOS boots from C only when A is empty.
 
-- Any size up to 504 MB. Of a larger file the first 504 MB are used. A file the size of a
-  floppy image is not a hard disk.
-- [SMARTIO](../../software/msdos3/README.md#hard-disk-c) creates a formatted one of up to
-  256 MB. `make -C firmware/8088-mainboard hard-disk` creates an empty file on the host for
-  `FDISK` and `FORMAT`.
+- DOS keeps the disk layout in memory. Only BIOS Setup changes C.
+  [SMARTIO](../../software/msdos3/README.md#hard-disk-c) creates images and shows
+  the current disk with `SMARTIO STATUS`.
+- Any size up to 504 MB. Of a larger file the first 504 MB are used. The list shows 16 files
+  larger than a floppy image.
+- SMARTIO creates a formatted one of up to 256 MB. `make -C firmware/8088-mainboard hard-disk`
+  creates an empty file on the host for `FDISK` and `FORMAT`.
 - Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
   shows **Unavailable**. Copy the file again to an empty card.
 - The FAT read-only attribute protects it. It is also read-only if its partition table does

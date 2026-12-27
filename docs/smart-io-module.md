@@ -200,31 +200,37 @@ Wait for each tagged reply before advancing.
 | D, E | Clock synchronization pending, clock unavailable |
 | F | [New image](#new-images) unfinished, repeat the command |
 
-**List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes.
+**List (11)** with argument 000 returns the floppy images, with 001 the hard disks: a count
+byte and 16 NUL-padded ASCII names of 17 bytes.
 
-**Drives (15)** with argument 000 queries both drives. Otherwise bit 8 selects A (0) or
-B (1), bits 9–11 are zero and the low byte is the action:
+**Drives (15)** with argument 000 queries A and B. Otherwise the upper digit selects A (0),
+B (1) or C (2) and the low byte is the action:
 
 | Low byte | Action |
 | --- | --- |
+| 00 | Query C with argument 200 |
 | 10–1F | Select image by zero-based index in the most recent list |
 | 20 | Set read-only |
 | 30 | Set read/write |
 | 40 | Eject |
 
-It returns 36 bytes, A then B. Each drive has a mode byte and a 17-byte name.
+The reply is 36 bytes. A and B return one record each, A first. A request for C returns
+two identical records for the current disk. Only BIOS Setup sends changes for C.
+The module checks the new image and saves the selection before switching its sector map.
+Each record has a mode byte and a 17-byte name.
 The low nibble is 0 for empty, 1 for read-only, 2 for read/write or 3 for
 unavailable. The high nibble is 0 for 1.44 MB, 1 for 360 KB or 2 for 720 KB.
 Empty and unavailable drives always have a zero high nibble. A read-only
 360 KB disk therefore returns 11h. The BIOS strips the high nibble for INT 60h
 and reports the geometry through [INT 13h](../firmware/8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
 
-The module saves only name and access in NVS under `smart-floppy`, keys `a` and
-`b`. It determines capacity from the file length on every open and checks the
+The module saves only name and access in NVS under `smart-floppy`, keys `a`, `b` and `c`.
+It determines capacity from the file length on every open and checks the
 LBA against the selected file before seeking.
 
-**Hard disk (19)** with argument 000 returns 20 bytes for `C.IMG`, words with the low
-byte first:
+**Hard disk (19)** with argument 000 reads the parameters of C before the OS starts.
+After a module restart, a sector request reopens the same image from the saved `c` key.
+The reply has 37 bytes. Words carry the low byte first.
 
 | Offset | Content |
 | --- | --- |
@@ -237,9 +243,10 @@ byte first:
 | 14 | Sectors per track |
 | 15 | 0 no image, 1 read-only, 2 read/write, 3 unavailable |
 | 16 | Number of sectors, 32 bits |
+| 20 | Name[17] |
 
 The first 16 bytes are a fixed disk parameter table with the access mode in its
-reserved last byte. Without a usable image all other bytes are zero.
+reserved last byte. Without a usable image bytes 0–14 and 16–19 are zero.
 
 **Long argument:** a sector of C has seven digits, sent as 2x 3x 2x 3x 2x 3x 4x: the
 drive number 2 and a 24-bit LBA. LBA 012345 is 22 30 21 32 23 34 45. **Check (10)** reads
@@ -309,14 +316,14 @@ Command 1Dh with action 7 creates a blank image on the card:
 | 6 | Name[17] |
 | 23 | Reserved, 75 bytes |
 
-- **Sizes:** 360, 720 and 1440 for a floppy, 5120..262144 for `C.IMG`. The hard disk is cut
+- **Sizes:** 360, 720 and 1440 for a floppy, 5120..262144 for a hard disk, which is cut
   to whole cylinders of 16 heads and 63 sectors.
 - **Levels:** 1 starts, 32 is the full size, 33 gives the file its name. Send them in order
   with the same size and name. Until then the file is `SMARTIO.TMP`. Lower levels make it
   shorter, 0 removes it.
 - A request works for about two seconds. Status F asks for the same command again.
-- **Errors:** A the name is taken, B the card is full, C `C.IMG` is in more than 128
-  fragments, 6 wrong size, name or order.
+- **Errors:** A the name is taken, B the card is full, C the hard disk is in more
+  than 128 fragments, 6 wrong size, name or order.
 - A floppy is erased as a whole. On the hard disk only the partition table, boot sector,
   FATs and root directory are written, free sectors keep what the card held.
 

@@ -84,6 +84,32 @@ class WarmBootTest(unittest.TestCase):
         b.run_until(b'~', 15)
         self.assertEqual(b.requests.count((11, 0)), 3)
 
+    def test_warm_boot_takes_the_new_disk_in_a(self):
+        class Swap(CardBoard):
+            def configure(self):
+                result = super().configure()
+                if self.arg == 0x12:
+                    self.image[:] = floppy("""
+                        mov ax, 0e4eh
+                        int 10h
+                    """)
+                return result
+
+        b = Swap(image=floppy("""
+            mov di, 1000h
+            mov ax, 0b05h
+            mov bx, 0012h
+            int 60h
+            jc fail
+            int 19h
+        """), saved=[(1, b'OLD.IMG'), (0, b'')])
+        b.keys.append(13)
+        b.run_until(b'~', 20)
+        self.assertEqual(b.tx[-2:], b'N~')
+        self.assertNotIn(b'!', b.tx)
+        self.assertEqual(b.saved[0], (2, b'ABC.IMG'))
+        self.assertEqual(bytes(b.lcd[0x54:0x68]).rstrip(), b'ABC.IMG')
+
     def test_uart_retry_after_boot_failure(self):
         image = floppy('''
             mov ax, 0e7eh

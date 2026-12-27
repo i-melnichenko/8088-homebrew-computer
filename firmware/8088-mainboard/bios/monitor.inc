@@ -58,6 +58,12 @@ monitor_loop:
     jc .idle
     call monitor_dispatch
 .idle:
+    cmp byte [es:RESTART_PENDING], 0
+    je .jobs
+    call monitor_wait_tx_empty
+    cli
+    jmp 0FFFFh:0000h
+.jobs:
     call boot_step
     test al, al
     jnz pc_boot

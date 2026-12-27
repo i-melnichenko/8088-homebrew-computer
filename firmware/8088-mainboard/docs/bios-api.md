@@ -79,7 +79,7 @@ and BIOS timeouts follow it.
 ## Warm boot
 
 After disk boot, **Ctrl+Alt+Del** reloads sector zero of the boot drive without the
-RAM test or setup prompt. Both microSD selections, access modes, the UART disk
+RAM test or setup prompt. The microSD selections, access modes, the UART disk
 session and the BIOS ticks survive. A synchronized RTC refreshes the ticks at
 boot. The BIOS rebuilds the interrupt vectors,
 clears the keyboard queue and resets the PIC, PIT and text display. Unsaved
@@ -223,7 +223,7 @@ change is reported once, by AH=16h or by the next transfer, which fails with 06h
 
 ### Hard disk C
 
-`DL=80h` is the image `C.IMG` on the [card](../../smart-io-module/README.md#hard-disk-c).
+`DL=80h` is the image selected for C on the [card](../../smart-io-module/README.md#hard-disk-c).
 The number of hard disks, 0 or 1, is at 0040:0075, the last status at 0040:0074. A boot
 over UART has no hard disk.
 
@@ -427,7 +427,7 @@ Success clears CF. Failure sets CF=1/AH=86h, except for 09h and 0Bh.
 | 08h | CX=milliseconds | Wait/pump host; AX=0 hardware, 1 approximate software |
 | 09h | DS:SI=buffer, CX=count | AX=accepted bytes, DX=0 success/1 timeout-detach/2 offset wrap; CF=error |
 | 0Ah | none | AX=host mode 0/1/2, DX=1 LCD support (not detected presence) |
-| 0Bh | AL=operation, BX=action for operation 5, ES:DI=buffer | Transfer one [Smart IO record](#smart-io-requests) |
+| 0Bh | AL=operation, BX=argument of operations 1 and 5, ES:DI=buffer | Transfer one [Smart IO record](#smart-io-requests) |
 
 - LCD rows are 0..3, columns 0..19. The LCD cannot be detected.
 - Capabilities: bit 0 text console, 1 UART, 2 keyboard, 3 LCD, 4 host sharing, 5 time,
@@ -444,16 +444,18 @@ access port C0h themselves.
 
 | AL | Buffer at ES:DI | Operation |
 | --- | --- | --- |
-| 01h | Read 273 bytes | Image count and 16 names of 17 bytes |
-| 05h | Read 36 bytes | Mode and name of A, then B. BX=0 only reads them |
+| 01h | Read 273 bytes | Image count and 16 names of 17 bytes. BX=0 for floppies, 1 for hard disks |
+| 05h | Read 36 bytes | BX=0000h queries A and B. BX=0200h queries C. Only A and B accept changes |
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
 | 0Dh | Write 98 bytes | Wi-Fi, OTA or new image command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
 | 0Fh | Read 12 bytes | UTC time, date and ticks from one sample. Leaves BIOS ticks unchanged |
 
-- **AL=05h:** a nonzero BX changes drive B: 0110h..011Fh selects an image from the last
-  list, 0120h read-only, 0130h read/write, 0140h ejects. Flush buffers and close files
-  on B first. Changes to A return 86h.
+- For **AL=05h**, set BH=0 for A or 1 for B. BL=10h..1Fh selects an image from the last
+  list, 20h sets read-only, 30h sets read/write and 40h ejects. Flush buffers and close
+  files on the disk first. The reply contains the mode and name of A, then B.
+  BX=0200h returns the current C record twice to keep the 36-byte buffer layout.
+  Requests to change C return CF=1 and AH=86h. Select C in BIOS Setup before DOS starts.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
   [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols and
   [new images](../../../docs/smart-io-module.md#new-images). Erase the password in your

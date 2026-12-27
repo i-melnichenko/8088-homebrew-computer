@@ -37,7 +37,112 @@ struct MemoryStore {
     }
 };
 
+// Hard disks: LOCKED.IMG has the read-only attribute, BROKEN.IMG no usable
+// geometry.
+struct HardStore {
+    Selection saved = {}, trial = {};
+    char names[4][nameSize] = {"WORK.IMG", "LOCKED.IMG", "BROKEN.IMG", "C.IMG"};
+    bool rejectSave = false, gone = false;
+    unsigned commits = 0, opens = 0;
+    Selection opened = {};
+
+    bool loadHard(Selection &s) {
+        s = saved;
+        return true;
+    }
+    bool saveHard(const Selection &s) {
+        if (rejectSave) return false;
+        ++commits;
+        saved = s;
+        return true;
+    }
+    void activateHard() { opened = trial; }
+    const char *lookupHard(unsigned i) { return i < 4 ? names[i] : nullptr; }
+    uint8_t probeHard(const Selection &s) {
+        trial = s;
+        if (gone || !strcmp(s.name, "BROKEN.IMG")) return Missing;
+        return strcmp(s.name, "LOCKED.IMG") ? s.access : ReadOnly;
+    }
+    uint8_t openHard(const Selection &s) {
+        ++opens;
+        opened = s;
+        return probeHard(s);
+    }
+};
+
+static void hardDrive() {
+    constexpr unsigned second = 1 + nameSize;
+    HardStore store;
+    uint8_t bytes[configSize];
+    char name[nameSize];
+    auto shows = [&](uint8_t mode, const char *name) {
+        return bytes[0] == mode && !strcmp((char *)bytes + 1, name) &&
+               !memcmp(bytes, bytes + second, second);
+    };
+
+    HardDrive<HardStore> disk(store);
+    assert(disk.start(name) == EmptyDrive && !name[0] && !disk.ready());
+    assert(disk.configure(0, bytes) == Ok && shows(EmptyDrive, ""));
+    assert(disk.configure(SetRO, bytes) == NoDisk && !store.commits && !store.opens);
+
+    // Setup publishes the validated map immediately after saving.
+    assert(disk.configure(Select + 3, bytes) == Ok && shows(ReadWrite, "C.IMG"));
+    assert(disk.writable() && !strcmp(store.opened.name, "C.IMG"));
+    assert(disk.configure(Select, bytes) == Ok && shows(ReadWrite, "WORK.IMG"));
+    assert(disk.resume() && !strcmp(store.opened.name, "WORK.IMG"));
+    assert(disk.start(name) == ReadWrite && !strcmp(name, "WORK.IMG"));
+    assert(!store.opens && store.commits == 2);
+    {
+        HardDrive<HardStore> restarted(store); // the module alone
+        assert(restarted.resume() && !strcmp(store.opened.name, "WORK.IMG"));
+        assert(restarted.configure(0, bytes) == Ok && shows(ReadWrite, "WORK.IMG"));
+        HardDrive<HardStore> reset(store);
+        assert(reset.start(name) == ReadWrite && !strcmp(name, "WORK.IMG"));
+        assert(reset.start(name) == ReadWrite && store.opens == 2 && store.commits == 2);
+    }
+
+    // Access. Choosing the same file again keeps it, an attribute wins.
+    assert(disk.configure(SetRO, bytes) == Ok && shows(ReadOnly, "WORK.IMG"));
+    assert(!disk.writable());
+    assert(disk.configure(Select, bytes) == Ok && bytes[0] == ReadOnly);
+    assert(disk.start(name) == ReadOnly && disk.ready() && !disk.writable());
+    assert(disk.configure(Select + 1, bytes) == Ok && shows(ReadOnly, "LOCKED.IMG"));
+    assert(disk.configure(SetRW, bytes) == Protected);
+
+    // Failures change nothing.
+    const unsigned commits = store.commits;
+    assert(disk.configure(Select + 2, bytes) == BadImage && disk.configure(Select + 4, bytes) == BadImage);
+    assert(disk.configure(0x21, bytes) == Invalid && disk.configure(0x50, bytes) == Invalid);
+    store.rejectSave = true;
+    assert(disk.configure(Select, bytes) == SaveError && store.commits == commits);
+    assert(disk.configure(0, bytes) == Ok && shows(ReadOnly, "LOCKED.IMG"));
+    assert(disk.configure(Eject, bytes) == SaveError);
+    assert(disk.start(name) == ReadOnly && disk.ready() && !disk.writable());
+    assert(!strcmp(name, "LOCKED.IMG") && !strcmp(store.opened.name, name));
+    assert(!strcmp(store.saved.name, name) && store.commits == commits);
+    store.rejectSave = false;
+
+    // No disk at all.
+    HardDrive<HardStore> last(store);
+    assert(last.configure(Eject, bytes) == Ok && shows(EmptyDrive, ""));
+    assert(last.start(name) == EmptyDrive && !name[0] && !last.resume());
+    assert(last.configure(Select, bytes) == Ok && last.start(name) == ReadWrite);
+    store.gone = true;
+    HardDrive<HardStore> card(store);          // another card
+    assert(card.start(name) == Missing && !strcmp(name, "WORK.IMG") && !card.resume());
+    assert(card.configure(0, bytes) == Ok && shows(Missing, "WORK.IMG"));
+    store.gone = false;
+    assert(card.start(name) == ReadWrite);
+
+    strcpy(store.saved.name, "../C.IMG");
+    HardDrive<HardStore> damaged(store);
+    assert(damaged.start(name) == Missing && !name[0]);
+    assert(damaged.configure(0, bytes) == SaveError);
+}
+
 int main() {
+    hardDrive();
+    assert(!hardDiskImage(2880 * blockSize) && hardDiskImage(2881 * blockSize));
     for (unsigned count : {720u, 1440u, 2880u}) {
         const unsigned bytes = count * blockSize;
         assert(imageFormat(bytes) == (count == 720 ? Floppy360 : count == 1440 ? Floppy720 : Floppy1440));

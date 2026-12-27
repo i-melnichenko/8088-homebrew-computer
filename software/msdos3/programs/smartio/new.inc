@@ -8,6 +8,7 @@ NEW_TAKEN    equ 10                      ; statuses, the next two in new_errors
 NEW_MORE     equ 15                      ; send the same level again
 NEW_NAME_MAX equ NAME_SIZE - 1 - 4       ; without .IMG
 FLOPPY_MAX   equ 1440                    ; KB
+HARD_DISK_MAX equ 256                    ; MB, less than any floppy has KB
 IMAGES_MAX   equ 16
 IMAGES_NONE  equ 3
 
@@ -15,9 +16,8 @@ IMAGES_NONE  equ 3
 ; and returns CF=1 to stop. CF=1 on failure, SI=what happened, DI=what to do or 0.
 new_create:
     mov byte [new_level], 0
-    call new_floppy
-    jnc .up
-    call read_images                 ; another one could push an image off the list
+    call new_drive
+    call drive_images                ; another one could push an image off the list
     jc .no_list
     cmp byte [images], IMAGES_MAX
     jb .up
@@ -87,6 +87,15 @@ new_floppy:
 .done:
     ret
 
+; Set `drive` to the one that takes the new image: B or C.
+new_drive:
+    mov byte [drive], DRIVE_C
+    call new_floppy
+    jnc .done
+    mov byte [drive], 1
+.done:
+    ret
+
 ; AH=status -> SI=what happened, DI=what to do or 0. Clobbers BX.
 new_error:
     mov bl, ah
@@ -98,13 +107,6 @@ new_error:
     shl bx, 1
     mov si, [new_errors+bx]
     mov di, [new_errors+bx+2]
-    test bx, bx
-    jnz .done
-    call new_floppy
-    jc .done
-    mov si, err_hard_disk
-    mov di, fix_hard_disk
-.done:
     ret
 
 ; Clobbers AX/CX/DI.
@@ -165,7 +167,7 @@ new_percent:
 .done:
     ret
 
-; NEW name.IMG 360 | 720 | 1440, NEW C.IMG megabytes
+; NEW name.IMG 360 | 720 | 1440, NEW name.IMG megabytes
 cmd_new:
     call next_word
     jc .bad
@@ -184,13 +186,12 @@ cmd_new:
     jc .bad
     push ax
     call no_more
-    mov si, name
-    mov di, hard_disk
-    mov cx, hard_disk.end - hard_disk
-    repe cmpsb
     pop ax
+    cmp ax, FLOPPY_MAX
+    ja .bad
     mov cx, 1
-    jne .size
+    cmp ax, HARD_DISK_MAX
+    ja .size
     mov cx, 1024
 .size:
     mul cx
@@ -206,13 +207,20 @@ cmd_new:
     call newline
     popf
     jc .failed
+    cmp byte [drive], DRIVE_C
+    jne .floppy
     mov si, new_hard_ready
-    call new_floppy
-    jnc .ready
+    call puts_line
+    jmp done
+.floppy:
     mov si, new_ready
     call puts
+    mov dl, [drive]
+    add dl, 'A'
+    call putc
+    mov si, space
+    call puts
     mov si, name
-.ready:
     call puts_line
     jmp done
 .failed:
@@ -277,14 +285,11 @@ err_many:       db 'Too many images',0
 fix_many:       db 'The list holds 16',0
 err_name:       db 'Invalid name',0
 fix_name:       db 'Use A-Z and 0-9',0
-err_hard_disk:  db 'C.IMG exists',0
-fix_hard_disk:  db 'Rename it on a PC',0
 new_stopped:    db 'Cancelled',0
 new_creating:   db 13,'Creating ',0
-new_ready:      db 'Ready. To use it enter SMARTIO B ',0
-new_hard_ready: db 'Ready. Enter REBOOT to use drive C.',0
-hard_disk:      db 'C.IMG',0
-.end:
+new_hard_ready: db 'Hard disk created. '
+new_hard_hint:  db 'Select it in BIOS Setup under Drive C.',0
+new_ready:      db 'Ready. To use it enter SMARTIO ',0
 percent:        db '  0%',0
 
 section .bss

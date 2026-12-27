@@ -18,6 +18,10 @@ def screen(board, expected, *, frame=-1):
     words = board.words[:end]
     with patch.object(board, 'words', words):
         assert expected in '\n'.join(board.tft()), expected
+    return encode(words)
+
+
+def encode(words):
     return bytes(b for op, v in words for b in (op << 4 | v >> 4, 0x90 | v & 15))
 
 
@@ -32,17 +36,17 @@ def post():
     full = CardBoard(wait_for_menu=False)
     partial = VideoBoard(ram_mask=3, pic=True, pit='stopped', irq_delivery='working',
                          wait_for_menu=False)
-    startup = screen(full, 'Press F2 or DEL to enter BIOS menu', frame=0)
+    startup = screen(full, 'Press F2 or DEL to enter BIOS Setup', frame=0)
     sheet(startup, screen(partial, 'Disk boot requires IRQ0', frame=0))
 
 
 def menus():
-    b = CardBoard(saved=[(1, b'MSDOS331.IMG'), (2, b'DATA.IMG')],
-                  image_b=bytes(737280), wait_for_menu=False)
+    b = CardBoard(saved=[(1, b'MSDOS331.IMG'), (2, b'DATA.IMG')], image_b=bytes(737280),
+                  hard=bytes(40 * 1008 * 512), geometry=(16, 63), wait_for_menu=False)
     b.names = [b'HOME8088.IMG', b'MSDOS331.IMG', b'QNX221.IMG', b'DATA.IMG', b'GAMES.IMG']
     b.navigate([0x13])  # F2. The menu reads the drives as it opens
-    main = screen(b, 'MAIN MENU')
-    b.navigate([UP])
+    main = screen(b, 'BIOS SETUP')
+    b.navigate([UP, UP])
     info = screen(b, 'Protocol')
     b.navigate([DOWN, DOWN, DOWN])
     selected = screen(b, '► Drive B')
@@ -51,9 +55,13 @@ def menus():
     drive = screen(b, 'Enter Toggle')
     b.navigate([UP, ENTER])
     images = screen(b, 'DRIVE B: SELECT IMAGE')
+    b.navigate([ESC, ESC, DOWN])
+    hard = screen(b, '► Drive C')
+    b.navigate([ESC])
+    restart = screen(b, 'RESTART COMPUTER?')
     empty = CardBoard()
     empty.navigate([ENTER])
-    sheet(main, info, selected, drive, images, screen(empty, 'No disk inserted'))
+    sheet(main, info, selected, drive, images, screen(empty, 'No disk inserted'), hard, restart)
 
 
 def memory(phase, fail=False):
@@ -102,7 +110,7 @@ def diagnostics():
     def irq(**options):
         b = VideoBoard(**options)
         b.words.clear()
-        b.keys.extend([DOWN, DOWN, DOWN, ENTER, DOWN, ENTER])
+        b.keys.extend([DOWN]*3 + [ENTER, DOWN, ENTER])
         b.advance(2700000)
         return b
 
@@ -166,7 +174,42 @@ def update():
     sheet(ready, writing, written, reading, frame('Read complete'), failed)
 
 
+def smartio():
+    # Requires a local MS-DOS disk mounted at build/msdos331.img. INT 10h
+    # updates individual cells directly, without monitor frame boundaries.
+    from test_smartio import SmartIOUtilityTest, HOME
+    dos = SmartIOUtilityTest()
+    b = dos.boot()
+    b.saved = [(1, b'MSDOS331.IMG'), (2, b'DATA.IMG')]
+    b.names = [b'HOME8088.IMG', b'MSDOS331.IMG', b'QB45.IMG', b'DATA.IMG', b'GAMES.IMG']
+    b.network = HOME
+    dos.menu(b)
+
+    def capture(expected, *keys, wait=1500000):
+        page = dos.press(b, *keys, wait=wait)
+        assert expected in '\n'.join(page), page
+        return encode(b.words)
+
+    main = capture('► Drive B', DOWN)
+    images = capture('DRIVE B: SELECT IMAGE', ENTER, ENTER)
+    new = capture('► Hard disk 32 MB', ESC, ESC, DOWN, ENTER, *[DOWN]*5, wait=3000000)
+    name = capture('WORK_', ENTER, *b'work')
+    b.type_keys([ENTER])
+    for _ in range(300):
+        b.advance(10000)
+        if b.level >= 22:
+            break
+    progress = capture('BUSY', wait=1)
+    created = capture('HARD DISK CREATED', wait=3000000)
+    wifi = capture('► Scan networks', ESC, DOWN, ENTER)
+    ota = capture('OTA UPDATE?', ESC, DOWN, ENTER)
+    sheet(main, images, new, name, progress, created, wifi, ota)
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['smartio']:
+        smartio()
+        sys.exit()
     post()
     menus()
     diagnostics()

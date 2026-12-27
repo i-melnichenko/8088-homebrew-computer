@@ -4,6 +4,14 @@ MENU_FIELD equ 20                     ; fixed width of an Info or status field
 ; AL=key; return AL=1 only to start disk boot.
 menu_key:
     mov ah, [es:MENU_PAGE]
+    cmp ah, PAGE_EXIT
+    jne .page
+    call confirm_key
+    jc .main
+    jnz boot_idle
+    mov byte [es:RESTART_PENDING], 1
+    jmp boot_idle
+.page:
     cmp ah, PAGE_IMAGES
     jae boot_key
     cmp ah, PAGE_MENU
@@ -62,26 +70,28 @@ menu_key:
     mov byte [es:MENU_SELECTED], 0
     jmp .changed
 .choose:
+    cmp al, KEY_BACK
+    je .exit
     cmp al, KEY_ENTER
     jne .nothing
     mov al, [es:MENU_SELECTED]
     cmp al, MENU_DIAGNOSTICS_INDEX
+    jb drive_open
     je .open_diagnostics
-    ja .nothing                      ; Info is already in the help pane
-    cmp al, MENU_BOOT_INDEX
-    je boot_drive_a
-    jmp drive_open
+    cmp al, MENU_EXIT_INDEX
+    jne .nothing                      ; Info is already in the help pane
+.exit:
+    mov al, PAGE_EXIT
+    jmp boot_page
 .open_diagnostics:
     mov byte [es:DIAG_ITEM], 0
     jmp .show_diagnostics
 .changed:
-    xor al, al                       ; Boot shows and starts A
-    cmp byte [es:MENU_SELECTED], MENU_DRIVE_B_INDEX
-    jne .drive
-    inc al
-.drive:
+    mov al, [es:MENU_SELECTED]
+    cmp al, SD_DRIVE_C
+    ja boot_dirty
     mov [es:SD_DRIVE], al
-    mov byte [es:MENU_DIRTY], 1
+    jmp boot_dirty
 .nothing:
     xor al, al
     ret
@@ -91,7 +101,7 @@ menu_render:
     cmp byte [es:MENU_DIRTY], 0
     je .done
     mov byte [es:MENU_DIRTY], 0
-    ; The main menu names the images in both drives. Read them before its
+    ; Setup opens on drive A. Read the drives before its
     ; first frame and leave the previous screen up until they arrive.
     cmp byte [es:MENU_PAGE], PAGE_MENU
     jne ui_schedule

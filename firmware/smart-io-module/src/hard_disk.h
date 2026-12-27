@@ -4,7 +4,7 @@
 
 // Hard disk C: a raw image with a partition table. No card access here.
 namespace floppy {
-constexpr unsigned hardDiskSize = 20;
+constexpr unsigned hardDiskSize = 20; // without the name
 
 struct Geometry {
     uint16_t cylinders;

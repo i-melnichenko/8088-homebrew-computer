@@ -34,8 +34,9 @@ original size. Smart IO allows different formats in A and B, including a
 at offset zero must end in `55 AA`. Data disks do not need that signature.
 
 **microSD:** copy both images to the [card](../../firmware/smart-io-module/README.md#microsd),
-select `MSDOS331.IMG` for **Drive A** (read only is enough) and `DATA.IMG` for **Drive B**,
-then choose **Boot**.
+press **F2** or **Del** during POST and select `MSDOS331.IMG` for **Drive A** (read only
+is enough) and `DATA.IMG` for **Drive B**. Choose **Exit & restart → Restart**.
+At the POST prompt, press Enter to boot from A.
 
 **UART:** drive A only, from a working copy:
 
@@ -48,22 +49,25 @@ tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
 
 ## Hard disk C
 
-1. Boot DOS from A and enter `SMARTIO NEW C.IMG 32` for a disk of 32 MB, or choose
-   **New image** in the `SMARTIO` menu. The disk is already partitioned and formatted.
-2. Restart with `REBOOT` and boot from A again. DOS now has drive C.
-3. Enter `SYS C:`, then `COPY A:*.* C:` for `COMMAND.COM` and the DOS tools.
-4. To start from C, choose **Drive A → Eject** in the BIOS menu, then **Boot**.
+1. Boot DOS from A. Enter `SMARTIO NEW DOS.IMG 32` or choose **New image** in the
+   `SMARTIO` menu. The image is partitioned and formatted. C stays unchanged.
+2. Run `REBOOT` and press **F2** or **Del** during POST. In BIOS Setup open
+   **Drive C → Select image** and choose `DOS.IMG`. Leave the system floppy in A.
+3. Choose **Exit & restart → Restart**. Press Enter at POST to boot DOS from A. The new disk
+   is now in C. Enter `SYS C:`, then `COPY A:*.* C:` for `COMMAND.COM` and the DOS tools.
+4. To boot from C, run `REBOOT`, open BIOS Setup again and choose **Drive A → Eject**,
+   then **Exit & restart → Restart**. Press Enter at POST. **Ctrl+Alt+Del** skips Setup.
 
 Sizes go from 5 to 256 MB. DOS does not start from a larger disk. For files only, up to
-504 MB, create the image on the host, copy it to the root of the card as `C.IMG` and run
-`FDISK` and `FORMAT C:`:
+504 MB, create the image on the host, copy it to the root of the card, select it for
+**Drive C** and run `FDISK` and `FORMAT C:`:
 
 ```sh
 make -C firmware/8088-mainboard hard-disk HARD_DISK_MB=504
 ```
 
-With a disk in A the computer starts from A. While DOS runs from C, drive A stays empty, B can be
-changed with `SMARTIO`. `FDISK` warns that other DOS versions may not read a partition above 32 MB.
+With a disk in A the computer starts from A. `FDISK` warns that other DOS versions may not
+read a partition above 32 MB.
 
 ## Programs on B
 
@@ -82,27 +86,30 @@ Before replacing a writable image, [back it up](../README.md#private-files).
 
 ## Smart IO utility
 
-`SMARTIO` changes drive B, creates disk images, sets up Wi-Fi, sets the DOS clock and updates
-the module. Without arguments it opens a menu. A failed command sets ERRORLEVEL 1.
+`SMARTIO` changes the disks in A and B, creates disk images, sets up Wi-Fi, sets the DOS
+clock and updates the module. Without arguments it opens a menu. A failed command sets ERRORLEVEL 1.
 
 ![SMARTIO menu: main page, image list, new image, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
 
 | Command | Action |
 | --- | --- |
-| `SMARTIO STATUS` | Show drives and Wi-Fi |
+| `SMARTIO STATUS` | Show A, B, C and Wi-Fi |
 | `SMARTIO TIME` | Set the DOS date and time from the ESP32 in UTC |
-| `SMARTIO LIST` | List images on the card |
-| `SMARTIO B DATA.IMG` | Put an image in B, `/R` for read only |
-| `SMARTIO B /R`, `/W`, `/E` | Read only, read/write, eject |
+| `SMARTIO LIST` | List floppy and hard disk images and their drives |
+| `SMARTIO B DATA.IMG` | Put an image in B, `/R` for read only. The same for A |
+| `SMARTIO B /R`, `/W`, `/E` | Read only, read/write, eject. The same for A |
 | `SMARTIO NEW GAMES.IMG 720` | Create a formatted floppy image of 360, 720 or 1440 KB on the card |
-| `SMARTIO NEW C.IMG 32` | Create [hard disk C](#hard-disk-c) of 5 to 256 MB |
+| `SMARTIO NEW WORK.IMG 32` | Create a formatted [hard disk](#hard-disk-c) image of 5 to 256 MB |
 | `SMARTIO WIFI SCAN` | List networks, `key` marks a password |
 | `SMARTIO WIFI JOIN network` | Ask for the password, connect and save |
 | `SMARTIO WIFI ON`, `OFF`, `FORGET` | Connect to the saved network, disconnect, erase it |
 | `SMARTIO OTA` | [Update over Wi-Fi](../../firmware/smart-io-module/README.md#update-over-wi-fi), restarts the computer |
 
-- Close files on B before a change. Keep a BAT file that changes B on A.
-- Change drive A in the BIOS menu.
+- Close files on a disk before you change it. A BAT file must not be on the disk it changes.
+- Only BIOS Setup can select, protect or eject the image in [drive C](#hard-disk-c).
+- The computer also starts from the disk you leave in A.
+- Keep `COMMAND.COM` on every disk you put in A if DOS started from A. DOS reads it again
+  after large programs. Without it only a restart helps.
 - Select names with a space in the menu.
 - A new image never replaces a file. Its name has up to 12 characters before `.IMG`.
   Esc in the menu or Ctrl+C stops and removes it.
