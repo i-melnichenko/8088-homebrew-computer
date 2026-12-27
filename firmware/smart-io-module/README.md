@@ -25,7 +25,7 @@ Requires a BLE HID keyboard with passkey entry and eight-byte reports or Boot mo
 1. Switch off the previous keyboard, power up and leave the computer at the POST prompt.
 2. Put the new keyboard in pairing mode within 90 seconds. A saved keyboard has the first
    10 seconds to itself.
-3. Type the six digits from the TFT **on that keyboard** and press **Enter**. If asked,
+3. Type the six digits from the display **on that keyboard** and press **Enter**. If asked,
    tap **Shift**. Wait for `Keyboard saved`.
 
 The saved keyboard reconnects at any time. To pair again, power-cycle the board.
@@ -67,8 +67,8 @@ programs can show zero.
 blank floppy and hard disk images on the card. `SMARTIO.TMP` is an unfinished one, the next new
 image replaces it.
 
-A and B can hold different sizes. The drive page shows the [capacity](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
-Keep original images at their exact size and use a copy or select **Read only**.
+A and B can hold different sizes. The exact file size selects the
+[format](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.
 
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:
@@ -79,18 +79,17 @@ keep a backup and let them finish before power-off.
 In BIOS Setup open **Drive C → Select image** and select a hard disk image in the
 root of the card. The BIOS boots from C only when A is empty.
 
-- DOS keeps the disk layout in memory. Only BIOS Setup changes C.
-  [SMARTIO](../../software/msdos3/README.md#hard-disk-c) creates images and shows
-  the current disk with `SMARTIO STATUS`.
+- Only BIOS Setup changes C, because DOS keeps the disk layout in memory.
+  `SMARTIO STATUS` shows the current image.
 - Any size up to 504 MB. Of a larger file the first 504 MB are used. The list shows 16 files
   larger than a floppy image.
-- `make -C firmware/8088-mainboard msdos3-hdd` builds a [bootable DOS hard disk](../../software/msdos3/README.md#hard-disk-c)
-  named `hdd-331-all.img` (32 MB by default). All DOS programs run with A and B empty.
-- SMARTIO creates a formatted disk of up to 256 MB. `make -C firmware/8088-mainboard hard-disk`
-  creates an empty file on the host for `FDISK` and `FORMAT`.
+- `make -C firmware/8088-mainboard msdos3-hdd` builds a [bootable disk](../../software/msdos3/README.md#hard-disk-c)
+  with DOS and all programs, `make -C firmware/8088-mainboard hard-disk` an empty file for
+  `FDISK` and `FORMAT`. [SMARTIO](../../software/msdos3/README.md#smart-io-utility) creates
+  formatted disks of up to 256 MB.
 - Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
   shows **Unavailable**. Copy the file again to an empty card.
-- The FAT read-only attribute protects it. It is also read-only if its partition table does
+- The FAT read-only attribute protects the image. It is also read-only if its partition table does
   not show how many [heads and sectors](../8088-mainboard/docs/bios-api.md#hard-disk-c) the disk has.
 
 ## Wi-Fi
@@ -109,7 +108,7 @@ After a module restart the first successful synchronization is required again.
 ## Update over Wi-Fi
 
 1. Save your work and run `SMARTIO OTA`.
-2. When the TFT shows **READY**, upload within five minutes:
+2. When the display shows **READY**, upload within five minutes:
 
    ```sh
    pio run -t ota

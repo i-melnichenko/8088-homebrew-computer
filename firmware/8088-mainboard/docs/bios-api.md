@@ -121,7 +121,7 @@ IO only mode 03h is available. There is one display page and no memory at B800:0
 | AH | Inputs | Result |
 | --- | --- | --- |
 | 00h | AL=mode above | Select and clear page, home cursor, CF=0 on success. Text modes also clear UART and restore OS status on the LCD. Unavailable modes return CF=1/AH=86h |
-| 01h | CX=cursor shape | Keep the shape for AH=03h. CH bits 6..5 = 01 hide the cursor. The TFT always draws an underline |
+| 01h | CX=cursor shape | Keep the shape for AH=03h. CH bits 6..5 = 01 hide the cursor. The display always draws an underline |
 | 02h | BH=page 0..7, DH=row, DL=column | Set the cursor of the page. A position outside the page hides the cursor. ANSI positioning on UART |
 | 03h | BH=page 0..7 | DX=cursor, CX=shape |
 | 04h | none | AH=0, the light pen is not triggered |
@@ -129,7 +129,7 @@ IO only mode 03h is available. There is one display page and no memory at B800:0
 | 06h | AL=rows, BH=attribute, CH,CL=top left, DH,DL=bottom right | Scroll the window up and fill the new rows with spaces in BH. AL=0 clears the window |
 | 07h | same as 06h | Scroll the window down |
 | 08h | BH=0 | AL=character, AH=attribute at the cursor. Text modes after OS boot, otherwise CF=1/AH=86h |
-| 09h | BH=0, AL=CP437, BL=attribute, CX=count | TFT text only. Repeat without moving cursor, clipped at page end. Low nibble foreground, high nibble background. UART omits color and control glyphs |
+| 09h | BH=0, AL=CP437, BL=attribute, CX=count | Requires a display in text mode. Repeat without moving cursor, clipped at page end. Low nibble foreground, high nibble background. UART omits color and control glyphs |
 | 0Ah | BH=0, AL=CP437, CX=count | As 09h, but each cell keeps its attribute |
 | 0Eh | AL=character | Teletype output with CR, LF, BS and BEL. Each cell keeps its attribute. A row scrolled in at the bottom takes the attribute at the cursor |
 | 0Fh | none | AL=mode, AH=columns, BH=0 |
@@ -452,7 +452,7 @@ access port C0h themselves.
 | AL | Buffer at ES:DI | Operation |
 | --- | --- | --- |
 | 01h | Read 273 bytes | Image count and 16 names of 17 bytes. BX=0 for floppies, 1 for hard disks |
-| 05h | Read 36 bytes | BX=0000h queries A and B. BX=0200h queries C. Only A and B accept changes |
+| 05h | Read 36 bytes | BX=0000h queries A and B. BX=0200h queries C. Other values change A or B |
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
 | 0Dh | Write 98 bytes | Wi-Fi, OTA or new image command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
@@ -462,7 +462,7 @@ access port C0h themselves.
   list, 20h sets read-only, 30h sets read/write and 40h ejects. Flush buffers and close
   files on the disk first. The reply contains the mode and name of A, then B.
   BX=0200h returns the current C record twice to keep the 36-byte buffer layout.
-  Requests to change C return CF=1 and AH=86h. Select C in BIOS Setup before DOS starts.
+  Requests to change C return CF=1 and AH=86h.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
   [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols and
   [new images](../../../docs/smart-io-module.md#new-images). Erase the password in your

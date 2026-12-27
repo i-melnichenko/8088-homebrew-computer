@@ -977,7 +977,7 @@ class MonitorVideoTest(unittest.TestCase):
         self.assertEqual(page[24], ' '*31 + 'Esc Exit')
         self.assertEqual(b.colors[9*40+21], 0x70)
         self.assertEqual(b.colors[9*40+38], 0x71)
-        b.keys.append(13)            # no second page on the TFT
+        b.keys.append(13)            # no second page on the display
         b.advance(80000)
         self.assertEqual(b.tft(), page)
         b.keys.extend([6,6,6,6,6])   # replace the hint while erasing the long pane

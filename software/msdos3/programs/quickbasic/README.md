@@ -10,9 +10,9 @@ BRUN45.EXE   BRUN45.LIB   QB.BI        QB.LIB
 QB.QLB       QB45QCK.HLP  QB45ENER.HLP QB45ADVR.HLP
 ```
 
-On the [system HDD](../../README.md#programs-on-c), enter `QB` at `C>`. For floppy use,
+On the [system HDD](../../README.md#programs-on-c), enter `QB`. For floppy use,
 [build and mount](../../README.md#programs-on-b) `qb45.img` in B. QuickBASIC needs the
-Smart IO TFT and a writable disk to save or compile.
+Smart IO display and a writable disk to save or compile.
 
 ## Compile and run
 

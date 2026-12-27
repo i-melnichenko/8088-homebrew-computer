@@ -276,6 +276,7 @@ class GraphicsTest(unittest.TestCase):
             else:
                 self.assertIsNone(b.page)
                 self.assertIn(b'%dx25' % cols, b.tx)
+                self.assertEqual(bytes(b.lcd[0x40:0x54]).rstrip(), b'VIDEO + UART %dX25' % cols)
         b.keys.append(27)
         b.run_until(b'A> ')
         self.assertEqual(b.cpu.mem_read(0x449, 3), b'\x03\x50\0')

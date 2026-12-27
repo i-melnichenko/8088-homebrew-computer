@@ -7,12 +7,12 @@ to its `build/` directory.
 | --- | --- | --- | --- |
 | [HOME8088](home8088/README.md) | `make os` | `home8088.img` | 128 KiB |
 | [MS-DOS 3.31 on C](msdos3/README.md#hard-disk-c) | `make msdos3-hdd` | `hdd-331-all.img` | 640 KiB, DOS, program originals and a host C compiler |
-| [MS-DOS 3.31 on A](msdos3/README.md#boot) | `make msdos3-floppy` | `msdos331.img` | 640 KiB, local DOS disk |
+| [MS-DOS 3.31 on A](msdos3/README.md#system-floppy) | `make msdos3-floppy` | `msdos331.img` | 640 KiB, local DOS disk |
 | [QNX 2.21](qnx/README.md), experimental | `make qnx` | `qnx221.img` | 512 KiB, local QNX disk |
 
-`make msdos3` builds both DOS images. All use the same BIOS and need a working PIC and PIT. Boot from
-[microSD](../firmware/smart-io-module/README.md#microsd) or with
-[boardctl](../tools/boardctl/README.md#boot-a-disk-image) over UART. MS-DOS also supports B and [C](msdos3/README.md#hard-disk-c) on microSD.
+`make msdos3` builds both DOS images. All systems need a working PIC and PIT. Boot from
+[microSD](../firmware/smart-io-module/README.md#microsd) or, with a floppy image, over UART
+with [boardctl](../tools/boardctl/README.md#boot-a-disk-image).
 
 ## Private files
 

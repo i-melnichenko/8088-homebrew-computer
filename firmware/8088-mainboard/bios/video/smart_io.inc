@@ -7,8 +7,8 @@ video_description:
     mov si, .wide
 .done:
     ret
-.narrow: db 'TFT + UART 40X25', 0
-.wide:   db 'TFT + UART 80X25', 0
+.narrow: db 'VIDEO + UART 40X25', 0
+.wide:   db 'VIDEO + UART 80X25', 0
 
 ; Request a video session without assuming keyboard or card support implies F5.
 video_monitor_init:

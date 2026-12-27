@@ -145,9 +145,7 @@ from the raw image length. All sectors are 512 bytes.
 | 1 | 360 KB | 720 |
 | 2 | 720 KB | 1440 |
 
-For 1.44 MB, `boardctl` retains the empty or single-byte mount used by older
-BIOS versions. Smaller images require the two-byte form, which those versions
-reject. Invalid access or format values leave the previous mount unchanged.
+Invalid access or format values leave the previous mount unchanged.
 
 **Mount and boot.** DISK_MOUNT requires the idle monitor. The mode, read-only without a
 payload or with 0, writable with 1, stays until Reset. DISK_BOOT also requires mode 2,

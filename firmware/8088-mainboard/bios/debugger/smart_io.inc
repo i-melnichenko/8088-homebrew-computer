@@ -115,7 +115,7 @@ debug_driver_key:
     clc
     ret
 
-; The TFT can keep the overlay up until INT 1 sends the next frame.
+; The display can keep the overlay up until INT 1 sends the next frame.
 debug_driver_step:
     clc
     ret

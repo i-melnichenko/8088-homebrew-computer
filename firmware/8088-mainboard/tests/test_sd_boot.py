@@ -769,7 +769,7 @@ class SDTest(unittest.TestCase):
         b.type_keys(b'\r')
         prompt = b'\r\nA>'
         b.run_until(prompt, 220)
-        # CP437 superscript n and black square seen after A> on the TFT.
+        # CP437 superscript n and black square seen after A> on the display.
         b.rx.extend(b'\xfc\xfe')
         b.advance(100000)
         self.assertEqual(b.text().split(prompt, 1)[1], b'')

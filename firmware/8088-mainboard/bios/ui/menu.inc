@@ -136,7 +136,7 @@ ui_step:
     mov al, [es:UI_BEGIN]
     test al, al
     je .line
-    ; Short mailbox operations keep the last complete screen on the TFT.
+    ; Short mailbox operations leave the last complete frame on screen.
     ; Wait for video_menu_ready first so F6 cannot overwrite a key reply.
     cmp byte [es:UI_PAGE], PAGE_SD_BUSY
     jne .begin

@@ -56,7 +56,7 @@ tft_position:
     ret
 
 ; The ROM finishes a pending keyboard request before a video command.
-; Restore the existing cursor so the BIOS and TFT stay in sync.
+; Restore the existing cursor so the BIOS and display stay in sync.
 ; Clobbers AX, BX and DX, returning the cursor in DX.
 sync_cursor:
     mov byte [cs:painting], 1

@@ -1,4 +1,4 @@
-"""Smart IO records for programs through INT 60h, and a display without a TFT."""
+"""Smart IO records for programs through INT 60h, and an independent display driver."""
 import binascii
 from pathlib import Path
 import subprocess

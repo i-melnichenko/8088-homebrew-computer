@@ -62,7 +62,7 @@ test-emulator:
 test: test-emulator
 	docker run --rm $(EMULATOR_IMAGE)
 
-# Capture the assembled ROM in Unicorn and use the same rasterizer as the TFT.
+# Capture the assembled ROM in Unicorn and use the same rasterizer as the display.
 .PHONY: renders
 ifeq ($(shell uname -s),Darwin)
 renders: CXXFLAGS += -isysroot $(shell xcrun --sdk macosx --show-sdk-path)

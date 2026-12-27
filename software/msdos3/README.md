@@ -1,7 +1,7 @@
 # Microsoft MS-DOS 3.31
 
 The revision-2 board needs 640 KiB. With Smart IO, the [system hard disk](#hard-disk-c)
-boots DOS and runs all programs with both floppy drives empty. The [system floppy](#boot)
+boots DOS and runs all programs with both floppy drives empty. The [system floppy](#system-floppy)
 also works over UART.
 
 ## Build
@@ -36,41 +36,17 @@ The HDD defaults to 32 MB. To change it, use an integer from 5 to 256, for examp
 `make msdos3-hdd HARD_DISK_MB=64`. Like SMARTIO, the builder rounds down to whole cylinders
 and chooses FAT12 or FAT16.
 
-Rebuilding replaces the selected images. Keep working copies in
-[private/disks](../README.md#private-files) and back up the card before replacing a writable image.
-
-## Boot
-
-You can also mount existing raw 360 KB and 720 KB images directly. Keep the
-original size. Smart IO allows different formats in A and B, including a
-1.44 MB system disk in A and a 360 KB data disk in B. For booting, the sector
-at offset zero must end in `55 AA`. Data disks do not need that signature.
-
-**Floppy on microSD** — Copy `msdos331.img` to the root of the [card](../../firmware/smart-io-module/README.md#microsd).
-Press **F2** or **Del** during POST and select `MSDOS331.IMG` for **Drive A** (read only
-is enough). **Drive B** can stay empty. Choose **Exit & restart → Restart** and press
-Enter at the POST prompt to boot from A.
-
-To create a data disk in DOS, run `SMARTIO NEW DATA.IMG 720`, then `SMARTIO B DATA.IMG`
-to mount it in B.
-
-**UART** — Boot from a working copy in drive A.
-
-```sh
-mkdir -p private/disks
-cp -n firmware/8088-mainboard/build/msdos331.img private/disks/
-tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
-  --disk private/disks/msdos331.img --boot
-```
+A rebuild replaces the images in `build/`. Keep
+[working copies and backups](../README.md#private-files) elsewhere.
 
 ## Hard disk C
 
-Copy just `hdd-331-all.img` to the root of the microSD card. Press **F2** or **Del**
-during POST to open BIOS Setup.
+Copy `hdd-331-all.img` to the root of the [microSD card](../../firmware/smart-io-module/README.md#hard-disk-c).
+Press **F2** or **Del** during POST to open BIOS Setup.
 
-1. Choose **Drive C → Select image → HDD-331-ALL.IMG**. Enable read/write access to save files.
-2. Choose **Drive A → Eject** if a floppy is mounted. A takes priority over C. Leave B empty.
-3. Choose **Exit & restart → Restart**. Press Enter at POST. DOS starts at `C>`.
+1. Choose **Drive C → Select image → HDD-331-ALL.IMG**.
+2. If a floppy is mounted in A, choose **Drive A → Eject**. A takes priority over C.
+3. Choose **Exit & restart → Restart** and press Enter at POST. DOS starts at `C>`.
 
 The [builder](../../firmware/8088-mainboard/scripts/make-os-image.py) installs the master
 boot record, active partition and [DOS boot sector](boot.asm). DOS loads `COMMAND.COM` from C.
@@ -78,10 +54,10 @@ boot record, active partition and [DOS boot sector](boot.asm). DOS loads `COMMAN
 
 ### Programs on C
 
-After booting from C, you can run these commands from any drive. DOS checks the
-current directory first, so use a path such as `C:\DIGGER` if B has its own copy.
-The batch files for QuickBASIC and the games switch to C, change to the program's
-directory, pass the arguments through and return to `C:\` when the program exits.
+After booting from C, these commands work from any drive. DOS looks in the current
+directory first, so enter `C:\DIGGER` if B has its own copy. The batch files for
+QuickBASIC and the games switch to the program's directory on C, pass the arguments
+through and return to `C:\`.
 
 | Command | Program | Files on C |
 | --- | --- | --- |
@@ -92,20 +68,18 @@ directory, pass the arguments through and return to `C:\` when the program exits
 | `ZORK1` | [Zork I](programs/zork/README.md) | The default save is `\ZORK1\ZORK1.SAV` |
 
 `SMARTIO`, `GWBASIC`, `HELLO` and the DOS utilities are in the root.
-To compile a QuickBASIC example, enter `CD \QB45`, `BUILD BUBBLE`, then `BUBBLE`.
 
 ### Manual installation from A
 
-You can also install plain DOS on a new image from the floppy using SMARTIO.
+You can also install plain DOS on a new image from the [system floppy](#system-floppy).
 
 1. Boot DOS from A. Enter `SMARTIO NEW DOS.IMG 32` or choose **New image** in the
-   `SMARTIO` menu. The image is partitioned and formatted. C stays unchanged.
-2. Run `REBOOT` and press **F2** or **Del** during POST. In BIOS Setup open
-   **Drive C → Select image** and choose `DOS.IMG`. Leave the system floppy in A.
-3. Choose **Exit & restart → Restart**. Press Enter at POST to boot DOS from A. The new disk
-   is now in C. Enter `SYS C:`, then `COPY A:*.* C:` for `COMMAND.COM` and the DOS tools.
-4. To boot from C, run `REBOOT`, open BIOS Setup again and choose **Drive A → Eject**,
-   then **Exit & restart → Restart**. Press Enter at POST. **Ctrl+Alt+Del** skips Setup.
+   `SMARTIO` menu. The image is partitioned and formatted.
+2. Run `REBOOT` and press **F2** or **Del** during POST. Select `DOS.IMG` for **Drive C**
+   and leave the floppy in A.
+3. Choose **Exit & restart → Restart** and press Enter at POST. DOS starts from A again.
+   Enter `SYS C:`, then `COPY A:*.* C:` for `COMMAND.COM` and the DOS tools.
+4. Enter `SMARTIO A /E` and press **Ctrl+Alt+Del** to boot from C.
 
 Sizes go from 5 to 256 MB. DOS does not start from a larger disk. For files only, up to
 504 MB, create the image on the host, copy it to the root of the card, select it for
@@ -117,12 +91,29 @@ make -C firmware/8088-mainboard hard-disk HARD_DISK_MB=504
 
 `FDISK` warns that other DOS versions may not read a partition above 32 MB.
 
-## Programs on B
+## System floppy
 
-For a floppy-based system, boot `msdos331.img` from A. Build the program disk with
-`make -C firmware/8088-mainboard TARGET`, copy it to the card and select it for **Drive B**.
-Enter `B:`, then the command. Read/write access is needed to save.
-Before replacing a writable image, [back it up](../README.md#private-files).
+**microSD** — Copy `msdos331.img` to the root of the [card](../../firmware/smart-io-module/README.md#microsd)
+and select it for **Drive A** in BIOS Setup. Read only is enough and B can stay empty.
+Choose **Exit & restart → Restart** and press Enter at POST.
+
+**UART** — Boot from a working copy in drive A.
+
+```sh
+mkdir -p private/disks
+cp -n firmware/8088-mainboard/build/msdos331.img private/disks/
+tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
+  --disk private/disks/msdos331.img --boot
+```
+
+Raw 360 KB and 720 KB images also work. To boot from one, its first sector must end in
+`55 AA`.
+
+### Programs on B
+
+Build the program disk with `make -C firmware/8088-mainboard TARGET`, copy it to the card
+and select it for **Drive B**. Enter `B:`, then the command. Read/write access is needed
+to save.
 
 | Program | Target | Image | Command |
 | --- | --- | --- | --- |
@@ -155,10 +146,9 @@ clock and updates the module. Without arguments it opens a menu. A failed comman
 | `SMARTIO OTA` | [Update over Wi-Fi](../../firmware/smart-io-module/README.md#update-over-wi-fi), restarts the computer |
 
 - Close files on a disk before you change it. A BAT file must not be on the disk it changes.
-- Only BIOS Setup can select, protect or eject the image in [drive C](#hard-disk-c).
-- **Ctrl+Alt+Del** boots the disk you leave in A. After `SMARTIO A /E` it boots
-  from C. If C is empty or its image is missing, the BIOS returns to POST.
-  Press **F2** or **Del** to select a disk in BIOS Setup.
+- Only BIOS Setup changes [drive C](#hard-disk-c).
+- **Ctrl+Alt+Del** [boots](../../firmware/8088-mainboard/docs/bios-api.md#warm-boot) the disk
+  in A, or C after `SMARTIO A /E`.
 - Keep `COMMAND.COM` on every disk you put in A if DOS started from A. DOS reads it again
   after large programs. Without it only a restart helps.
 - Select names with a space in the menu.

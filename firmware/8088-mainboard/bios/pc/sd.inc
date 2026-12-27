@@ -536,7 +536,7 @@ net_wipe:
     pop ax
     ret
 
-; BL=data, CF=timeout. Clobbers AX, CX, DX. Same fast double sample as TFT.
+; BL=data, CF=timeout. Clobbers AX, CX, DX. Same fast double sample as the display driver.
 sd_send_byte:
     mov al, bl
     mov cl, 4

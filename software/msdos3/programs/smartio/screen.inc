@@ -80,7 +80,7 @@ fill:
     ret
 
 ; INT 10h also mirrors its output to UART, where eight bytes per cursor move
-; take longer than the whole page on the TFT. Drop that mirror while drawing.
+; take longer than the whole page on the display. Drop that mirror while drawing.
 ; DOS is not called here, so an abort cannot leave the vector behind.
 present:
     push es

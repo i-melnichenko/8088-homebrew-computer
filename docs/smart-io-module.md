@@ -1,6 +1,6 @@
 # Smart I/O Module
 
-ESP32-S3 module with a BLE keyboard, TFT, microSD and Wi-Fi, PCB Rev 1.2.
+ESP32-S3 module with a BLE keyboard, TFT display, microSD and Wi-Fi, PCB Rev 1.2.
 [KiCad project](../hardware/kicad/smart-io-module/smart-io-module.kicad_pro),
 [slot standard](expansion-module-standard.md),
 [firmware guide](../firmware/smart-io-module/README.md).
@@ -18,7 +18,7 @@ Change jumpers with power off.
 | JP7 (back) | TFT supply 5 V | Open. Use it instead of JP6 only if the display accepts 5 V |
 
 **Bridging JP6 and JP7 together shorts the 3.3 V and 5 V rails.** Rev 1.0 and 1.1
-have no JP5 to JP7, their TFT supply is fixed at 3.3 V.
+have no JP5 to JP7 and supply the TFT with a fixed 3.3 V.
 
 ## Wiring
 
@@ -88,8 +88,8 @@ is in ESP32 RAM. Text uses 8×8 or 4×8 glyphs in 25 rows of 9 or 10 pixels.
 | --- | --- | --- |
 | E0 | 46, 54 | Clear, home and select 40×25 or 80×25 text respectively, including from graphics |
 | E0 | 55, 56 | Resume 40×25 or 80×25 text after F5h reconnect. Retain the page when the width matches |
-| E0 | 57 | Hold the current TFT snapshot while the BIOS prepares a menu frame |
-| E0 | 58 | Release the hold and allow the next complete snapshot to reach the TFT |
+| E0 | 57 | Keep the current frame on the display while the BIOS prepares the next one |
+| E0 | 58 | Release the hold so the display can show the next complete frame |
 | E0 | 00..27 | Set column 0..39 in text or mode 04h |
 | E0 | 80..A7 | Set column 40..79 in 80-column text only |
 | E0 | 28..40 | Set row 0..24 in text or mode 04h |
@@ -215,7 +215,7 @@ B (1) or C (2) and the low byte is the action:
 | 40 | Eject |
 
 The reply is 36 bytes. A and B return one record each, A first. A request for C returns
-two identical records for the current disk. Only BIOS Setup sends changes for C.
+two identical records for the current disk.
 The module checks the new image and saves the selection before switching its sector map.
 Each record has a mode byte and a 17-byte name.
 The low nibble is 0 for empty, 1 for read-only, 2 for read/write or 3 for

@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         for (int view = 0; view < n; ++view) {
             int x = gap + view%columns * (640+gap), y = gap + view/columns * (480+gap);
             if (!draw(pixels.data() + (y*width+x)*3, width, debugger)) {
-                fprintf(stderr, "Incomplete TFT frame %d for %s\n", view, argv[i]);
+                fprintf(stderr, "Incomplete display frame %d for %s\n", view, argv[i]);
                 return 1;
             }
         }

@@ -37,13 +37,12 @@ Ctrl-C exits. While an OS runs, only `terminal`, `keyboard`, `console` and `ping
 ```
 
 - `--disk` accepts raw 360 KB, 720 KB and 1.44 MB images (368,640, 737,280 and
-  1,474,560 bytes). `boardctl` selects the geometry by file length. Writes change
-  the file in place. Use `--disk-readonly` for originals.
-- A build can replace its image. Keep a working copy in
-  [`private/disks/`](../../software/README.md#private-files) at the repository root.
+  1,474,560 bytes). `boardctl` selects the geometry by file length.
+- Writes change the file in place. Use `--disk-readonly` for originals and keep
+  [working copies](../../software/README.md#private-files) outside `build/`.
 - Ctrl-C detaches, the OS keeps running. Reconnect with the same options without
   `--boot`. After a cold reset use `--boot` again.
-- **Ctrl+Alt+Del** [reboots from drive A](../../firmware/8088-mainboard/docs/bios-api.md#warm-boot)
+- **Ctrl+Alt+Del** [restarts the OS](../../firmware/8088-mainboard/docs/bios-api.md#warm-boot)
   and keeps the session open. This works in `keyboard` and `terminal` when the
   host sends the [xterm sequence](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
   `ESC [ 3 ; 7 ~` (or `ESC [ 3 ; 8 ~` with Shift).

@@ -13,14 +13,14 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
 | `make os` | `home8088.img` |
 | `make msdos3-hdd` | `hdd-331-all.img`, [MS-DOS 3.31 and all programs on C](../../software/msdos3/README.md#hard-disk-c), 32 MB by default (`HARD_DISK_MB=5` to `256`) |
-| `make msdos3-floppy` | `msdos331.img`, [MS-DOS 3.31 on A](../../software/msdos3/README.md#boot) |
+| `make msdos3-floppy` | `msdos331.img`, [MS-DOS 3.31 on A](../../software/msdos3/README.md#system-floppy) |
 | `make msdos3` | Both system images |
 | `make quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS programs for B](../../software/msdos3/README.md#programs-on-b) and [QNX](../../software/qnx/README.md) images |
 | `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-`make clean` removes `build/`. Keep writable images in `private/disks/` at the repository
-root. See [Private files](../../software/README.md#private-files) for originals and backups.
+`make clean` removes `build/`. Keep originals, writable images and backups in
+[`private/`](../../software/README.md#private-files).
 
 ## Hardware
 
@@ -42,7 +42,7 @@ is not sent there.
 | Result | Meaning |
 | --- | --- |
 | `OK` | Passed |
-| `EMPTY` | No working RAM detected beyond the last responding bank. These sockets can stay empty |
+| `EMPTY` | No response from this bank or any after it. The socket is empty or its chip does not work |
 | `FAIL/ABSENT` | No valid response |
 | `SKIP` | A responding RAM bank after a gap, or a check without its prerequisite |
 | `STOPPED` | The PIT responds but does not count |
@@ -50,21 +50,19 @@ is not sent there.
 
 POST probes all five sockets with sample patterns. The full RAM test is in the menu.
 If RAM0 fails, the board prints `RAM0 REQUIRED - HALTED` over UART and stops.
-If a bank responds after a gap, disk boot is blocked. Setup and diagnostics remain
-available using the consecutive banks below the gap.
 
 POST waits for a key, including after a restart from Setup. **F2** or **Del** opens
-BIOS Setup. Any other key starts the disk if RAM is consecutive from RAM0 and both
-IRQ tests passed. A single 128 KiB chip in RAM0 is enough to start HOME8088.
-A failed POST keeps the results on screen and still accepts **F2** and **Del**.
+BIOS Setup. Any other key starts the disk if the RAM has no gap and both IRQ tests
+passed. Otherwise the results stay on screen and only **F2** and **Del** work. With a
+gap, Setup and diagnostics use the banks below it.
 
 The BIOS starts the microSD image in A. Only an empty A lets it start
 [hard disk C](../smart-io-module/README.md#hard-disk-c). A missing or invalid image
 opens Setup on the affected drive. B and UART are never fallback targets.
 
-At boot, `No disk inserted` means both A and C are empty. If the drive query
-times out or the reply fails its CRC check, Setup shows `Smart IO not ready`.
-Select a drive and press **Enter** to read the drive settings again.
+At boot, `No disk inserted` means that both A and C are empty. `Smart IO not ready`
+means that the module gave no valid reply. Select a drive in Setup and press **Enter**
+to try again.
 
 ## BIOS Setup
 
@@ -99,7 +97,7 @@ floppies, creates images and manages Wi-Fi, the clock and module updates.
 ### LCD
 
 The LCD shows BIOS version, RAM, Smart IO and UART status, then test progress, boot
-errors and disk status. The menu is only on the TFT.
+errors and disk status. The menu appears only on the main display.
 
 ## F12 debugger
 
