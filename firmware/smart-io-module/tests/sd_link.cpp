@@ -1,6 +1,7 @@
 #include "../src/sd_link.h"
 #include <cassert>
 #include <cstring>
+#include <initializer_list>
 
 static unsigned requests;
 static uint8_t operation;
@@ -52,6 +53,21 @@ Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
         if (writeResult != Ok) return writeResult;
         memcpy(saved, dst, blockSize);
     } else return Invalid;
+    return Ok;
+}
+
+static unsigned hardRequests;
+static uint32_t hardSector;
+Result hardDisk(uint8_t op, uint32_t lba, uint8_t *data) {
+    ++hardRequests;
+    operation = op;
+    hardSector = lba;
+    if (op == Write) memcpy(saved, data, blockSize);
+    else for (unsigned i = 0; i < blockSize; ++i) data[i] = uint8_t(lba + i);
+    return lba < 0xfc000 ? Ok : Invalid;
+}
+Result hardDiskParameters(uint8_t *dst) {
+    writeParameters(dst, {1024, 16, 63}, 2);
     return Ok;
 }
 }
@@ -194,6 +210,61 @@ int main() {
     count = 0;
     while (link.active()) word();
     assert(count == 588);
+    // Hard disk C: seven digits, drive 2 and a 24-bit LBA.
+    before = requests;
+    auto startHard = [&](uint8_t op, uint32_t address, unsigned length = 7) {
+        assert(send(0xf6) == 0x7f);
+        assert(send(0x10 | op) == 0xa1);
+        for (unsigned i = 0; i + 1 < length; ++i) {
+            const uint8_t tag = 2 + (i & 1);
+            assert(send(tag << 4 | ((address >> 4 * (length-1-i)) & 15)) == (0xa0 | tag));
+        }
+        return send(0x40 | (address & 15));
+    };
+    assert(start(HardDisk, 0) == 0x50);
+    receive(hardDiskSize);
+    assert(!link.active() && bytes[1] == 4 && bytes[2] == 16 && bytes[14] == 63 && bytes[15] == 2);
+    assert(start(HardDisk, 1) == (0x50 | Invalid));
+    assert(startHard(PackedRead, 0x20fbfff) == 0x50);
+    assert(hardRequests == 1 && operation == PackedRead && hardSector == 0xfbfff);
+    count = 0;
+    word();
+    assert((word() | 0x80) == 0xff);
+    while (link.active()) word();
+    assert(count == 588);
+    assert(startHard(Check, 0x20f1234) == 0xd0 && !link.active()); // status only, not a key
+    assert(hardRequests == 2 && operation == Check && hardSector == 0xf1234);
+    assert(startHard(Check, 0x20fc000) == (0xd0 | Invalid) && hardRequests == 3);
+    // Another drive, digit count or operation never reaches the card.
+    assert(startHard(PackedRead, 0x0000001) == (0x50 | Invalid));
+    assert(startHard(PackedRead, 0x3000001) == (0x50 | Invalid));
+    assert(startHard(PackedRead, 0x20000, 5) == (0x50 | Invalid));
+    assert(startHard(Read, 0x2000001) == (0x50 | Invalid));
+    assert(startHard(WriteB, 0x2000001) == (0x50 | Invalid));
+    assert(startHard(HardDisk, 0x2000000) == (0x50 | Invalid));
+    assert(requests == before);
+    assert(start(Check, 0) == (0xd0 | Invalid)); // needs an address on C
+    before = requests;
+    assert(send(0xf6) == 0x7f && send(0x1b) == 0xa1);
+    for (uint8_t digit : {0x22, 0x30, 0x20, 0x31, 0x20, 0x30}) send(digit);
+    assert(!link.respond(0x20, ++now, reply) && !link.active()); // an eighth digit
+    assert(hardRequests == 3 && requests == before);
+    auto uploadHard = [&](uint32_t address, uint32_t bound) {
+        assert(startHard(Write, address) == 0x50);
+        const uint8_t lba[] = {uint8_t(bound), uint8_t(bound >> 8), uint8_t(bound >> 16), uint8_t(bound >> 24)};
+        for (unsigned i=0; i<blockSize; ++i) bytes[i] = uint8_t(3*i);
+        uint16_t sum = crc(bytes, blockSize, crc(lba, 4, 0xffff));
+        for (unsigned i=0; i<blockSize; ++i) sendByte(bytes[i]);
+        sendByte(sum);
+        sendByte(sum >> 8);
+        return send(0x51);
+    };
+    assert(uploadHard(0x20abcde, 0x20abcdf) == (0xd0 | BadCRC) && hardRequests == 3);
+    assert(uploadHard(0x20abcde, 0x00abcde) == (0xd0 | BadCRC) && hardRequests == 3);
+    assert(uploadHard(0x20abcde, 0x20abcde) == 0xd0 && !link.active());
+    assert(hardRequests == 4 && operation == Write && hardSector == 0xabcde);
+    assert(!memcmp(saved, bytes, blockSize) && requests == before);
+
     before = requests;
     assert(start(Configure, 0x11f) == 0x50);
     receive(configSize);
@@ -270,6 +341,8 @@ int main() {
     updater = &window;
     assert(start(Clock, marker) == (0x50 | Invalid));
     assert(start(Read, 0) == (0x50 | Invalid));
+    assert(startHard(PackedRead, 0x2000000) == (0x50 | Invalid) && hardRequests == 4);
+    assert(start(HardDisk, 0) == (0x50 | Invalid));
     assert(start(NetCommand, marker) == (0x50 | Invalid));
     assert(start(NetStatus, 0) == (0x50 | Invalid));
     assert(start(NetStatus, marker) == 0x50);

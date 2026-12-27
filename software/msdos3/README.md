@@ -1,6 +1,7 @@
 # Microsoft MS-DOS 3.31
 
-DOS for the revision-2 board with 640 KiB, on two drives with Smart IO or one over UART.
+DOS for the revision-2 board with 640 KiB, on two floppy drives and a hard disk with Smart IO
+or one drive over UART.
 
 ## Build
 
@@ -44,6 +45,23 @@ cp -n firmware/8088-mainboard/build/msdos331.img private/disks/
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk private/disks/msdos331.img --boot
 ```
+
+## Hard disk C
+
+1. Create a blank image and copy it to the root of the card as `C.IMG`:
+
+   ```sh
+   make -C firmware/8088-mainboard hard-disk HARD_DISK_MB=32
+   ```
+
+2. Boot DOS from A and run `FDISK`. Press Enter at each question to create one partition
+   of the whole disk. `FDISK` then restarts the computer.
+3. Enter `FORMAT C: /S`.
+4. Copy the DOS tools with `COPY A:*.* C:`.
+5. To start from C, choose **Drive A → Eject** in the BIOS menu, then **Boot**.
+
+With a disk in A the computer starts from A. While DOS runs from C, drive A stays empty, B can be
+changed with `SMARTIO`. `FDISK` warns that other DOS versions may not read a partition above 32 MB.
 
 ## Programs on B
 
@@ -100,7 +118,6 @@ to the running system and leave the ESP32 clock intact.
 | --- | --- |
 | `FORMAT B:` | Erases the image in B and keeps its size. `/S` makes it bootable. After selecting an image of another size, restart DOS with Ctrl+Alt+Del first. `/4`, `/N` and `/T` are not supported |
 | `DISKCOPY` | Format a blank target first |
-| `FDISK` | No hard disk |
 | `MODE` | Writes to PC video RAM |
 | `PRINT`, `PRN` | No printer port, DOS reports `Not ready` |
 | `GWBASIC` | Text only. Ctrl+Break works at `INPUT`, not in a running program. For graphics use [QuickBASIC](programs/quickbasic/README.md) |

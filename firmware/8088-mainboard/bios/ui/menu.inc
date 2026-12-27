@@ -449,7 +449,14 @@ ui_slot:
     jne .field
     mov si, ui_slot_a
     cmp dl, 6
-    jae .blank
+    jb .field
+    mov al, [ss:HD_MODE]             ; C is fixed, name it if there is one
+    test al, al
+    jz .blank
+    mov si, ui_slot_c
+    cmp dl, 6
+    je .label
+    jmp short .mode
 .field:
     test dl, dl
     jz .label
@@ -616,6 +623,7 @@ ui_irq_name: db 'IRQ test',0
 ui_about: db 'Info',0
 ui_slot_a: db 'Drive A',0
 ui_slot_b: db 'Drive B',0
+ui_slot_c: db 'Drive C',0
 ui_select: db 'Select image',0
 ui_access: db 'Access mode',0
 ui_eject: db 'Eject',0

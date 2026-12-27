@@ -13,6 +13,7 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
 | `make os` | `home8088.img` |
 | `make msdos3`, `quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS](../../software/msdos3/README.md) and [QNX](../../software/qnx/README.md) images |
+| `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
 `make clean` removes `build/`. Keep writable images in `private/disks/` at the repository
@@ -58,7 +59,7 @@ A question opens with **Cancel** selected.
 
 | Item | Function |
 | --- | --- |
-| **Boot** | Start the microSD image in A. It never falls back to B or UART |
+| **Boot** | Start the microSD image in A, or [hard disk C](../smart-io-module/README.md#hard-disk-c) if A is empty. It never falls back to B or UART |
 | **Drive A**, **Drive B** | **Select image**, **Access mode** (read only or read/write), **Eject**. The module saves each change. [Card setup](../smart-io-module/README.md#microsd) |
 | **Diagnostics** | **Memory test**, **IRQ test** |
 | **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |

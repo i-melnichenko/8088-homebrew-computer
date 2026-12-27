@@ -129,11 +129,16 @@ pc_boot:
     mov byte [es:PC_MODE], 1
     mov bx, 0221h                  ; COM1, 80x25 color text, UART A only
     cmp byte [es:PC_SD], 0
-    je .disk_ready
+    jne .card
+    mov byte [es:HD_MODE], 0
+    jmp short .disk_ready
+.card:
     or bl, 40h                     ; two microSD drives, even if B is empty
     call sd_invalidate
 .disk_ready:
     mov word [es:PC_CHANGED], 0    ; the OS has not seen any disk yet
+    call hd_present
+    mov cl, al
     RUNTIME_LEAVE
     xor dl, dl
     call pc_geometry
@@ -141,12 +146,17 @@ pc_boot:
     xor ax, ax
     mov ds, ax
     mov [0410h], bx
+    mov [0475h], cl                 ; number of hard disks
     mov [1Eh * 4], di               ; drive A, DOS leaves its own copy here
     mov [1Eh * 4 + 2], cs
+    mov word [41h * 4], HD_TABLE
+    mov ax, [BIOS_BANK_POINTER]
+    mov [41h * 4 + 2], ax
     mov ax, cs
     mov ds, ax
     call runtime_api_enable
     ; Publish the first disk request before pumping frames for video.
+    call pc_boot_source
     xor ax, ax
     call pc_read_sector
     jc .failed
@@ -189,7 +199,10 @@ pc_boot:
     mov [2*4+2], cs
     mov ss, ax
     mov sp, 7C00h
-    xor dx, dx                  ; boot drive A:
+    call pc_boot_source
+    jz .jump
+    mov dx, 80h
+.jump:
     sti
     jmp 0000h:7C00h
 .failed:
@@ -206,6 +219,20 @@ pc_boot:
     cmp byte [es:WARM_PENDING], 0
     je .failure_wait
     jmp pc_warm_restart              ; no interrupt frame at this idle point
+
+; -> DX=upper address word of the boot drive and ZF: A, or C while A is empty.
+pc_boot_source:
+    xor dx, dx
+    RUNTIME_ENTER
+    cmp byte [es:PC_SD], 0
+    je .done
+    cmp byte [es:SD_DRIVES], 0
+    jne .done
+    mov dh, SD_C_TAG >> 8
+.done:
+    RUNTIME_LEAVE
+    test dx, dx
+    ret
 pc_boot_error: db 13, 10, 'BOOT FAILED - check disk image', 13, 10
                db 'Ctrl+Alt+Del to retry', 13, 10, 0
 

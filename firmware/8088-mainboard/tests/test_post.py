@@ -150,7 +150,7 @@ class PostTest(unittest.TestCase):
         b.keys.append(0x11)  # Del
         b.advance(300000)
         self.assertIn('► Boot', b.tft()[2])
-        self.assertEqual(b.commands.count(0xf6), 1)  # the menu reads the drives
+        self.assertEqual(b.commands.count(0xf6), 2)  # the menu reads the drives and C
         b.online = False
         b.advance(300000)
         b.online = True
@@ -174,7 +174,7 @@ class PostTest(unittest.TestCase):
                 self.assertEqual(b.words.count((14, 0x58)), 2)
                 self.assertEqual(b.tft()[0], ' MAIN MENU')
                 self.assertIn('► Boot', b.tft()[2])
-                self.assertEqual(b.commands.count(0xf6), 1)
+                self.assertEqual(b.commands.count(0xf6), 2)
 
     def test_missing_a_reports_error_once_and_never_tries_b(self):
         b = CardBoard(saved=[(0, b''), (1, b'TEST.IMG')], wait_for_menu=False)

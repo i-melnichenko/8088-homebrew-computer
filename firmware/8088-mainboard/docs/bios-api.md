@@ -21,7 +21,7 @@ physical 04F0, zero before boot, with signature B105h at 04F2.
 | BIOS-bank offsets | Purpose |
 | --- | --- |
 | 8000..81FF | Timer/UART state, disk metadata, RX ring |
-| 8200..82FF | Exact disk-block retry cache |
+| 8200..82FF | Exact disk-block retry cache, addresses of cached sectors, hard disk table |
 | 8300..84FF | Disk sector buffer |
 | 8500..86FF | Monitor buffers and diagnostic state |
 | 8700..87FF | LCD/console/transport state |
@@ -44,15 +44,16 @@ F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/D
 | [10h](#int-10h--text-console) | Text and graphics |
 | 11h | Equipment word, after boot 0261h with Smart IO or 0221h with UART: drives, 80×25 color text, COM1. INT 12h reports the RAM |
 | 12h | AX=conventional RAM in KiB |
-| [13h](#int-13h--virtual-floppy) | Virtual floppy |
+| [13h](#int-13h--virtual-floppy) | Virtual floppies and [hard disk C](#hard-disk-c) |
 | [14h](#int-14h--serialterminal) | UART |
 | [15h](#int-15h--system-configuration) | AH=C0h returns the ROM configuration table |
 | [16h](#int-16h--keyboard) | Keyboard |
 | 17h | There is no printer port. Returns AH=01h, timeout |
-| 19h | Boot drive A at 0000:7C00 with DL=0, DS=ES=SS=0, SP=7C00, IF=1 |
+| 19h | Boot drive A, or hard disk C if A is empty, at 0000:7C00 with DL=0 or 80h, DS=ES=SS=0, SP=7C00, IF=1 |
 | [1Ah](#int-1ah--clock) | BIOS ticks and Smart IO UTC clock |
 | 1Bh, 1Ch | Ctrl+Break and timer hooks |
 | 1Eh | Pointer to the diskette parameters of drive A, set by INT 19h |
+| 41h | Pointer to the parameters of [hard disk C](#hard-disk-c), set by INT 19h |
 | [60h](#int-60h--board-services) | Board services |
 
 ## INT 1Ah — Clock
@@ -77,7 +78,7 @@ and BIOS timeouts follow it.
 
 ## Warm boot
 
-After disk boot, **Ctrl+Alt+Del** reloads sector zero of drive A without the
+After disk boot, **Ctrl+Alt+Del** reloads sector zero of the boot drive without the
 RAM test or setup prompt. Both microSD selections, access modes, the UART disk
 session and the BIOS ticks survive. A synchronized RTC refreshes the ticks at
 boot. The BIOS rebuilds the interrupt vectors,
@@ -88,13 +89,13 @@ The BIOS must poll the keyboard or the framed UART to receive the request.
 INT 16h/AH=01h and 11h keep polling Smart IO even when the program leaves a
 key unread or the keyboard queue is full. The BIOS finishes the current call,
 including any disk transfer, or restarts while waiting in INT 16h. At
-`BOOT FAILED`, **Ctrl+Alt+Del** retries drive A. A program that never returns
+`BOOT FAILED`, **Ctrl+Alt+Del** tries again. A program that never returns
 to these services can still require the physical Reset button.
 
 Software can set the [BIOS warm boot flag](https://stanislavs.org/helppc/bios_data_area.html)
 by writing 1234h to 0040:0072 and then jump to FFFF:0000. The ROM checks
 for a relocated BIOS with a mounted boot drive and consumes the flag. Without
-a valid session the reset vector runs POST. INT 19h still reloads drive A
+a valid session the reset vector runs POST. INT 19h still reloads the boot drive
 without rebuilding the interrupt vectors.
 
 ## INT 10h — text console
@@ -220,13 +221,36 @@ AH=16h follows the PC/AT:
 Selecting, ejecting or inserting an image is a change, a new access mode is not. Each
 change is reported once, by AH=16h or by the next transfer, which fails with 06h.
 
+### Hard disk C
+
+`DL=80h` is the image `C.IMG` on the [card](../../smart-io-module/README.md#hard-disk-c).
+The number of hard disks, 0 or 1, is at 0040:0075, the last status at 0040:0074. A boot
+over UART has no hard disk.
+
+| AH | Inputs | Result |
+| --- | --- | --- |
+| 00h, 09h, 0Ch, 0Dh, 10h, 11h, 14h | DL=80h | No operation, AH=0 |
+| 01h | DL=80h | Last status |
+| 02h, 03h, 04h | DL=80h, AL=1..128, CH=cylinder, CL=sector with cylinder bits 9..8 in bits 7..6, DH=head, ES:BX=buffer | Read, write or verify. Verify reads every sector on the card |
+| 08h | DL=80h | CX=last cylinder and sectors per track, DH=last head, DL=1 |
+| 15h | DL=80h | AH=3, CX:DX=number of sectors |
+
+The geometry is 16 heads and 63 sectors per track. An image from another computer has the
+geometry in which the addresses of its partition table agree with their sector numbers. If
+none fits, or several unusual ones do, the disk is read-only with 16 heads and 63 sectors.
+A partition that ends inside a cylinder can end the file there, sectors after it return 80h.
+As on the PC/XT, AH=08h leaves out the last cylinder, which programs can still access.
+Other functions, including formatting a track, return 01h.
+
+### Sector cache
+
 The BIOS caches 48 microSD sectors, FIFO, with a second round for FAT and root
-directory sectors. Writes enter the cache after confirmation. A failed transaction,
+directory sectors. On C these are the first 608 sectors. Writes enter the cache after confirmation. A failed transaction,
 boot or image change empties it. Do not change the image file or the card while mounted.
 
 ### Packed reads
 
-All microSD sector reads use operation 0Bh for A and 08h for B of the
+All microSD sector reads use operation 0Bh for A and C and 08h for B of the
 [disk protocol](../../../docs/smart-io-module.md#disk-protocol): 512 bytes plus CRC.
 
 - The 8088 alternates 50h and 51h. Reply bit 0 is 1 and 0 respectively.

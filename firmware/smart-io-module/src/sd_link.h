@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "hard_disk.h"
 #include "network.h"
 #include "rtc.h"
 
@@ -10,14 +11,21 @@ constexpr unsigned listSize = 1 + maxImages * nameSize;
 enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid,
                         Protected, WriteError, BadCRC, InUse, SaveError, NoDisk,
                         ClockPending, NoClock };
-enum Operation : uint8_t { List = 1, Mount = 2, Read = 3, Write = 4,
+enum Operation : uint8_t { Check = 0, List = 1, Mount = 2, Read = 3, Write = 4,
                            Configure = 5, ReadB = 6, WriteB = 7, PackedReadB = 8,
+                           HardDisk = 9,
                            MountRW = 10, PackedRead = 11,
                            NetStatus = 12, NetCommand = 13, NetCatalog = 14, Clock = 15 };
 constexpr unsigned configSize = 2 * (1 + nameSize);
 constexpr uint16_t driveBTag = 0x1000; // part of the write CRC, outside the 12-bit LBA
+// An argument has three digits. The address of a sector on C has seven, the
+// drive number 2 and a 24-bit LBA.
+constexpr unsigned shortArgument = 3, longArgument = 7;
+constexpr uint32_t driveC = 0x2000000, lbaMask = 0xffffff;
 void begin();
 Result request(uint8_t op, uint16_t arg, uint8_t *buffer);
+Result hardDisk(uint8_t op, uint32_t lba, uint8_t *buffer);
+Result hardDiskParameters(uint8_t *buffer);
 
 inline uint16_t crc(const uint8_t *data, size_t size, uint16_t value) {
     while (size--) {
@@ -33,8 +41,8 @@ inline uint16_t crc(const uint8_t *data, size_t size, uint16_t value) {
 class Link {
     uint8_t bytes[blockSize+2];
     unsigned index = 0, replies = 0;
-    uint16_t arg = 0;
-    uint8_t op = 0, stage = 0, last = 0, ack = 0;
+    uint32_t arg = 0;
+    uint8_t op = 0, stage = 0, digits = 0, last = 0, ack = 0;
     uint32_t touched = 0;
 
     bool writing() const { return op == Write || op == WriteB || op == NetCommand; }
@@ -59,11 +67,19 @@ class Link {
             return Ok; // command payload and CRC follow
         }
         if (updater) return Invalid;
+        if (digits == longArgument) {
+            if ((arg & ~lbaMask) != driveC) return Invalid;
+            if (op == Write) return Ok; // the commit checks the LBA
+            if (op != Check && op != PackedRead) return Invalid;
+            return hardDisk(op, arg & lbaMask, bytes);
+        }
+        if (op == HardDisk) return arg ? Invalid : hardDiskParameters(bytes);
         if (writing()) return arg < sectors ? Ok : Invalid;
         return request(packing() ? (op == PackedReadB ? ReadB : Read) : op, arg, bytes);
     }
 
     Result commit() {
+        if (digits == longArgument) return hardDisk(op, arg & lbaMask, bytes);
         if (op != NetCommand) return request(op, arg, bytes);
         network::Command command;
         memcpy(&command, bytes, sizeof command);
@@ -101,25 +117,35 @@ public:
         if (active() && now - touched > 5000) reset();
         if (cmd == 0xf6) {
             reset();
-            index = replies = arg = 0;
+            index = replies = arg = digits = 0;
             stage = 1;
             ack = 0x7f;
         } else if (!active()) return false;
         else if (cmd == last) { out = ack; return true; }
-        else if (stage < 5 && (cmd >> 4) == stage) {
+        else if (stage < 5 && ((cmd >> 4) == stage ||
+                               (stage == 4 && (cmd >> 4) == 2 && digits < longArgument-1))) {
+            // Digits alternate between 2x and 3x, 4x is the last one.
+            stage = cmd >> 4;
             if (stage == 1) op = cmd & 15;
-            else arg = (arg << 4) | (cmd & 15);
+            else {
+                arg = (arg << 4) | (cmd & 15);
+                ++digits;
+            }
             ack = 0xa0 | stage;
             if (++stage == 5) {
-                const Result status = start(updater);
-                ack = 0x50 | status;
+                const Result status = digits == shortArgument || digits == longArgument
+                                      ? start(updater) : Invalid;
+                // Nothing follows a check. Like the status of a write it keeps
+                // bit 7 set, or the next keyboard poll could take it for a key.
+                ack = (op == Check ? 0xd0 : 0x50) | status;
                 if (status == Ok && writing()) {
                     replies = 2 * (writeSize()+2) + 1; // data, CRC, explicit commit
-                } else if (status == Ok) {
+                } else if (status == Ok && op != Check) {
                     unsigned length = op == List ? listSize : op == Configure ? configSize : blockSize;
                     if (op == NetStatus) length = sizeof(network::Status);
                     if (op == NetCatalog) length = sizeof(network::Catalog);
                     if (op == Clock) length = rtc::size;
+                    if (op == HardDisk) length = hardDiskSize;
                     uint16_t sum = crc(bytes, length, 0xffff);
                     bytes[length++] = uint8_t(sum);
                     bytes[length++] = uint8_t(sum >> 8);
@@ -129,11 +155,12 @@ public:
         } else if (stage == 5 && writing() && index < replies) {
             const unsigned size = writeSize();
             if (index == 2 * (size+2) && cmd == 0x51) {
-                // Include the little-endian LBA so a damaged header cannot
+                // Include the little-endian address so a damaged header cannot
                 // direct a valid payload to the wrong sector.
-                const uint16_t address = arg | (op == WriteB ? driveBTag : 0);
-                const uint8_t lba[] = {uint8_t(address), uint8_t(address >> 8)};
-                uint16_t sum = crc(bytes, size, crc(lba, sizeof lba, 0xffff));
+                const uint32_t address = arg | (op == WriteB ? driveBTag : 0);
+                const uint8_t lba[] = {uint8_t(address), uint8_t(address >> 8),
+                                       uint8_t(address >> 16), uint8_t(address >> 24)};
+                uint16_t sum = crc(bytes, size, crc(lba, digits == longArgument ? 4 : 2, 0xffff));
                 uint16_t sent = bytes[size] | (bytes[size+1] << 8);
                 ack = 0xd0 | (sum == sent ? commit() : BadCRC);
             } else if (index < 2 * (size+2) && (cmd >> 4) == 2 + (index & 1)) {

@@ -1,5 +1,6 @@
 """SD SPI is modeled at the U4/U8 boundary. The 8088 runs the actual ROM and images."""
 import binascii
+import struct
 import unittest
 import test_pc as pc
 from dos_session import IMAGE, VERSION
@@ -11,7 +12,13 @@ UTC_CLOCK = bytes.fromhex('12 34 00 00 20 24 02 29 6d 91 0c 00')
 
 class CardBoard(VideoBoard):
     def __init__(self, image=None, packed=True, protected=False, saved=None,
-                 clock=None, clock_pending=0, image_b=None, **options):
+                 clock=None, clock_pending=0, image_b=None, hard=None, hard_mode=2,
+                 geometry=(16, 63), **options):
+        self.hard = bytearray(hard or b'')
+        self.hard_mode = hard_mode if hard is not None else 0
+        self.geometry = geometry
+        self.hard_requests = []      # sectors of C, the parameters are counted apart
+        self.hard_queries = 0
         self.clock = clock
         self.clock_reads = 0
         self.clock_pending = clock_pending
@@ -51,6 +58,19 @@ class CardBoard(VideoBoard):
         return 0, b''.join(bytes([m if n in self.names or not n else 3]) +
                            n.ljust(17, b'\0') for m,n in self.saved)
 
+    def hard_parameters(self):
+        heads, sectors = self.geometry
+        cylinders = min(len(self.hard) // 512 // (heads * sectors), 1024)
+        if self.hard_mode not in (1, 2):
+            return bytes(15) + bytes([self.hard_mode]) + bytes(4)
+        return struct.pack('<HBHHBB3xHBBI', cylinders, heads, 0, 0xffff, 0, 8 if heads > 8 else 0,
+                           cylinders - 1, sectors, self.hard_mode, cylinders * heads * sectors)
+
+    def target(self):
+        if self.digits == 7:
+            return self.hard
+        return self.image_b if self.op in (7, 8) else self.image
+
     def output(self, cpu, port, size, value, user):
         if port == 0xc0 and value == 0x60 and self.mode == 'video':
             # The first poll must never mistake a stale CRC for a key.
@@ -72,12 +92,12 @@ class CardBoard(VideoBoard):
             else:
                 assert value == 0x51
                 data = self.stream[:512]
-                crc = binascii.crc_hqx((self.arg | (0x1000 if self.op == 7 else 0)).to_bytes(2, 'little') + data, 0xffff)
+                address = self.arg | (0x1000 if self.op == 7 else 0x2000000 if self.digits == 7 else 0)
+                crc = binascii.crc_hqx(address.to_bytes(4 if self.digits == 7 else 2, 'little') + data, 0xffff)
                 assert self.stream[512:] == crc.to_bytes(2, 'little')
                 if not self.write_error:
                     offset = self.arg * 512
-                    target = self.image_b if self.op == 7 else self.image
-                    target[offset:offset+512] = data
+                    self.target()[offset:offset+512] = data
                 self.stage = 0
                 self.next_cmd = 0x60
                 reply = 0xd0 | self.write_error
@@ -92,25 +112,39 @@ class CardBoard(VideoBoard):
             self.index += 1
             self.next_cmd = 0x60
         else:
-            assert value >> 4 == self.stage
-            if self.stage == 1:
-                self.op, self.arg = value & 15, 0
+            # Digits alternate between 2x and 3x, 4x is the last one.
+            tag = value >> 4
+            assert tag == self.stage or (self.stage, tag) == (4, 2) and self.digits < 6
+            if tag == 1:
+                self.op, self.arg, self.digits = value & 15, 0, 0
             else:
                 self.arg = (self.arg << 4) | (value & 15)
-            reply = 0xa0 | self.stage
-            self.stage += 1
+                self.digits += 1
+            reply = 0xa0 | tag
+            self.stage = tag + 1
             if self.stage == 5:
                 op = self.op
-                if op != 15:
+                assert self.digits in (3, 7)
+                if self.digits == 7:
+                    assert op in (0, 4, 11) and self.arg >> 24 == 2, (op, hex(self.arg))
+                    self.arg &= 0xffffff
+                    assert self.hard_mode in (1, 2) and self.arg < len(self.hard) // 512, self.arg
+                    self.hard_requests.append((op, self.arg))
+                elif op not in (9, 15):
                     self.requests.append((op, self.arg))
+                if op == 0:
+                    assert self.digits == 7
+                    self.stage, self.next_cmd = 0, 0x60
+                    self.previous, self.reply, self.stale = self.reply, 0xd0 | self.error, 1
+                    return
                 if op in (8, 11):
                     self.packed_requests += 1
                     if not self.packed:
                         self.previous, self.reply, self.stale = self.reply, 0x56, 1
                         return
                 if op in (4, 7):
-                    target = self.image_b if op == 7 else self.image
-                    assert self.saved[int(op == 7)][0] == 2 and self.arg < len(target) // 512
+                    writable = self.hard_mode if self.digits == 7 else self.saved[int(op == 7)][0]
+                    assert writable == 2 and self.arg < len(self.target()) // 512
                     self.stream, self.index = bytearray(), 0
                     self.previous, self.reply, self.stale = self.reply, 0x50, 1
                     return
@@ -134,12 +168,16 @@ class CardBoard(VideoBoard):
                     for offset, image in ((0, self.image), (18, self.image_b)):
                         if data[offset] in (1, 2):
                             data[offset] |= {368640: 0x10, 737280: 0x20, 1474560: 0}[len(image)]
+                elif op == 9:
+                    assert self.arg == 0
+                    self.hard_queries += 1
+                    data = self.hard_parameters()
                 elif self.op == 1:
                     data = bytes([len(self.names)]) + b''.join(n.ljust(17,b'\0') for n in self.names)
                     data = data.ljust(273, b'\0')
                 else:
                     offset = self.arg*512
-                    target = self.image_b if op == 8 else self.image
+                    target = self.target()
                     assert op in (11,8) and self.arg < len(target) // 512
                     data = target[offset:offset+512]
                 crc = binascii.crc_hqx(data,0xffff) ^ (self.corrupt == op)

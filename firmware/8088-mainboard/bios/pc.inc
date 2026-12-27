@@ -26,6 +26,16 @@ PC_UART_MEDIA equ 802Eh
 SD_TAGS equ 8030h
 SD_DRIVES equ 80A0h            ; two verified mode/name records after cache tags
 PC_CACHE_DATA equ 8200h             ; exact last DISK_DATA payload, <=125 bytes
+SD_HIGHS equ 8280h             ; upper word of each cache tag, FFFFh=empty slot
+; Reply of SD_HARD: the INT 41h table with the access mode in its reserved
+; last byte, then the number of sectors.
+HD_TABLE equ 82E0h
+HD_HEADS equ HD_TABLE + 2
+HD_SECTORS equ HD_TABLE + 14
+HD_MODE equ HD_TABLE + 15
+HD_TOTAL equ HD_TABLE + 16
+HD_SIZE equ 20
+SD_HIGH equ HD_TABLE + HD_SIZE ; upper word of the sector address, zero between requests
 PC_SECTOR equ 8300h
 
 

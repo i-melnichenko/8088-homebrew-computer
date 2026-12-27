@@ -1,7 +1,7 @@
 # Smart IO firmware
 
 ESP32-S3 firmware for the [Smart I/O Module](../../docs/smart-io-module.md): BLE keyboard,
-40×25 and 80×25 text, 320×200 graphics, two floppy images on microSD, UTC clock and Wi-Fi updates.
+40×25 and 80×25 text, 320×200 graphics, two floppy images and a hard disk image on microSD, UTC clock and Wi-Fi updates.
 Set the [jumpers and wiring](../../docs/smart-io-module.md#jumpers) first.
 
 ## Flash over USB
@@ -68,6 +68,20 @@ Keep original images at their exact size and use a copy or select **Read only**.
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:
 keep a backup and let them finish before power-off.
+
+### Hard disk C
+
+An image named `C.IMG` in the root of the card is hard disk C. It needs no selection in the
+menu. **Boot** starts it when drive A is empty and shows it below drive A.
+
+- Any size up to 504 MB. Of a larger file the first 504 MB are used. A file the size of a
+  floppy image is not a hard disk.
+- `make -C firmware/8088-mainboard hard-disk` creates a blank one of 32 MB.
+  [Set it up](../../software/msdos3/README.md#hard-disk-c) with `FDISK` and `FORMAT`.
+- Copy it to a card with enough free space in one piece. With more than 128 fragments the menu
+  shows **Unavailable**. Copy the file again to an empty card.
+- The FAT read-only attribute protects it. It is also read-only if its partition table does
+  not show how many [heads and sectors](../8088-mainboard/docs/bios-api.md#hard-disk-c) the disk has.
 
 ## Wi-Fi
 

@@ -1,9 +1,10 @@
-; Floppy INT 13h subset: reset, status, CHS read/write/verify, format, parameters,
-; type and change line.
+; INT 13h subset: reset, status, CHS read/write/verify, format, parameters, type
+; and change line for floppies. Hard disk C is DL=80h, see hd_request.
 pc_disk:
     API_ENTER
     test dl, dl
     jz .dispatch
+    js .hard
     cmp dl, 1
     jne .not_installed
     RUNTIME_ENTER
@@ -25,6 +26,15 @@ pc_disk:
     je .change
     mov ah, 1
     jmp .error
+.hard:
+    cmp dl, 80h
+    jne .not_installed
+    RUNTIME_ENTER
+    call hd_request
+    RUNTIME_LEAVE
+    jc .error
+    jz .save_status
+    jmp .buffer
 .reset:
     RUNTIME_ENTER
     cmp byte [es:PC_MOUNTED], 1
@@ -102,9 +112,12 @@ pc_disk:
     test ah, 1
     jz .read
     RUNTIME_ENTER
-    cmp byte [es:PC_WRITABLE], 1
+    mov al, [es:PC_WRITABLE]
     RUNTIME_LEAVE
-    jne .protected
+    cmp al, 1
+    ja .not_ready               ; started from C with an empty A
+    jb .protected
+    mov al, [bp - 2]
 .read:
     call pc_is_booted
     jnc .not_ready
@@ -143,68 +156,64 @@ pc_disk:
     ja .invalid
     mov di, dx
     cmp byte [bp - 8], 0
-    je .buffer
+    je .floppy
     or di, SD_B_TAG            ; remains disjoint across the validated span
+.floppy:
+    xor dx, dx
+; DX:DI=first sector as in sd_sector, SI=count, the span is valid.
 .buffer:
     cmp byte [bp - 1], 4
     jae .check_change           ; verify and format transfer no data
+    push dx
     mov ax, si
     mov dx, 512
-    mul dx
+    mul dx                      ; up to 64 KiB
     add ax, bx
-    jnc .dma_ok
-    test ax, ax
-    jnz .dma                       ; ending exactly on the boundary is valid
-.dma_ok:
+    adc dx, 0
+    sub ax, 1                   ; offset of the last byte
+    sbb dx, 0
+    jnz .bad_dest
     ; Validate physical destination against conventional RAM and low IVT/BDA.
-    push bx
-    mov ax, [bp - 16]
-    mov dx, 16
-    mul dx
-    add ax, bx
-    adc dx, 0
-    test dx, dx
-    jnz .above_low
-    cmp ax, 0500h
+    mov cl, 4
+    shr ax, cl
+    add ax, [bp - 16]           ; paragraph of the last byte
+    jc .bad_dest
+    mov cl, 6
+    shr ax, cl                  ; its KiB
+    push ds
+    xor dx, dx
+    mov ds, dx
+    cmp ax, [0413h]
+    pop ds
+    jae .bad_dest
+    mov ax, bx
+    mov cl, 4
+    shr ax, cl
+    add ax, [bp - 16]           ; paragraph of the first byte
+    cmp ax, 50h
     jb .bad_dest
-.above_low:
-    mov cx, si
-    push cx
-    mov cl, 9
-    shl si, cl
-    add ax, si
-    adc dx, 0
-    pop si
-    push dx
-    push ax
-    push es
-    xor ax, ax
-    mov es, ax
-    mov ax, [es:0413h]
-    pop es
-    mov bx, 1024
-    mul bx
-    mov cx, ax
-    mov bx, dx
-    pop ax
     pop dx
-    cmp dx, bx
-    ja .bad_dest
-    jb .valid_dest
-    cmp ax, cx
-    ja .bad_dest
-.valid_dest:
-    pop bx
 .check_change:
     ; As on the AT, the first transfer after a change fails once. DOS then
     ; checks the disk before it writes buffers that belong to the old one.
+    test dh, dh
+    jnz .next                   ; C is fixed
     mov dl, [bp - 8]
     call pc_disk_changed
+    mov dl, 0                   ; DX=0 again, keeps CF
     jc .error
 .next:
     mov ax, di
     test byte [bp - 1], 1
     jnz .write_sector
+    cmp byte [bp - 1], 4
+    jne .read_sector
+    test dh, dh
+    jz .read_sector
+    call pc_check_sector
+    jnc .sector_done
+    jmp .transfer_error
+.read_sector:
     call pc_read_sector
     jc .transfer_error
     cmp byte [bp - 1], 4
@@ -262,6 +271,9 @@ pc_disk:
 .sector_done:
     add bx, 512
     inc di
+    jnz .same_high
+    inc dx                      ; only on C
+.same_high:
     dec si
     jnz .next
     mov al, [bp - 2]
@@ -273,18 +285,14 @@ pc_disk:
     RUNTIME_LEAVE
     jmp .error
 .bad_dest:
-    pop bx
-.dma:
+    pop dx
     mov ah, 9
     jmp .error
 .invalid:
     mov ah, 4
 .error:
-    RUNTIME_ENTER
-    mov bl, [bp - 8]
-    xor bh, bh
-    mov [es:PC_LAST+bx], ah
-    RUNTIME_LEAVE
+    mov dl, [bp - 8]
+    call pc_disk_status
 .return_error:
     mov byte [bp - 2], 0
     mov [bp - 1], ah
@@ -293,13 +301,146 @@ pc_disk:
 .success:
     mov dl, [bp - 8]
 .save_status:
+    mov [bp - 2], ax
+    mov ah, 0
+    call pc_disk_status
+    jmp api_board_ok
+
+; AH=last status of drive DL. C keeps it in the BDA. Clobbers BX.
+pc_disk_status:
     RUNTIME_ENTER
     mov bl, dl
     xor bh, bh
-    mov byte [es:PC_LAST+bx], 0
+    test dl, dl
+    jns .save
+    xor bx, bx
+    mov es, bx
+    mov bx, 0474h - PC_LAST
+.save:
+    mov [es:PC_LAST+bx], ah
     RUNTIME_LEAVE
-    mov [bp - 2], ax
-    jmp api_board_ok
+    ret
+
+hd_idle: db 0, 9, 0Ch, 0Dh, 10h, 11h, 14h ; reset, initialize, seek, ready, recalibrate, test
+.end:
+
+; INT 13h for DL=80h, ES=bank, other registers of the caller. CF=1: AH=error.
+; ZF=1: done, AX=result, DL=80h. ZF=0: transfer as for pc_disk.buffer. Preserves BX.
+hd_request:
+    call hd_present
+    mov al, ah
+    mov ah, 80h
+    jz .fail
+    mov si, hd_idle
+.idle:
+    cmp al, [si]
+    je .done
+    inc si
+    cmp si, hd_idle.end
+    jb .idle
+    cmp al, 1
+    je .status
+    cmp al, 8
+    je .parameters
+    cmp al, 15h
+    je .type
+    cmp al, 4
+    ja .unsupported
+    cmp al, 3
+    jne .address
+    mov ah, 3
+    cmp byte [es:HD_MODE], SD_RO
+    je .fail
+.address:
+    mov ah, 80h
+    cmp byte [es:PC_MODE], 1        ; only after OS boot
+    jne .fail
+    mov al, [bp - 2]
+    dec al
+    js .invalid                     ; 1..128 sectors
+    cbw
+    inc ax
+    mov si, ax
+    mov al, ch
+    mov ah, cl
+    rol ah, 1
+    rol ah, 1
+    and ah, 3                       ; AX=cylinder
+    cmp ax, [es:HD_TABLE]
+    jae .invalid
+    and cx, 3Fh                     ; CX=sector
+    jz .invalid
+    cmp cl, [es:HD_SECTORS]
+    ja .invalid
+    cmp dh, [es:HD_HEADS]
+    jae .invalid
+    push dx
+    mov di, ax
+    mov al, [es:HD_HEADS]
+    mul byte [es:HD_SECTORS]
+    mul di                          ; DX:AX=first sector of the cylinder
+    mov di, ax
+    pop ax
+    mov al, ah
+    mul byte [es:HD_SECTORS]
+    add ax, cx
+    dec ax
+    add di, ax
+    adc dx, 0
+    mov ax, [es:HD_TOTAL]           ; check the whole span before the first transfer
+    mov cx, [es:HD_TOTAL + 2]
+    sub ax, di
+    sbb cx, dx
+    jnz .valid
+    cmp ax, si
+    jb .invalid
+.valid:
+    or dh, SD_C_TAG >> 8            ; ZF=CF=0
+    ret
+.done:
+    mov ax, [bp - 2]
+    xor ah, ah
+    ret
+.status:
+    push ds
+    xor ax, ax
+    mov ds, ax
+    mov ah, [0474h]
+    pop ds
+    test ah, ah
+    jnz .fail
+    ret
+.parameters:
+    mov ax, [es:HD_TABLE]
+    dec ax
+    dec ax                          ; the last cylinder is reserved, as on the PC/XT
+    xchg al, ah
+    ror al, 1
+    ror al, 1
+    or al, [es:HD_SECTORS]
+    mov [bp - 6], ax
+    mov ah, [es:HD_HEADS]
+    dec ah
+    mov al, 1
+    mov [bp - 8], ax                ; last head, one hard disk
+    xor ax, ax
+    ret
+.type:
+    mov ax, [es:HD_TOTAL]
+    mov [bp - 8], ax
+    mov ax, [es:HD_TOTAL + 2]
+    mov [bp - 6], ax
+    mov ax, 0300h                   ; hard disk, CX:DX=sectors
+    cmp al, al
+    ret
+.unsupported:
+    mov ah, 1
+    jmp short .fail
+.invalid:
+    mov ah, 4
+.fail:
+    stc
+    ret
 
 ; DL=installed drive. CF=1: AH=80h without a disk, or AH=06h once after a
 ; change. The change stays pending while the drive is empty. Clobbers AH.
@@ -340,13 +481,20 @@ pc_disk_changed:
     pop bx
     ret
 
-; AX=LBA. Host supplies chunks while normal keyboard/terminal frames continue.
+; DX:AX=sector of C. The module reads it without sending the data.
+pc_check_sector:
+    push bx
+    mov bl, 3
+    jmp short pc_transfer_sector
+
+; DX:AX=sector as in sd_sector. For UART the host supplies chunks while normal
+; keyboard/terminal frames continue.
 pc_read_sector:
     push bx
     mov bl, 1
     jmp pc_transfer_sector
 
-; AX=LBA, PC_SECTOR holds source bytes. Wait for Smart IO or host commit.
+; DX:AX=sector, PC_SECTOR holds source bytes. Wait for Smart IO or host commit.
 pc_write_sector:
     push bx
     mov bl, 2
@@ -361,8 +509,10 @@ pc_transfer_sector:
     pop ax
     cmp byte [es:PC_MOUNTED], 1
     jne .error
+    test dh, dh
+    jnz .dispatch               ; B and C checked by pc_disk, never sent to UART
     test ax, SD_B_TAG
-    jnz .dispatch               ; B checked by pc_disk, never sent to UART
+    jnz .dispatch
     cmp bl, 2
     jne .dispatch
     cmp byte [es:PC_WRITABLE], 1

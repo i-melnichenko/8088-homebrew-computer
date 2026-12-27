@@ -475,7 +475,7 @@ class VideoBoard(SmartBoard):
         self.previous, self.reply, self.stale = self.reply, reply, 3
 
     def empty_drives(self, value):
-        """Answer the query of the main menu: no image in either drive."""
+        """Answer the queries of the main menu: no image in any drive."""
         self.next_cmd = 0x60
         if value == 0xf6:
             self.request = []
@@ -485,9 +485,9 @@ class VideoBoard(SmartBoard):
             if len(self.request) < 4:
                 return 0xa0 | len(self.request)
             if self.request == [15, 15, 5, 7]:
-                return 0x56  # older firmware without a clock
-            assert self.request == [5, 0, 0, 0]
-            data = bytes(36)
+                return 0x5e  # no clock
+            assert self.request in ([5, 0, 0, 0], [9, 0, 0, 0])
+            data = bytes(36 if self.request[0] == 5 else 20)
             data += binascii.crc_hqx(data, 0xffff).to_bytes(2, 'little')
             self.record = iter([n for v in data for n in (0xb0 | v >> 4, 0xc0 | v & 15)])
             return 0x50

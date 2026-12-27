@@ -234,6 +234,10 @@ boot_step:
     ; scanning the catalog.
     RUNTIME_ENTER
     call sd_publish
+    jc .published
+    call hd_query
+    clc
+.published:
     RUNTIME_LEAVE
     jc .protocol
     mov byte [es:SD_KNOWN], SD_VALID
@@ -261,16 +265,23 @@ boot_step:
     xor al, al
     jmp boot_error
 .boot:
-    mov al, ERR_EMPTY
-    cmp byte [ss:SD_DRIVES], 0
-    je boot_error
+    xor bx, bx
     cmp byte [ss:SD_DRIVES], SD_MISSING
     je .missing
+    cmp byte [ss:SD_DRIVES], 0
+    jne .first
+    RUNTIME_ENTER
+    call hd_present
+    RUNTIME_LEAVE
+    mov al, ERR_EMPTY
+    jz boot_error
+    mov word [ss:SD_HIGH], SD_C_TAG
+.first:
     ; The catalog or a B operation may have overwritten the sector buffer.
-    ; Always fetch A:0 and check its signature before moving BIOS state.
-    xor bx, bx
+    ; Always fetch the first sector and check its signature before moving BIOS state.
     mov al, SD_PACKED
     call boot_request
+    mov word [ss:SD_HIGH], 0         ; keeps CF
     jc boot_error
     mov al, ERR_BOOT
     cmp word [ss:PC_SECTOR + 510], 0AA55h

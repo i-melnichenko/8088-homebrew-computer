@@ -180,10 +180,12 @@ Wait for each tagged reply before advancing.
 | 15 | A1 | Query or configure drives |
 | 13, 14, 1B | A1 | Read, write or packed read by LBA on drive A |
 | 16, 17, 18 | A1 | Read, write or packed read by LBA on drive B |
+| 19 | A1 | Read the parameters of hard disk C |
+| 10, 14, 1B | A1 | Check, write or packed read on hard disk C, with a long argument |
 | 12, 1A | A1 | Open an image in A by zero-based index, read-only or read/write, without saving the choice |
 | 2x | A2 | Bits 11–8 of the argument, zero for list |
 | 3x | A3 | Bits 7–4 |
-| 4x | 5s | Bits 3–0, execute and return status |
+| 4x | 5s | Bits 3–0, execute and return status. For 10 the reply is Ds |
 | 50, 51 | Bh, Cl | Receive high and low nibbles of one byte for list, configuration, mount or ordinary read |
 | 2h, 3l | Bh, Cl | Send high and low nibbles of one byte for write, checking both echoes |
 | 51 | Ds | Commit a complete write and wait for status |
@@ -220,6 +222,28 @@ The module saves only name and access in NVS under `smart-floppy`, keys `a` and
 `b`. It determines capacity from the file length on every open and checks the
 LBA against the selected file before seeking.
 
+**Hard disk (19)** with argument 000 returns 20 bytes for `C.IMG`, words with the low
+byte first:
+
+| Offset | Content |
+| --- | --- |
+| 0 | Cylinders, 3..1024 |
+| 2 | Heads |
+| 3 | 0000, FFFF, 00 |
+| 8 | Control byte, 08 with more than eight heads |
+| 9 | Zero |
+| 12 | Last cylinder |
+| 14 | Sectors per track |
+| 15 | 0 no image, 1 read-only, 2 read/write, 3 unavailable |
+| 16 | Number of sectors, 32 bits |
+
+The first 16 bytes are a fixed disk parameter table with the access mode in its
+reserved last byte. Without a usable image all other bytes are zero.
+
+**Long argument:** a sector of C has seven digits, sent as 2x 3x 2x 3x 2x 3x 4x: the
+drive number 2 and a 24-bit LBA. LBA 012345 is 22 30 21 32 23 34 45. **Check (10)** reads
+the sector from the card without a data phase.
+
 **Mount (12, 1A)** closes both images, requires a 1.44 MB image with a boot
 signature and returns sector zero. The BIOS uses 15 for all three formats.
 
@@ -229,7 +253,8 @@ always uses. All replies end with CRC-16/CCITT-FALSE, low byte first.
 
 **Write:** after status 50 send 512 bytes and the CRC, then 51 once all 1,028 nibble
 echoes match. The CRC starts with a little-endian address word, LBA for A and
-LBA OR 1000 for B. The command argument is the plain LBA. The module writes the
+LBA OR 1000 for B. For C it starts with the 32-bit argument, 02000000 OR LBA. For A
+and B the command argument is the plain LBA. The module writes the
 sector, syncs and reads it back before D0. If the final reply is lost, the BIOS drops
 its cache and reports a failure without repeating the write.
 

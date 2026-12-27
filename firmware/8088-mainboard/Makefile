@@ -130,9 +130,16 @@ test-quickbasic: msdos3 quickbasic test-emulator
 	docker run --rm $(foreach disk,msdos331 qb45,-v "$(abspath $(BUILD_DIR)/$(disk).img):/work/firmware/8088-mainboard/build/$(disk).img:ro") \
 		$(EMULATOR_IMAGE) python -m unittest discover -s tests -p test_quickbasic.py -v
 
+# A blank hard disk for the card. An existing one can hold data, keep it.
+HARD_DISK_MB ?= 32
+.PHONY: hard-disk
+hard-disk: $(BUILD_DIR)/c.img
+$(BUILD_DIR)/c.img: | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=1048576 count=$(HARD_DISK_MB)
+
 test-dos-drives: msdos3 test-emulator
 	docker run --rm -v "$(abspath $(BUILD_DIR)/msdos331.img):/work/firmware/8088-mainboard/build/msdos331.img:ro" \
-		$(EMULATOR_IMAGE) python -m unittest discover -s tests -p test_dos_drives.py -v
+		$(EMULATOR_IMAGE) python -m unittest discover -s tests -v -k DOSDrivesTest -k HardDiskDOSTest
 
 test-dos-games: msdos3 games test-emulator
 	docker run --rm $(foreach disk,msdos331 digger pop zork,-v "$(abspath $(BUILD_DIR)/$(disk).img):/work/firmware/8088-mainboard/build/$(disk).img:ro") \

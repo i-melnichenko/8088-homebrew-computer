@@ -279,11 +279,73 @@ struct CardStore {
 };
 CardStore store;
 Drives<CardStore> disks(store);
+
+constexpr char hardDiskName[] = "C.IMG";
+struct {
+    SectorMap map;
+    Geometry geometry;
+    uint8_t mode;
+} hard;
+
+// The file stays closed: its clusters are fixed, and only the sectors of the
+// map are read or written.
+void openHardDisk() {
+    hard.mode = EmptyDrive;
+    hard.geometry = {};
+    if (volume() != Ok) return;
+    started = millis();
+    char path[sizeof root + sizeof hardDiskName];
+    snprintf(path, sizeof path, "%s%s", root, hardDiskName);
+    FILINFO info;
+    if (f_stat(path, &info) != FR_OK || (info.fattrib & AM_DIR) ||
+        imageFormat(info.fsize) != Unsupported) return;
+    hard.mode = Missing;
+    static FIL file;
+    if (f_open(&file, path, FA_READ) != FR_OK) return;
+    const uint32_t sectors = info.fsize / blockSize, step = fs.csize;
+    hard.map.clear();
+    const uint32_t begun = started;
+    bool mapped = true;
+    for (uint32_t at = 0; mapped && at < sectors; at += step) {
+        started = millis();
+        // One sector into a cluster selects it without reading any data. The
+        // BIOS gives up after five seconds.
+        mapped = started - begun < 4000 &&
+                 f_lseek(&file, FSIZE_t(at + 1) * blockSize) == FR_OK &&
+                 hard.map.add(fs.database + (file.clust - 2) * step, min(step, sectors - at));
+    }
+    f_close(&file);
+    uint32_t first;
+    static uint8_t mbr[blockSize];
+    bool certain;
+    if (mapped && hard.map.find(0, first) && readCard(0, mbr, first, 1) == RES_OK &&
+        readGeometry(mbr, sectors, hard.geometry, certain))
+        hard.mode = certain && !(info.fattrib & AM_RDO) ? ReadWrite : ReadOnly;
+}
+bool hardDiskReady() { return hard.mode == ReadOnly || hard.mode == ReadWrite; }
 } // namespace
 
 void begin() {
     delay(2);
     ready = initialize(); // put the card into SPI mode before TFT/U8 traffic
+}
+
+Result hardDiskParameters(uint8_t *dst) {
+    started = millis();
+    if (!hardDiskReady()) openHardDisk();
+    writeParameters(dst, hardDiskReady() ? hard.geometry : Geometry{}, hard.mode);
+    return Ok;
+}
+
+Result hardDisk(uint8_t op, uint32_t lba, uint8_t *data) {
+    started = millis();
+    if (!hardDiskReady()) openHardDisk(); // the module restarted under a running OS
+    if (!hardDiskReady()) return NoDisk;
+    uint32_t sector;
+    if (lba >= hard.geometry.total() || !hard.map.find(lba, sector)) return Invalid;
+    if (op != Write) return readCard(0, data, sector, 1) == RES_OK ? Ok : ReadError;
+    if (hard.mode != ReadWrite) return Protected;
+    return writeCard(0, data, sector, 1) == RES_OK ? Ok : WriteError;
 }
 
 Result request(uint8_t op, uint16_t arg, uint8_t *dst) {

@@ -694,6 +694,8 @@ api_smart:
     dec dx
     add dx, di
     jc api_error
+    cmp al, SD_HARD
+    je api_error                     ; INT 13h has the size of C
     cmp al, SD_CONFIG
     je .drives
     xor bx, bx
