@@ -14,10 +14,8 @@ enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invali
                         // For a new image.
                         NameTaken = InUse, CardFull = SaveError, Fragmented = NoDisk,
                         Unfinished = 15 };
-enum Operation : uint8_t { Check = 0, List = 1, Mount = 2, Read = 3, Write = 4,
-                           Configure = 5, ReadB = 6, WriteB = 7, PackedReadB = 8,
-                           HardDisk = 9,
-                           MountRW = 10, PackedRead = 11,
+enum Operation : uint8_t { Check = 0, List = 1, Write = 4, Configure = 5,
+                           WriteB = 7, ReadB = 8, HardDisk = 9, Read = 11,
                            NetStatus = 12, NetCommand = 13, NetCatalog = 14, Clock = 15 };
 constexpr unsigned configSize = 2 * (1 + nameSize);
 constexpr uint16_t listHardDisks = 1, configureC = 0x200; // arguments of List and Configure
@@ -65,7 +63,7 @@ class Link {
 
     bool writing() const { return op == Write || op == WriteB || op == NetCommand; }
     unsigned writeSize() const { return op == NetCommand ? sizeof(network::Command) : blockSize; }
-    bool packing() const { return op == PackedRead || op == PackedReadB; }
+    bool packing() const { return op == Read || op == ReadB; }
 
     Result start(const network::Status *updater) {
         if (op >= NetStatus && op <= Clock) {
@@ -88,12 +86,12 @@ class Link {
         if (digits == longArgument) {
             if ((arg & ~lbaMask) != driveC) return Invalid;
             if (op == Write) return Ok; // the commit checks the LBA
-            if (op != Check && op != PackedRead) return Invalid;
+            if (op != Check && op != Read) return Invalid;
             return hardDisk(op, arg & lbaMask, bytes);
         }
         if (op == HardDisk) return arg ? Invalid : hardDiskParameters(bytes);
         if (writing()) return arg < sectors ? Ok : Invalid;
-        return request(packing() ? (op == PackedReadB ? ReadB : Read) : op, arg, bytes);
+        return request(op, arg, bytes);
     }
 
     Result commit() {

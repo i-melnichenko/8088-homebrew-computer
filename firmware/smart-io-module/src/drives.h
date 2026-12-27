@@ -74,12 +74,6 @@ class Drives {
 public:
     explicit Drives(Store &storage) : store(storage) {}
 
-    // Legacy BIOS mounts must never replace a saved configuration.
-    void reset() {
-        for (unsigned d=0; d<2; ++d) store.close(d);
-        loaded = false;
-    }
-
     Result configure(uint16_t arg, uint8_t *dst) {
         if (arg > 0x1ff) return Invalid;
         if (!loaded) {
@@ -196,7 +190,7 @@ public:
             live = saved.access;
         } else resume();
 
-        // Preserve the two-record Configure reply for existing readers.
+        // A Configure reply always has two records.
         *dst = live;
         memcpy(dst + 1, saved.name, nameSize);
         memcpy(dst + sizeof(Selection), dst, sizeof(Selection));

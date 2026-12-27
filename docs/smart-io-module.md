@@ -178,15 +178,14 @@ Wait for each tagged reply before advancing.
 | F6 | 7F | Start or restart a transaction |
 | 11 | A1 | List available images |
 | 15 | A1 | Query or configure drives |
-| 13, 14, 1B | A1 | Read, write or packed read by LBA on drive A |
-| 16, 17, 18 | A1 | Read, write or packed read by LBA on drive B |
+| 1B, 14 | A1 | Read or write by LBA on drive A |
+| 18, 17 | A1 | Read or write by LBA on drive B |
 | 19 | A1 | Read the parameters of hard disk C |
-| 10, 14, 1B | A1 | Check, write or packed read on hard disk C, with a long argument |
-| 12, 1A | A1 | Open an image in A by zero-based index, read-only or read/write, without saving the choice |
+| 10, 1B, 14 | A1 | Check, read or write on hard disk C, with a long argument |
 | 2x | A2 | Bits 11–8 of the argument, zero for list |
 | 3x | A3 | Bits 7–4 |
 | 4x | 5s | Bits 3–0, execute and return status. For 10 the reply is Ds |
-| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte for list, configuration, mount or ordinary read |
+| 50, 51 | Bh, Cl | Receive high and low nibbles of one byte. Sector reads are packed |
 | 2h, 3l | Bh, Cl | Send high and low nibbles of one byte for write, checking both echoes |
 | 51 | Ds | Commit a complete write and wait for status |
 
@@ -252,12 +251,9 @@ reserved last byte. Without a usable image bytes 0–14 and 16–19 are zero.
 drive number 2 and a 24-bit LBA. LBA 012345 is 22 30 21 32 23 34 45. **Check (10)** reads
 the sector from the card without a data phase.
 
-**Mount (12, 1A)** closes both images, requires a 1.44 MB image with a boot
-signature and returns sector zero. The BIOS uses 15 for all three formats.
-
-**Read** returns 512 bytes as nibbles or in the
-[packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads), which the BIOS
-always uses. All replies end with CRC-16/CCITT-FALSE, low byte first.
+**Read** returns 512 bytes in the
+[packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads). All replies end
+with CRC-16/CCITT-FALSE, low byte first.
 
 **Write:** after status 50 send 512 bytes and the CRC, then 51 once all 1,028 nibble
 echoes match. The CRC starts with a little-endian address word, LBA for A and

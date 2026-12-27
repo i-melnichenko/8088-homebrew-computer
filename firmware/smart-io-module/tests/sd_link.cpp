@@ -122,11 +122,34 @@ int main() {
     assert(start(List, listHardDisks) == 0x50 && operation == List && argument == 1);
     receive(listSize);
     assert(!link.active() && requests == 2);
-    requests = 1;
+
+    // Sectors are packed. send() repeats every request before latching.
+    // Include the short group containing byte 511 and the two CRC bytes.
+    unsigned count = 0;
+    auto word = [&]() {
+        uint8_t cmd = 0x50 | (count & 1);
+        assert(link.active());
+        uint8_t v = send(cmd);
+        assert(((v ^ cmd) & 1) == 1);
+        ++count;
+        return v >> 1;
+    };
+    auto receiveSector = [&]() {
+        count = 0;
+        for (unsigned i = 0; i < sizeof bytes;) {
+            unsigned top = word();
+            for (unsigned j = 0; j < 7 && i < sizeof bytes; ++j) {
+                bytes[i++] = word() | ((top & 1) << 7);
+                top >>= 1;
+            }
+            assert(!top);
+        }
+        assert(count == 588 && !link.active());
+        assert(crc(bytes, blockSize, 0xffff) == (bytes[512] | bytes[513] << 8));
+    };
     assert(start(Read, 2879) == 0x50);
-    receive(blockSize);
-    assert(!link.active());
-    assert(requests == 2 && argument == 2879);
+    receiveSector();
+    assert(requests == 3 && operation == Read && argument == 2879);
     for (unsigned i=0; i<blockSize; ++i) assert(bytes[i] == uint8_t(i));
     assert(!link.respond(0x60, now, reply) && !link.active());
     assert(start(Read, 2880) == (0x50 | Invalid));
@@ -137,36 +160,10 @@ int main() {
     assert(send(0xf6) == 0x7f);
     assert(!link.respond(0x11, now+5001, reply) && !link.active());
 
-    // send() repeats every request before latching. Include the short
-    // group containing byte 511 and the two CRC bytes.
-    unsigned before = requests;
-    assert(start(PackedRead, 1234) == 0x50);
-    unsigned count = 0;
-    auto word = [&]() {
-        uint8_t cmd = 0x50 | (count & 1);
-        assert(link.active());
-        uint8_t v = send(cmd);
-        assert(((v ^ cmd) & 1) == 1);
-        ++count;
-        return v >> 1;
-    };
-    for (unsigned i = 0; i < sizeof bytes;) {
-        unsigned top = word();
-        for (unsigned j = 0; j < 7 && i < sizeof bytes; ++j) {
-            bytes[i++] = word() | ((top & 1) << 7);
-            top >>= 1;
-        }
-        assert(!top);
-    }
-    assert(count == 588 && !link.active() && requests == before+1 && argument == 1234);
-    for (unsigned i=0; i<blockSize; ++i) assert(bytes[i] == uint8_t(i));
-    assert(crc(bytes, blockSize, 0xffff) == (bytes[512] | bytes[513] << 8));
-    assert(start(PackedRead, 2880) == (0x50 | Invalid) && !link.active());
-    assert(start(PackedRead, 10) == 0x50);
+    assert(start(Read, 10) == 0x50);
     send(0x50);
-    assert(start(Read, 20) == 0x50); // F6h aborts an unfinished packed stream
-    receive(blockSize);
-    assert(!link.active());
+    assert(start(Read, 20) == 0x50); // F6h aborts an unfinished sector
+    receiveSector();
 
     // Nothing reaches storage until a complete, LBA-bound frame and
     // commit arrive. send() also retries the commit before latching it.
@@ -185,7 +182,7 @@ int main() {
         sendByte(sum >> 8);
         assert(link.active());
     };
-    before = requests;
+    unsigned before = requests;
     assert(start(Write, 2880) == (0x50 | Invalid) && !link.active());
     assert(start(Write, 1) == 0x50);
     sendByte(42);
@@ -218,12 +215,8 @@ int main() {
     upload(2879, 0);
     assert(send(0x51) == 0xd0 && requests == before+1);
     assert(operation == WriteB && argument == 2879 && !link.active());
-    assert(start(ReadB, 0) == 0x50 && operation == ReadB);
-    receive(blockSize);
-    assert(start(PackedReadB, 17) == 0x50 && operation == ReadB && argument == 17);
-    count = 0;
-    while (link.active()) word();
-    assert(count == 588);
+    assert(start(ReadB, 17) == 0x50 && operation == ReadB && argument == 17);
+    receiveSector();
     // Hard disk C: seven digits, drive 2 and a 24-bit LBA.
     before = requests;
     auto startHard = [&](uint8_t op, uint32_t address, unsigned length = 7) {
@@ -240,8 +233,8 @@ int main() {
     assert(!link.active() && bytes[1] == 4 && bytes[2] == 16 && bytes[14] == 63 && bytes[15] == 2);
     assert(!strcmp(reinterpret_cast<char *>(bytes + hardDiskSize), "WORK.IMG"));
     assert(start(HardDisk, 1) == (0x50 | Invalid));
-    assert(startHard(PackedRead, 0x20fbfff) == 0x50);
-    assert(hardRequests == 1 && operation == PackedRead && hardSector == 0xfbfff);
+    assert(startHard(Read, 0x20fbfff) == 0x50);
+    assert(hardRequests == 1 && operation == Read && hardSector == 0xfbfff);
     count = 0;
     word();
     assert((word() | 0x80) == 0xff);
@@ -251,10 +244,10 @@ int main() {
     assert(hardRequests == 2 && operation == Check && hardSector == 0xf1234);
     assert(startHard(Check, 0x20fc000) == (0xd0 | Invalid) && hardRequests == 3);
     // Another drive, digit count or operation never reaches the card.
-    assert(startHard(PackedRead, 0x0000001) == (0x50 | Invalid));
-    assert(startHard(PackedRead, 0x3000001) == (0x50 | Invalid));
-    assert(startHard(PackedRead, 0x20000, 5) == (0x50 | Invalid));
-    assert(startHard(Read, 0x2000001) == (0x50 | Invalid));
+    assert(startHard(Read, 0x0000001) == (0x50 | Invalid));
+    assert(startHard(Read, 0x3000001) == (0x50 | Invalid));
+    assert(startHard(Read, 0x20000, 5) == (0x50 | Invalid));
+    assert(startHard(ReadB, 0x2000001) == (0x50 | Invalid));
     assert(startHard(WriteB, 0x2000001) == (0x50 | Invalid));
     assert(startHard(HardDisk, 0x2000000) == (0x50 | Invalid));
     assert(requests == before);
@@ -371,7 +364,7 @@ int main() {
     updater = &window;
     assert(start(Clock, marker) == (0x50 | Invalid));
     assert(start(Read, 0) == (0x50 | Invalid));
-    assert(startHard(PackedRead, 0x2000000) == (0x50 | Invalid) && hardRequests == 4);
+    assert(startHard(Read, 0x2000000) == (0x50 | Invalid) && hardRequests == 4);
     assert(start(HardDisk, 0) == (0x50 | Invalid));
     assert(start(NetCommand, marker) == (0x50 | Invalid));
     assert(start(NetStatus, 0) == (0x50 | Invalid));

@@ -140,6 +140,12 @@ static void hardDrive() {
     assert(damaged.configure(0, bytes) == SaveError);
 }
 
+// A restarted module has no open files and reads the saved settings again.
+static Drives<MemoryStore> restarted(MemoryStore &store) {
+    for (unsigned d=0; d<2; ++d) store.close(d);
+    return Drives<MemoryStore>(store);
+}
+
 int main() {
     hardDrive();
     assert(!hardDiskImage(2880 * blockSize) && hardDiskImage(2881 * blockSize));
@@ -169,49 +175,48 @@ int main() {
     assert(disks.configure(0x121, bytes) == Invalid);
 
     // Reconstruct from NVS after the directory order changed.
-    disks.reset();
     strcpy(store.names[0], "DATA.IMG");
     strcpy(store.names[1], "OS.IMG");
-    Drives<MemoryStore> reboot(store);
+    auto reboot = restarted(store);
     assert(reboot.configure(0, bytes) == Ok);
     assert(bytes[0] == ReadOnly && bytes[b] == ReadWrite);
     assert(!strcmp(store.handles[0].name, "OS.IMG"));
     assert(!strcmp(store.handles[1].name, "DATA.IMG"));
     store.formats[0] = Floppy360;
     store.formats[1] = Floppy720;
-    reboot.reset();
-    assert(reboot.configure(0, bytes) == Ok && bytes[0] == 0x11 && bytes[b] == 0x22);
+    auto resized = restarted(store);
+    assert(resized.configure(0, bytes) == Ok && bytes[0] == 0x11 && bytes[b] == 0x22);
     assert(store.settings[0].access == ReadOnly && store.settings[1].access == ReadWrite);
     store.formats[0] = store.formats[1] = Floppy1440;
     assert(store.commits == 3);
 
     store.rejectSave = true;
-    assert(reboot.configure(0x30, bytes) == SaveError);
+    assert(resized.configure(0x30, bytes) == SaveError);
     assert(store.handles[0].access == ReadOnly);
-    assert(reboot.configure(0x140, bytes) == SaveError);
+    assert(resized.configure(0x140, bytes) == SaveError);
     assert(store.handles[1].access == ReadWrite);
     store.rejectSave = false;
-    assert(reboot.configure(0x12, bytes) == Ok && bytes[0] == ReadOnly);
-    assert(reboot.configure(0x30, bytes) == Protected);
+    assert(resized.configure(0x12, bytes) == Ok && bytes[0] == ReadOnly);
+    assert(resized.configure(0x30, bytes) == Protected);
     assert(store.handles[0].access == ReadOnly);
 
-    reboot.reset();
     store.missing = true;
-    assert(reboot.configure(0, bytes) == Ok && bytes[b] == Missing);
+    auto incomplete = restarted(store);
+    assert(incomplete.configure(0, bytes) == Ok && bytes[b] == Missing);
     assert(!memcmp(bytes+b+1, "DATA.IMG", 9));
     assert(!store.handles[1].access && store.handles[0].access == ReadOnly);
-    assert(reboot.configure(0x140, bytes) == Ok && !bytes[b] && !bytes[b+1]);
-    reboot.reset();
+    assert(incomplete.configure(0x140, bytes) == Ok && !bytes[b] && !bytes[b+1]);
     store.missing = false;
-    assert(reboot.configure(0, bytes) == Ok && !bytes[b]);
-    assert(reboot.configure(0x130, bytes) == NoDisk);
+    auto ejected = restarted(store);
+    assert(ejected.configure(0, bytes) == Ok && !bytes[b]);
+    assert(ejected.configure(0x130, bytes) == NoDisk);
 
-    reboot.reset();
     store.settings[1] = {ReadWrite, "locked.img"};
-    assert(reboot.configure(0, bytes) == SaveError);
+    auto damaged = restarted(store);
+    assert(damaged.configure(0, bytes) == SaveError);
     assert(!store.handles[0].access && !store.handles[1].access);
     store.settings[1] = {};
     strcpy(store.settings[0].name, "../DATA.IMG");
-    assert(reboot.configure(0, bytes) == SaveError);
+    assert(damaged.configure(0, bytes) == SaveError);
     assert(!store.handles[0].access);
 }

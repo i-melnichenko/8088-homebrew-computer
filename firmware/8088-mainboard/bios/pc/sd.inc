@@ -417,8 +417,8 @@ sd_publish:
     xor bx, bx
 .record:
     lodsb
-    ; Separate the wire format from access before publishing the legacy
-    ; INT 60h records. A different capacity also signals a disk change.
+    ; Separate the wire format from access before publishing the INT 60h
+    ; records. A different capacity also signals a disk change.
     mov ah, al
     and al, 0Fh
     mov [si-1], al

@@ -487,23 +487,7 @@ Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
     if (op == List && arg <= listHardDisks) return catalog(arg == listHardDisks, dst);
     if (op == Configure) return (arg & 0xf00) == configureC ? hardDrive.configure(uint8_t(arg), dst)
                                                            : disks.configure(arg, dst);
-    const bool mounting = op == Mount || op == MountRW;
-    if (mounting) {
-        if (!store.lookup(arg)) return BadImage;
-        disks.reset();
-        Selection s = {};
-        s.access = op == MountRW ? ReadWrite : ReadOnly;
-        memcpy(s.name, names[arg], nameSize);
-        Result result = store.open(0, s);
-        if (result != Ok) return result;
-        // Legacy mount has no way to tell its caller the track geometry.
-        if (store.format(0) != Floppy1440) {
-            store.close(0);
-            return BadImage;
-        }
-        arg = 0;
-    } else if ((op != Read && op != Write && op != ReadB && op != WriteB) || arg >= sectors)
-        return Invalid;
+    if ((op != Read && op != Write && op != ReadB && op != WriteB) || arg >= sectors) return Invalid;
     Image &slot = slots[op == ReadB || op == WriteB];
     if (!slot.opened) return NoDisk;
     FIL &image = slot.file;
@@ -519,15 +503,7 @@ Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
         return Ok;
     }
     if (f_lseek(&image, offset) != FR_OK || f_tell(&image) != offset ||
-        f_read(&image, dst, blockSize, &n) != FR_OK || n != blockSize) {
-        if (mounting) store.close(0);
-        return ReadError;
-    }
-    // Only the old combined mount-and-boot command requires a signature.
-    if (mounting && (dst[510] != 0x55 || dst[511] != 0xaa)) {
-        store.close(0);
-        return BadImage;
-    }
+        f_read(&image, dst, blockSize, &n) != FR_OK || n != blockSize) return ReadError;
     return Ok;
 }
 }
