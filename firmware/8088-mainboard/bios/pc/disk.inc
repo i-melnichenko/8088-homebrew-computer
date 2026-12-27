@@ -1,20 +1,30 @@
-; Floppy INT 13h subset: reset, status, CHS read/write, parameters, type.
+; Floppy INT 13h subset: reset, status, CHS read/write, parameters, type and
+; change line.
 pc_disk:
     API_ENTER
     test dl, dl
-    jnz .not_ready
+    jz .dispatch
+    cmp dl, 1
+    jne .not_installed
+    RUNTIME_ENTER
+    cmp byte [es:PC_SD], 1
+    RUNTIME_LEAVE
+    jne .not_installed
+.dispatch:
     cmp ah, 0
     je .reset
     cmp ah, 1
     je .status
     cmp ah, 2
-    je .read
+    je .transfer
     cmp ah, 3
-    je .write
+    je .transfer
     cmp ah, 8
     je .parameters
     cmp ah, 15h
     je .type
+    cmp ah, 16h
+    je .change
     mov ah, 1
     jmp .error
 .reset:
@@ -26,26 +36,67 @@ pc_disk:
     jmp .success
 .status:
     RUNTIME_ENTER
-    mov ah, [es:PC_ERROR]
+    mov bl, dl
+    xor bh, bh
+    mov ah, [es:PC_LAST+bx]
     RUNTIME_LEAVE
     test ah, ah
     jnz .error
     jmp .success
 .parameters:
+    RUNTIME_ENTER
+    mov al, [es:PC_SD]          ; one UART drive or two Smart IO slots
+    cmp byte [es:PC_MOUNTED], 1
+    RUNTIME_LEAVE
+    jne .not_ready
     mov word [ss:bp - 6], 4F12h ; cylinder 79, 18 sectors
-    mov word [ss:bp - 8], 0101h ; last head 1, drive count 1
+    inc al
+    mov ah, 1
+    mov [ss:bp - 8], ax
     mov byte [ss:bp - 4], 4     ; 1.44-MiB floppy
-    jmp .reset
+    xor ax, ax
+    jmp .save_status
 .type:
-    mov ah, 1                  ; floppy without change-line support
+    RUNTIME_ENTER
+    mov ah, [es:PC_SD]          ; the UART disk stays the same until Reset
+    RUNTIME_LEAVE
+    inc ah                      ; 1=floppy, 2=floppy with a change line
+    jmp .success
+.change:
+    call pc_disk_changed
+    jc .error
+    xor ah, ah
     jmp .success
 .protected:
     mov ah, 3
     jmp .error
+.not_installed:
+    cmp ah, 16h
+    mov ah, 80h
+    jne .return_error
+    mov ah, 1                   ; an invalid drive number, not an open door
+    jmp .return_error
 .not_ready:
     mov ah, 80h
     jmp .error
-.write:
+.transfer:
+    test dl, dl
+    jz .drive_a
+    RUNTIME_ENTER
+    mov al, [es:SD_DRIVES + SD_RECORD]
+    RUNTIME_LEAVE
+    cmp al, SD_RW
+    je .ready
+    cmp al, SD_RO
+    jne .not_ready
+    cmp ah, 3
+    je .protected
+.ready:
+    mov al, [ss:bp - 2]
+    jmp short .read
+.drive_a:
+    cmp ah, 3
+    jne .read
     RUNTIME_ENTER
     cmp byte [es:PC_WRITABLE], 1
     RUNTIME_LEAVE
@@ -84,6 +135,10 @@ pc_disk:
     add ax, si
     cmp ax, 2880
     ja .invalid
+    cmp byte [ss:bp - 8], 0
+    je .buffer
+    or di, SD_B_TAG            ; remains disjoint across the validated span
+.buffer:
     mov ax, si
     mov dx, 512
     mul dx
@@ -131,6 +186,11 @@ pc_disk:
     ja .bad_dest
 .valid_dest:
     pop bx
+    ; As on the AT, the first transfer after a change fails once. DOS then
+    ; checks the disk before it writes buffers that belong to the old one.
+    mov dl, [ss:bp - 8]
+    call pc_disk_changed
+    jc .error
 .next:
     mov ax, di
     cmp byte [ss:bp - 1], 3
@@ -198,18 +258,64 @@ pc_disk:
     mov ah, 4
 .error:
     RUNTIME_ENTER
-    mov [es:PC_ERROR], ah
+    mov bl, [ss:bp - 8]
+    xor bh, bh
+    mov [es:PC_LAST+bx], ah
     RUNTIME_LEAVE
+.return_error:
     mov byte [ss:bp - 2], 0
     mov [ss:bp - 1], ah
     or word [ss:bp + 6], 1
     jmp api_return
 .success:
+    mov dl, [ss:bp - 8]
+.save_status:
     RUNTIME_ENTER
-    mov byte [es:PC_ERROR], 0
+    mov bl, dl
+    xor bh, bh
+    mov byte [es:PC_LAST+bx], 0
     RUNTIME_LEAVE
     mov [ss:bp - 2], ax
     jmp api_board_ok
+
+; DL=installed drive. CF=1: AH=80h without a disk, or AH=06h once after a
+; change. The change stays pending while the drive is empty. Clobbers AH.
+pc_disk_changed:
+    push bx
+    push es
+    push ax
+    LOAD_BANK ax
+    mov es, ax
+    pop ax
+    mov ah, 80h
+    cmp byte [es:PC_MOUNTED], 1
+    jne .report
+    xor bx, bx
+    test dl, dl
+    jz .slot
+    mov bl, SD_RECORD
+.slot:
+    cmp byte [es:PC_SD], 0
+    je .same                        ; UART cannot change its disk
+    mov bl, [es:SD_DRIVES+bx]
+    dec bl
+    cmp bl, SD_RW                   ; ready: read only or read/write
+    jae .report
+    mov bl, dl
+    xor bh, bh
+    mov ah, 6
+    cmp byte [es:PC_CHANGED+bx], 0
+    mov byte [es:PC_CHANGED+bx], 0
+    jne .report
+.same:
+    clc
+    jmp short .done
+.report:
+    stc
+.done:
+    pop es
+    pop bx
+    ret
 
 ; AX=LBA. Host supplies chunks while normal keyboard/terminal frames continue.
 pc_read_sector:
@@ -232,6 +338,8 @@ pc_transfer_sector:
     pop ax
     cmp byte [es:PC_MOUNTED], 1
     jne .error
+    test ax, SD_B_TAG
+    jnz .dispatch               ; B checked by pc_disk, never sent to UART
     cmp bl, 2
     jne .dispatch
     cmp byte [es:PC_WRITABLE], 1
@@ -242,6 +350,8 @@ pc_transfer_sector:
     call sd_sector
     jmp .complete
 .start:
+    test ax, SD_B_TAG
+    jnz .error
     mov [es:PC_LBA], ax
     inc word [es:PC_REQUEST]
     mov word [es:PC_RECEIVED], 0

@@ -44,6 +44,25 @@ class AdapterTest(unittest.TestCase):
 
 @unittest.skipUnless(IMAGE.exists(), 'run make test-qnx with a local QNX 2.21 image')
 class QNXBootTest(unittest.TestCase):
+    def test_sd_irq1_keeps_rom_keyboard_vector(self):
+        class IRQCard(KeyboardIRQ, CardBoard):
+            pass
+
+        board = IRQCard(image=IMAGE.read_bytes(), irq_mask=0x02, initial_ram=b'X' * 655360)
+        vector = bytes(board.cpu.mem_read(9*4, 4))
+        board.choose()
+        board.type_keys(b'\r')
+        board.run_until(b'Login: ', 120)
+        board.advance(60000)
+        self.assertEqual(board.cpu.mem_read(9*4, 4), vector)
+        self.assertEqual(board.pic_mask, 0xec)
+        count = board.interrupts.count(9)
+        board.type_keys(b'qnx\r')
+        board.run_until(b'$ ')
+        self.assertGreater(board.interrupts.count(9), count)
+        self.assertIn(0x61, board.interrupts)
+        self.assertFalse(board.absent_accesses)
+
     def test_uart_readonly_login_and_shell(self):
         session = Session(image=IMAGE.read_bytes(), mask=15)
         session.boot()
@@ -66,8 +85,7 @@ class QNXBootTest(unittest.TestCase):
         image = IMAGE.read_bytes()
         for command in (b'cp /config/sys.init saved', b'cp saved'):
             board = IRQCard(image=image, irq_mask=0x40, initial_ram=b'X' * 655360)
-            board.type_keys(b'\r\x06\r')
-            board.advance(340000)
+            board.choose()
             board.type_keys(b'\r')
             board.run_until(b'Login: ', 120)
             self.assertIn(b'QNX Version 2.21', board.text())

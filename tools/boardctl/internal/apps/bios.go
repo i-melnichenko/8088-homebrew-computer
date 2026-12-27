@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -24,6 +25,7 @@ type biosWriteOptions struct {
 	data       []byte
 	resetAfter bool
 	timeout    time.Duration
+	log        io.Writer // nil for no messages
 }
 
 func validateBIOSImage(data []byte) error {
@@ -66,30 +68,26 @@ func enterBIOSFlasherMode(c *client.Client) error {
 	return nil
 }
 
-func prepareBIOSFlasherMode(c *client.Client, allowExisting bool) error {
-	// A new host process cannot distinguish its ENTER from an old lost-ACK retry
-	// using the wrapping sequence alone. Probe READ before entering: it is only
-	// supported in RAM mode. Never adopt an existing session for a new write.
+// prepareBIOSFlasherMode enters the updater and reports whether it was already
+// active. Only the updater answers BIOS_READ, so a probe tells the two apart.
+func prepareBIOSFlasherMode(c *client.Client) (bool, error) {
 	request := make([]byte, 6)
 	binary.LittleEndian.PutUint32(request, protocol.BIOSAddress)
 	binary.LittleEndian.PutUint16(request[4:], 1)
 	response, err := c.Transact(protocol.Frame{Command: protocol.BIOSRead, Data: request})
 	if err != nil {
-		return fmt.Errorf("check EEPROM mode: %w", err)
+		return false, fmt.Errorf("check EEPROM mode: %w", err)
 	}
 	if len(response.Data) == 2 && response.Data[0] == 0 {
-		if allowExisting {
-			return nil
-		}
-		return errors.New("EEPROM mode is already active; use bios-read to inspect it and reset to return to BIOS before a new flash")
+		return true, nil
 	}
 	if len(response.Data) == 1 && response.Data[0] == 17 {
-		return enterBIOSFlasherMode(c)
+		return false, enterBIOSFlasherMode(c)
 	}
 	if err := checkResponse(response, nil); err != nil {
-		return fmt.Errorf("check EEPROM mode: %w", err)
+		return false, fmt.Errorf("check EEPROM mode: %w", err)
 	}
-	return errors.New("invalid EEPROM mode probe response")
+	return false, errors.New("invalid EEPROM mode probe response")
 }
 
 func readEEPROM(c *client.Client) ([]byte, error) {
@@ -129,7 +127,7 @@ func readBIOS(c *client.Client, options biosReadOptions) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if err := prepareBIOSFlasherMode(c, true); err != nil {
+	if _, err := prepareBIOSFlasherMode(c); err != nil {
 		return nil, err
 	}
 	data, err := readEEPROM(c)
@@ -154,6 +152,52 @@ func readBIOS(c *client.Client, options biosReadOptions) ([]byte, error) {
 	return data, nil
 }
 
+func sendBIOSBlock(c *client.Client, options biosWriteOptions, offset int) (protocol.Frame, error) {
+	n := min(biosWriteBlockSize, len(options.data)-offset)
+	address := uint32(protocol.BIOSAddress + offset)
+	if err := validateBIOSRange(address, n); err != nil {
+		return protocol.Frame{}, err
+	}
+	payload := make([]byte, 4+n)
+	binary.LittleEndian.PutUint32(payload, address)
+	copy(payload[4:], options.data[offset:offset+n])
+	return c.TransactTimeout(protocol.Frame{Command: protocol.BIOSWrite, Data: payload}, options.timeout)
+}
+
+func biosBlockError(offset int, err error) error {
+	return fmt.Errorf("flash EEPROM at %#x: %w; keep power on and run bios-write again", protocol.BIOSAddress+offset, err)
+}
+
+// resumeBIOSWrite finds the block at which an active updater continues. It
+// accepts the block after the last one written, an exact repeat of the last
+// one and, once the EEPROM is complete, the first one. Any other block returns
+// status 18 and leaves the EEPROM unchanged.
+func resumeBIOSWrite(c *client.Client, options biosWriteOptions) (int, error) {
+	retried := false
+	for offset := 0; offset < len(options.data); {
+		response, err := sendBIOSBlock(c, options, offset)
+		if err == nil && len(response.Data) == 1 {
+			// The updater ignores a restart and a repeated failed block if their
+			// sequence number equals the last one. A second request differs.
+			status := response.Data[0]
+			if !retried && (status == 19 || status == 18 && offset == 0) {
+				retried = true
+				continue
+			}
+			if status == 18 {
+				offset += biosWriteBlockSize
+				retried = false
+				continue
+			}
+		}
+		if err := checkStatusReply(response, err); err != nil {
+			return 0, biosBlockError(offset, err)
+		}
+		return offset, nil
+	}
+	return 0, errors.New("the interrupted write does not continue with this file; keep power on and run bios-write with the original one")
+}
+
 func writeBIOS(c *client.Client, options biosWriteOptions, progress func(int, int)) error {
 	if err := validateBIOSImage(options.data); err != nil {
 		return err
@@ -161,33 +205,44 @@ func writeBIOS(c *client.Client, options biosWriteOptions, progress func(int, in
 	if options.timeout <= 0 {
 		return errors.New("BIOS flash timeout must be positive")
 	}
-	if err := prepareBIOSFlasherMode(c, false); err != nil {
+	active, err := prepareBIOSFlasherMode(c)
+	if err != nil {
 		return err
 	}
-	for offset := 0; offset < len(options.data); {
-		n := min(biosWriteBlockSize, len(options.data)-offset)
-		payload := make([]byte, 4+n)
-		address := uint32(protocol.BIOSAddress + offset)
-		if err := validateBIOSRange(address, n); err != nil {
+	start := 0
+	if active {
+		if options.log != nil {
+			fmt.Fprintln(options.log, "boardctl: EEPROM mode is already active; looking for the next block")
+		}
+		if start, err = resumeBIOSWrite(c, options); err != nil {
 			return err
 		}
-		binary.LittleEndian.PutUint32(payload, address)
-		copy(payload[4:], options.data[offset:offset+n])
-		err := checkStatusReply(c.TransactTimeout(protocol.Frame{Command: protocol.BIOSWrite, Data: payload}, options.timeout))
+	}
+	for {
+		// The first block of a resumed write is repeated, which has no effect.
+		for offset := start; offset < len(options.data); {
+			if err := checkStatusReply(sendBIOSBlock(c, options, offset)); err != nil {
+				return biosBlockError(offset, err)
+			}
+			offset = min(offset+biosWriteBlockSize, len(options.data))
+			if progress != nil {
+				progress(offset, len(options.data))
+			}
+		}
+		readback, err := readEEPROM(c)
 		if err != nil {
-			return fmt.Errorf("flash EEPROM at %#x: %w; board remains in EEPROM mode, RESET was not sent", address, err)
+			return fmt.Errorf("verify EEPROM: %w; RESET was not sent", err)
 		}
-		offset += n
-		if progress != nil {
-			progress(offset, len(options.data))
+		err = verifyBIOS(readback, options.data)
+		if err == nil {
+			break
 		}
-	}
-	readback, err := readEEPROM(c)
-	if err != nil {
-		return fmt.Errorf("verify EEPROM: %w; RESET was not sent", err)
-	}
-	if err := verifyBIOS(readback, options.data); err != nil {
-		return fmt.Errorf("%w; RESET was not sent", err)
+		if start == 0 {
+			return fmt.Errorf("%w; RESET was not sent", err)
+		}
+		// The interrupted write had another image. Its blocks can be replaced
+		// now that the updater has received a complete one.
+		start = 0
 	}
 	if options.resetAfter {
 		if err := checkStatusReply(c.Transact(protocol.Frame{Command: protocol.Reset})); err != nil {

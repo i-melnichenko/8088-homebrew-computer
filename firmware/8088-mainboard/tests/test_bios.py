@@ -27,6 +27,7 @@ BIOS_ADDRESS = 0xf8000
 FLASHER_BASE = 0x8800
 FLASHER_SIZE = 0xfc00 - FLASHER_BASE
 BIOS_VERSION = os.environ.get("BIOS_VERSION", "dev")
+SMART_IRQ_MASK = (1 << 1) | (1 << 5) | (1 << 6)
 
 # Protocol v1 command values, grouped exactly as the wire specification.
 PING = 0x01
@@ -135,7 +136,6 @@ class Board:
         self.io_writes = []
         self.lcd_reads = []
         self.absent_accesses = []
-        self.bios_bank_probes = 0
         aliases = aliases or {}
         for bank in range(5):
             physical = aliases.get(bank, bank) * 0x20000
@@ -158,7 +158,7 @@ class Board:
         self.reply_started, self.reply_length = False, 0
         self.tx_ready = True
         self.lcd, self.cursor = bytearray(b" " * 128), 0
-        self.lcd_operations = None  # opt-in trace for menu blink tests
+        self.lcd_operations = None  # opt-in trace for the status panel
         self.cgram, self.cgram_cursor = bytearray(64), None
         self.interrupts = []
         self.eeprom_writes = []
@@ -182,12 +182,7 @@ class Board:
         if address < 0xa0000 and not self.ram_mask & (1 << (address // 0x20000)):
             # Empty socket/open bus: stable FF, independent of preceding writes.
             cpu.mem_write(address, b"\xff" * size)
-            if address == 0x4f2 and size == 2:
-                # Safe BDA-extension probe selects the monitor-only fallback
-                # when RAM0 is absent. No writes are made to the empty bank.
-                self.bios_bank_probes += 1
-            else:
-                self.absent_accesses.append(("read", address, size))
+            self.absent_accesses.append(("read", address, size))
 
     def memory_write(self, cpu, access, address, size, value, user):
         if address < 0xa0000 and not self.ram_mask & (1 << (address // 0x20000)):
@@ -228,7 +223,7 @@ class Board:
         if self.irq_delivery in ("broken", "timer-only"):
             pending &= ~0x10
         if self.irq_delivery in ("broken", "no-smart"):
-            pending &= ~0x60
+            pending &= ~SMART_IRQ_MASK
         if (self.pic is True and pending and not self.pic_in_service and
                 cpu.reg_read(UC_X86_REG_EFLAGS) & 0x200):
             if cpu.mem_read(address - 1, 1) == b"\xfb":
@@ -427,28 +422,17 @@ class Board:
             dirty = self.cpu.mem_read(bank + 0x8688, 1)[0]
             position = self.cpu.mem_read(bank + 0x8696, 1)[0]
             if not dirty and position >= 80:
-                # MENU_DIRTY is cleared before the new frame is built. Do not
-                # mistake that short window for a completed physical redraw.
+                # Check that all four DDRAM rows match the staged status.
                 frame = bytes(self.cpu.mem_read(bank + 0x8620, 80))
                 physical = b"".join(self.lcd[start:start + 20]
                                     for start in (0, 0x40, 0x14, 0x54))
-                if all(a == b or (i in (20, 40, 60) and a == ord('>') and b == ord(' '))
-                       for i, (a, b) in enumerate(zip(frame, physical))):
+                if frame == physical:
                     break
             self.advance(1000)
         else:
-            raise AssertionError("menu LCD rendering did not finish")
+            raise AssertionError("LCD status rendering did not finish")
         rows = [self.lcd[start:start + 20].decode("ascii")
                 for start in (0, 0x40, 0x14, 0x54)]
-        # Normalize only the blinking marker for content assertions. Separate
-        # blink tests below inspect the physical cell without normalization.
-        if (self.cpu.reg_read(UC_X86_REG_CS) == 0xf800
-                and self.cpu.mem_read(bank + 0x867a, 1)[0] == 0
-                and rows[0].strip() == "8088 MAINBOARD"):
-            selected = self.cpu.mem_read(bank + 0x8679, 1)[0]
-            row = min(selected, 2) + 1
-            assert rows[row][0] in "> "
-            rows[row] = ">" + rows[row][1:]
         return rows
 
     def eeprom_mode(self, sequence=None):
@@ -466,28 +450,12 @@ class Board:
         data = {1: b"\0\x48", 2: b"\0\x50", 3: b"\r\x1c", 4: b"\x1b\1"}[key]
         return self.transact(KEYBOARD_EVENT, data, sequence=sequence)
 
-    def start_memory_test(self):
-        self.key(2)
-        self.key(3)
-        assert [row.strip() for row in self.screen()] == [
-            "FULL RAM TEST", "RAM WILL BE ERASED!", "", "YES:ENTER  NO:ESC"]
-        self.key(3)
-
-    def lcd_info(self):
-        self.key(1)                 # wrap to the last root item, Info
-        self.key(3)
-        rows = self.screen()
-        lines = [row[:19].rstrip() for row in rows[1:]]
-        while rows[3][-1] == 'v':
-            self.key(2)
-            rows = self.screen()
-            lines.append(rows[3][:19].rstrip())
-        return lines
-
     def menu_irq_result(self):
+        for _ in range(3):
+            self.key(2)
+        self.key(3)  # Diagnostics
         self.key(2)
-        self.key(2)
-        self.key(3)
+        self.key(3)  # IRQ test
         bank = self.cpu.reg_read(UC_X86_REG_SS) * 16
         for _ in range(40):
             self.advance(100000)
@@ -519,7 +487,7 @@ class FirmwareTest(unittest.TestCase):
 
 
 class MonitorV2Test(unittest.TestCase):
-    def test_info_ram_menu_and_strict_wire_version(self):
+    def test_info_ram_status_and_strict_wire_version(self):
         board=Board(ram_mask=3,pic=True,pit="running",irq_delivery="working")
         self.assertEqual(board.transact(PING),b"\0")
         self.assertIn(b"protocol 2.0",board.transact(INFO))
@@ -527,8 +495,9 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(len(ram),11)
         self.assertEqual(struct.unpack('<I',ram[4:8])[0],256*1024)
         self.assertEqual(struct.unpack('<H',ram[8:10])[0],256)
-        self.assertEqual([line[:19].strip() for line in board.screen()],
-                         ["8088 MAINBOARD","> Boot","Memory check","IRQ test"])
+        self.assertEqual([line.strip() for line in board.screen()],
+                         ["8088 BIOS " + BIOS_VERSION, "RAM: 256 KiB",
+                          "WAITING FOR SMART IO", "UART: 9600 8N1"])
         self.assertEqual(board.transact(0x7f),b"\1")
         raw=struct.pack('<BBBH',1,PING,99,0)
         raw+=struct.pack('<H',binascii.crc_hqx(raw,0xffff))
@@ -536,86 +505,82 @@ class MonitorV2Test(unittest.TestCase):
         self.assertEqual(board.tx,b'')
         self.assertEqual(board.transact(PING),b'\0')
 
-    def test_lcd_info_shows_tested_installed_ram_while_scrolling(self):
-        for mask in (1, 3, 5, 16, 31):
+    def test_status_panel_never_shows_menu_or_confirmations(self):
+        for mask in (1, 3, 7, 15, 31):
             with self.subTest(mask=mask):
                 board = Board(ram_mask=mask)
-                board.key(2)
-                board.key(2)
-                board.key(2)
-                board.key(3)
-                self.assertEqual(board.screen()[0].strip(), 'INFO')
-                expected = f'RAM: {mask.bit_count() * 128} KiB'
-                for row in (3, 2, 1):
-                    board.key(2)
-                    self.assertEqual(board.screen()[row][:19].rstrip(), expected)
-                board.key(2)
-                board.key(1)
-                self.assertEqual(board.screen()[1][:19].rstrip(), expected)
+                status = board.screen()
+                self.assertEqual(status[1].strip(), f'RAM: {mask.bit_count() * 128} KiB')
+                board.lcd_operations = []
+                for key in (1, 3, 2, 2, 2, 2, 3, 3, 3, 4):  # Info, RAM test, blind Enter, Esc
+                    board.key(key)
+                    self.assertEqual(board.screen(), status)
+                self.assertEqual(board.transact(RAM_TEST, b'\0')[1], 0)
+                board.advance(400000)
+                self.assertEqual(board.lcd_operations, [])
 
-    def test_lcd_info_matches_uart_post_and_runtime_fields(self):
+    def test_info_pane_matches_uart_post_and_runtime_fields(self):
+        from test_smart_keyboard import VideoBoard
         cases = (
             dict(ram_mask=3, pic=True, pit='running', irq_delivery='working'),
             dict(ram_mask=5),
-            dict(ram_mask=16, pic=True, pit='running', irq_delivery='working'),
+            dict(ram_mask=15, pic=True, pit='running', irq_delivery='working'),
             dict(ram_mask=31, pic=True, pit='running', irq_delivery='timer-only'),
             dict(ram_mask=1, pic=True, pit='running', irq_delivery='uart-only'),
             dict(ram_mask=1, pic=True, pit='stopped', irq_delivery='working'),
         )
         for config in cases:
             with self.subTest(config=config):
-                board = Board(**config)
+                board = VideoBoard(**config)
                 summary = board.transact(INFO)[1:].decode()
                 flags = int(re.search(r';IRQ (\d+)', summary)[1])
                 mask = int(re.search(r';RAM mask ([0-9A-F]+)', summary)[1], 16)
                 work = int(re.search(r';work (\d)', summary)[1])
-                lines = board.lcd_info()
+                board.key(1)  # wrap to Info
+                board.advance(500000)
+                page = board.tft()
+                self.assertNotIn('LCD', ''.join(page))
+                self.assertIn(';work 0;INT 1;', summary)
+                lines = [' '.join(row[21:].split()) for row in page[2:23]]
                 expected = [
                     'BIOS: ' + re.search(r'^BIOS ([^;]+)', summary)[1],
-                    'BOARD: REV 2', 'ROM AT: F800:0000',
+                    'Board: Rev 2', 'ROM at: F800:0000',
                     f'RAM: {mask.bit_count() * 128} KiB',
                     'UART: 9600 8N1', 'UART I/O: 3F8-3FF',
-                    'PROTOCOL: 2.0', 'API: 1',
-                    f'BANKS: {mask:02X} ' + ','.join(str(i) for i in range(5) if mask & (1 << i)),
-                    f'WORK BANK: {work}',
-                    'SOFT INT: AVAILABLE' if ';INT 1;' in summary else 'SOFT INT: NO RAM0',
-                    ('PIC: YES, IRQ ON' if flags else 'PIC: YES, MASKED')
-                        if ';PIC 1;' in summary else 'PIC: NOT DETECTED',
-                    'PIT: DETECTED' if ';PIT 1;' in summary else 'PIT: NOT DETECTED',
-                    ('PIT COUNT: RUNNING' if ';CLK 1;' in summary else 'PIT COUNT: STOPPED')
-                        if ';PIT 1;' in summary else 'PIT COUNT: N/A',
-                    'TIMER: IRQ0 18.2Hz' if flags & 1 else 'TIMER: SOFTWARE',
-                    'UART RX: IRQ4 BUF' if flags & 2 else 'UART RX: POLLING',
+                    'Protocol: 2.0', 'API: 1',
+                    'Banks: ' + ','.join(str(i) for i in range(5) if mask & (1 << i)),
+                    f'Work bank: {work}',
+                    'Soft INT: Available',
+                    ('PIC: IRQ on' if flags else 'PIC: Masked')
+                        if ';PIC 1;' in summary else 'PIC: Not detected',
+                    ('PIT: Running' if ';CLK 1;' in summary else 'PIT: Stopped')
+                        if ';PIT 1;' in summary else 'PIT: Not detected',
+                    'Timer: IRQ0 18.2 Hz' if flags & 1 else 'Timer: Software',
+                    'UART RX: IRQ4' if flags & 2 else 'UART RX: Polling',
                 ]
                 for line in expected:
-                    self.assertIn(line, lines, summary)
+                    self.assertIn(line.replace(': ', ' ', 1), lines, summary)
                 self.assertEqual(board.transact(PING), b'\0')
 
-    def test_menu_irq_pass_restores_runtime_and_root_scrolling(self):
+    def test_menu_irq_pass_restores_runtime_and_status(self):
         board = Board(ram_mask=3, pic=True, pit='running', irq_delivery='working')
-        board.key(1)
-        rows = board.screen()
-        self.assertEqual(rows[1][-1], '^')
-        self.assertEqual(rows[3][:19].strip(), '> Info')
-        board.key(2)
-        self.assertEqual(board.screen()[1][:19].strip(), '> Boot')
+        panel = board.screen()
         vector = bytes(board.cpu.mem_read(8 * 4, 4))
         flags = bytes(board.cpu.mem_read(0x8000, 1))
         rows = board.menu_irq_result()
         self.assertEqual(rows[0:2], ['IRQ TEST', 'RESULT: PASS'])
         self.assertRegex(rows[2], r'^IRQS:0\d\d/008$')
         self.assertGreaterEqual(int(rows[2][5:8]), 8)
-        self.assertEqual(rows[3], 'ESC: BACK')
+        self.assertEqual(rows[3], 'PIT -> PIC -> CPU')
         self.assertEqual(bytes(board.cpu.mem_read(8 * 4, 4)), vector)
         self.assertEqual(bytes(board.cpu.mem_read(0x8000, 1)), flags)
         self.assertEqual(board.transact(PING), b'\0')
         board.key(4)
-        self.assertEqual(board.screen()[0].strip(), '8088 MAINBOARD')
+        self.assertEqual(board.screen(), panel)
         self.assertEqual(board.transact(IRQ_TEST)[:2], b'\0\0')
 
     def test_menu_irq_missing_prerequisites_and_timeout(self):
         cases = (
-            (dict(ram_mask=2), 'RAM0 REQUIRED'),
             (dict(ram_mask=1), 'PIC NOT DETECTED'),
             (dict(ram_mask=1, pic=True), 'PIT NOT DETECTED'),
             (dict(ram_mask=1, pic=True, pit='stopped'), 'PIT NOT COUNTING'),
@@ -626,21 +591,43 @@ class MonitorV2Test(unittest.TestCase):
                 board = Board(**config)
                 vector = bytes(board.cpu.mem_read(8 * 4, 4))
                 rows = board.menu_irq_result()
-                self.assertEqual(rows, ['IRQ TEST', status, 'IRQS:000/008', 'ESC: BACK'])
+                self.assertEqual(rows, ['IRQ TEST', status, 'IRQS:000/008', 'PIT -> PIC -> CPU'])
                 self.assertEqual(bytes(board.cpu.mem_read(8 * 4, 4)), vector)
                 self.assertEqual(board.transact(PING), b'\0')
                 board.key(4)
-                self.assertEqual(board.screen()[0].strip(), '8088 MAINBOARD')
+                self.assertEqual(board.screen()[0].strip(), '8088 BIOS ' + BIOS_VERSION)
 
-    def test_optional_ram_banks_and_chips(self):
-        for mask in (1,2,4,8,16,3,5,31):
+    def test_contiguous_ram_from_zero(self):
+        for mask in range(32):
             with self.subTest(mask=mask):
-                board=Board(ram_mask=mask,lcd_present=False)
-                self.assertEqual(board.transact(PING),b'\0')
-                ram=board.transact(RAM_INFO)
-                self.assertEqual(ram[1],mask)
-                self.assertEqual(ram[2],(mask&-mask).bit_length()-1)
-                self.assertEqual(board.transact(IRQ_TEST),b'\x15' if mask&1 else b'\x17')
+                board = Board(ram_mask=mask, lcd_present=False)
+                count = next((i for i in range(5) if not mask & (1 << i)), 5)
+                self.assertEqual(board.boot_output.count(b' OK\r\n'), count)
+                if count < 4:
+                    self.assertNotIn(f'RAM{count+1} '.encode(), board.boot_output)
+                if not count:
+                    self.assertTrue(board.boot_output.endswith(b'RAM0 REQUIRED - HALTED\r\n'))
+                    self.assertEqual(board.cpu.reg_read(UC_X86_REG_SP), 0)
+                    continue
+                ram = board.transact(RAM_INFO)
+                self.assertEqual(ram[1:3], bytes([(1 << count) - 1, 0]))
+                size = count * 0x20000
+                self.assertEqual(struct.unpack_from('<IH', ram, 4), (size, size // 1024))
+                self.assertEqual(board.transact(MEMORY_READ, struct.pack('<IH', size-1, 1))[0], 0)
+                self.assertEqual(board.transact(MEMORY_READ, struct.pack('<IH', size-1, 2)), b'\x0e')
+                if count < 4:
+                    # Even a populated bank above the first gap is off limits.
+                    later = size + 0x20000
+                    self.assertEqual(board.transact(MEMORY_READ, struct.pack('<IH', later, 1)), b'\x0e')
+                self.assertEqual(board.transact(IRQ_TEST), b'\x15')
+
+    def test_post_rejects_mirrored_ram(self):
+        for options in (dict(stuck_a16=True), dict(aliases={1: 0})):
+            with self.subTest(options=options):
+                board = Board(**options)
+                self.assertIn(b'RAM0 REQUIRED - HALTED', board.boot_output)
+        board = Board(aliases={3: 1})
+        self.assertEqual(board.transact(RAM_INFO)[1], 1)
 
     def test_ram_diagnostic_start_retry_cancel_and_preservation(self):
         board=Board(ram_mask=1)

@@ -12,6 +12,38 @@ spec = importlib.util.spec_from_file_location('os_image', fw.BIOS.parent.parent/
 image_builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(image_builder)
 
+# Standard 1.44 MB FAT12 layout. Keep test expectations independent of the builder.
+ROOT = slice(19*512, 33*512)
+
+
+def root_entry(image, name):
+    return next(i for i in range(ROOT.start, ROOT.stop, 32) if image[i:i+11] == name)
+
+
+def first_sector(image, entry):
+    return 33 + struct.unpack_from('<H', image, entry+26)[0] - 2
+
+
+def move_first_cluster(image, name, target):
+    """Relocate a multi-sector file's first cluster to a free, even cluster."""
+    entry = root_entry(image, name)
+    old = first_sector(image, entry)
+    new = 33 + target - 2
+    image[new*512:(new+1)*512] = image[old*512:(old+1)*512]
+    image[old*512:(old+1)*512] = bytes(512)
+    struct.pack_into('<H', image, entry+26, target)
+    for base in (512, 10*512):
+        source = old - 33 + 2
+        pos = base + source + source//2
+        pair = struct.unpack_from('<H', image, pos)[0]
+        shift = 4 if source & 1 else 0
+        following = (pair >> shift) & 0xfff
+        struct.pack_into('<H', image, pos, pair & ~(0xfff << shift))
+        pos = base + target + target//2
+        word = struct.unpack_from('<H', image, pos)[0]
+        assert target % 2 == 0 and not word & 0xfff
+        struct.pack_into('<H', image, pos, word | following)
+
 
 def com(source):
     with tempfile.TemporaryDirectory() as tmp:
@@ -34,14 +66,10 @@ class Session:
         self.output = bytearray()
         self.sectors = []
 
-    def boot(self, menu=False):
+    def boot(self):
         assert self.board.transact(fw.KEYBOARD_MODE,b'\2') == b'\0\0'
         assert self.board.transact(fw.DISK_MOUNT, b'\1' if self.writable else b'') == b'\0'
-        if menu:
-            assert self.board.transact(fw.KEYBOARD_EVENT,b'\r\x1c') == b'\0\0'
-            assert self.board.transact(fw.KEYBOARD_EVENT,b'\r\x1c') == b'\0\1'
-        else:
-            assert self.board.transact(fw.DISK_BOOT) == b'\0'
+        assert self.board.transact(fw.DISK_BOOT) == b'\0'
 
     def step(self, duplicate=False):
         b = self.board
@@ -124,19 +152,23 @@ class PCBootTest(unittest.TestCase):
         session = Session()
         session.boot()
         self.assertIn(b'HOME8088 OS 0.1',session.until())
-        self.assertEqual(session.sectors[:17],list(range(17)))
+        self.assertEqual(session.sectors[:12], [*range(10), 19, 33])
         self.assertEqual(struct.unpack('<H',session.board.cpu.mem_read(0x413,2))[0],224)
         self.assertEqual(struct.unpack('<H',session.board.cpu.mem_read(0x4f0,2))[0],0x3000)
         self.assertIn(b'224 KiB conventional RAM',session.command('mem'))
         self.assertIn(b'RUN name',session.command('help'))
         directory = session.command('dir')
-        for name in (b'CITY.COM', b'TIMER.COM', b'TERMINAL.COM', b'KBD.COM',
-                     b'KBD5.COM', b'OTA.COM', b'OTA5.COM', b'VIDEO.COM'):
+        self.assertNotIn(b'KERNEL.SYS', directory)
+        for name in (b'CITY.COM', b'TIMER.COM', b'TERMINAL.COM', b'VIDEO.COM'):
             self.assertIn(name,directory)
+        self.assertNotIn(b'KBD.COM', directory)
+        self.assertNotIn(b'KBD5.COM', directory)
+        self.assertNotIn(b'OTA.COM', directory)
+        self.assertNotIn(b'OTA5.COM', directory)
         self.assertIn(b'Program not found',session.command('run missing'))
         for name, marker in (('terminal',b'UART-to-LCD terminal ready'),
                              ('city',b'CITY LIGHTS'),('timer',b'TIMER: display on LCD.'),
-                             ('video', b'No 40x30 BIOS console')):
+                             ('video', b'Video mode unavailable')):
             session.type(('run '+name+'\r').encode())
             session.until(marker)
             session.type(b'\x1b')
@@ -144,21 +176,6 @@ class PCBootTest(unittest.TestCase):
             self.assertIn(b'224 KiB',session.command('mem'))
         self.assertTrue(session.board.hardware_irqs)
         self.assertFalse(session.board.absent_accesses)
-
-    def test_smart_io_utilities_start_on_selected_port(self):
-        for name, marker, command in (('kbd', b'No keyboard reply', 0xf0),
-                                      ('ota', b'Wait up to 40s...', 0xd9)):
-            for suffix, port in (('', 0xc0), ('5', 0xa0)):
-                with self.subTest(program=name+suffix):
-                    session = Session()
-                    session.boot()
-                    session.until()
-                    session.board.io_writes.clear()
-                    session.type(f'run {name}{suffix}\r'.encode())
-                    session.until(marker)
-                    session.board.advance(50000)
-                    writes = [(p, v) for p, v in session.board.io_writes if p in (0xc0, 0xa0)]
-                    self.assertIn((port, command), writes)
 
     def test_city_animation_is_lcd_only(self):
         session = Session()
@@ -222,9 +239,9 @@ class PCBootTest(unittest.TestCase):
         session.until()
         self.assertIn(b'224 KiB', session.command('mem'))
 
-    def test_one_bank_and_uart_boot_menu(self):
+    def test_one_bank_and_uart_direct_boot(self):
         session = Session(mask=1)
-        session.boot(menu=True)
+        session.boot()
         session.until()
         self.assertEqual(session.board.transact(fw.DISK_BOOT,sequence=0),b'\x0b')
         self.assertIn(b'96 KiB conventional RAM',session.command('mem'))
@@ -279,13 +296,8 @@ class PCBootTest(unittest.TestCase):
         """)
         image = bytearray(image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
             fw.BIOS.with_name('os-kernel.bin').read_bytes(), [('LARGE.COM',program)]))
-        # Move the first cluster to 2800, with the rest of the chain unchanged.
-        image[(49+2800-2)*512:(49+2800-1)*512] = image[49*512:50*512]
-        struct.pack_into('<H',image,35*512+26,2800)
-        for fat_start in (17*512,26*512):
-            pos=fat_start+2800+2800//2
-            word=struct.unpack_from('<H',image,pos)[0]
-            struct.pack_into('<H',image,pos,(word&0xf000)|3)
+        move_first_cluster(image, b'KERNEL  SYS', 2802)
+        move_first_cluster(image, b'LARGE   COM', 2800)
         session=Session(bytes(image),mask=1)
         session.boot()
         session.until()
@@ -293,18 +305,46 @@ class PCBootTest(unittest.TestCase):
         self.assertEqual(bytes(session.board.cpu.mem_read(0x8000,16)),b'\xa5'*16)
         self.assertIn(b'96 KiB',session.command('mem'))
 
-    def test_boot_requires_ram0_timer_and_terminal(self):
-        for mask,pic,pit in ((2,True,'running'),(1,None,'running'),(1,True,None)):
+    def test_boot_rejects_bad_system_chain(self):
+        for value in (0xfff, 2, 2849):  # truncated, loop, beyond last cluster
+            image = bytearray(fw.BIOS.with_name('home8088.img').read_bytes())
+            for base in (512, 10*512):
+                word = struct.unpack_from('<H', image, base+3)[0]
+                struct.pack_into('<H', image, base+3, (word & 0xf000) | value)
+            session = Session(image)
+            session.boot()
+            session.until(b'Kernel read failed')
+            self.assertNotIn(b'HOME8088 OS', session.output)
+
+    def test_boot_requires_timer_and_terminal(self):
+        for mask,pic,pit in ((1,None,'running'),(1,True,None)):
             with self.subTest(mask=mask,pic=pic,pit=pit):
                 board = fw.Board(ram_mask=mask,pic=pic,pit=pit,irq_delivery='working')
                 self.assertNotEqual(board.transact(fw.DISK_BOOT),b'\0')
                 self.assertEqual(board.transact(fw.KEYBOARD_MODE,b'\2'),b'\0\0')
                 mount = board.transact(fw.DISK_MOUNT)
-                self.assertEqual(mount,b'\0' if mask & 1 else b'\x12')
+                self.assertEqual(mount,b'\0')
                 self.assertEqual(board.transact(fw.DISK_BOOT),b'\x12')
 
     def test_disk_bounds_readonly_status_and_native_com_return(self):
         program = com('''
+            mov ax, 1500h           ; no change line over UART
+            xor dx, dx
+            int 13h
+            jc failed
+            cmp ah, 1
+            jne failed
+            mov ax, 1600h
+            int 13h
+            jc failed
+            cmp ah, 0
+            jne failed
+            mov ax, 1600h
+            inc dx                  ; and no drive B
+            int 13h
+            jnc failed
+            cmp ah, 1
+            jne failed
             mov ax, 0301h
             xor dx, dx
             int 13h

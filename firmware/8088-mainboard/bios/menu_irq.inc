@@ -6,8 +6,6 @@ menu_irq_step:
     jne .done
     cmp byte [es:MENU_DIRTY], 0
     jne .done
-    cmp byte [es:SCREEN_POSITION], 80
-    jb .done
     mov byte [es:IRQ_TEST_VALID], 0
     mov word [es:IRQ_TEST_COUNT], 0
     mov byte [es:IRQ_TEST_RESULT], 10
@@ -44,9 +42,6 @@ menu_irq_render:
     mov si, menu_irq_pit_missing
     cmp al, STATUS_PIT_MISSING
     je .status
-    mov si, menu_irq_ram0_required
-    cmp al, STATUS_RAM0_REQUIRED
-    je .status
     mov si, menu_irq_pit_stopped
     cmp al, STATUS_PIT_NOT_COUNTING
     je .status
@@ -68,7 +63,7 @@ menu_irq_render:
     mov [es:bx], dl
     dec bx
     loop .digits
-    mov si, back_hint
+    mov si, menu_irq_path
     jmp menu_line
 
 menu_irq_title: db 'IRQ TEST', 0
@@ -79,7 +74,6 @@ menu_irq_pass: db 'RESULT: PASS', 0
 menu_irq_timeout: db 'RESULT: TIMEOUT', 0
 menu_irq_pic_missing: db 'PIC NOT DETECTED', 0
 menu_irq_pit_missing: db 'PIT NOT DETECTED', 0
-menu_irq_ram0_required: db 'RAM0 REQUIRED', 0
 menu_irq_pit_stopped: db 'PIT NOT COUNTING', 0
 menu_irq_ram_busy: db 'RAM TEST RUNNING', 0
 menu_irq_count: db 'IRQS:000/008', 0

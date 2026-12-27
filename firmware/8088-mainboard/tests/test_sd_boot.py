@@ -2,14 +2,16 @@
 import binascii
 import unittest
 import test_pc as pc
-from test_msdos import IMAGE
+from dos_session import IMAGE, VERSION
 from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw
 
 
 class CardBoard(VideoBoard):
-    def __init__(self, image=None, packed=True, mount_error=0, **options):
+    def __init__(self, image=None, packed=True, protected=False, saved=None, **options):
         self.packed = packed
-        self.mount_error = mount_error
+        self.protected = protected
+        self.saved = saved if saved is not None else [(0, b''), (0, b'')]
+        self.image_b = bytearray(1474560)
         self.write_error = 0
         self.packed_requests = 0
         self.packed_words = 0
@@ -20,6 +22,28 @@ class CardBoard(VideoBoard):
         self.names = [b'OLD.IMG', b'TEST.IMG', b'ABC.IMG', b'HOME8088.IMG']
         super().__init__(ram_mask=31, pic=True, pit='running', irq_delivery='working', **options)
 
+    def configure(self):
+        drive, action = divmod(self.arg, 256)
+        mode, name = self.saved[drive]
+        if action & 0xf0 == 0x10:
+            candidate = self.names[action & 15]
+            if candidate == self.saved[drive^1][1]:
+                return 10, None
+            if name != candidate:
+                mode = 1 if self.protected else 2
+            name = candidate
+        elif action == 0x40:
+            mode, name = 0, b''
+        elif action in (0x20, 0x30):
+            if self.protected and action == 0x30:
+                return 7, None
+            mode = (action >> 4) - 1
+        else:
+            assert self.arg == 0
+        self.saved[drive] = mode, name
+        return 0, b''.join(bytes([m if n in self.names or not n else 3]) +
+                           n.ljust(17, b'\0') for m,n in self.saved)
+
     def output(self, cpu, port, size, value, user):
         if port == 0xc0 and value == 0x60 and self.mode == 'video':
             # The first poll must never mistake a stale CRC for a key.
@@ -29,7 +53,7 @@ class CardBoard(VideoBoard):
         if value == 0xf6:
             self.stage = 1
             reply = 0x7f
-        elif self.stage == 5 and self.op == 4:
+        elif self.stage == 5 and self.op in (4, 7):
             if self.index < 1028:
                 assert value >> 4 == 2 + self.index % 2
                 if self.index % 2:
@@ -41,17 +65,18 @@ class CardBoard(VideoBoard):
             else:
                 assert value == 0x51
                 data = self.stream[:512]
-                crc = binascii.crc_hqx(self.arg.to_bytes(2, 'little') + data, 0xffff)
+                crc = binascii.crc_hqx((self.arg | (0x1000 if self.op == 7 else 0)).to_bytes(2, 'little') + data, 0xffff)
                 assert self.stream[512:] == crc.to_bytes(2, 'little')
                 if not self.write_error:
                     offset = self.arg * 512
-                    self.image[offset:offset+512] = data
+                    target = self.image_b if self.op == 7 else self.image
+                    target[offset:offset+512] = data
                 self.stage = 0
                 self.next_cmd = 0x60
                 reply = 0xd0 | self.write_error
         elif value in (0x50,0x51):
             assert self.stage == 5 and value == 0x50 + self.index % 2
-            if self.op == 11:
+            if self.op in (8, 11):
                 reply = self.stream[self.index] | (1 - self.index % 2)
                 self.packed_words += 1
             else:
@@ -68,32 +93,35 @@ class CardBoard(VideoBoard):
             reply = 0xa0 | self.stage
             self.stage += 1
             if self.stage == 5:
-                if self.op == 11:
+                op = self.op
+                self.requests.append((op, self.arg))
+                if op in (8, 11):
                     self.packed_requests += 1
                     if not self.packed:
                         self.previous, self.reply, self.stale = self.reply, 0x56, 1
                         return
-                op = 3 if self.op == 11 else self.op
-                self.requests.append((op,self.arg))
-                if op == 10 and self.mount_error:
-                    self.previous, self.reply, self.stale = self.reply, 0x50 | self.mount_error, 1
-                    return
-                if op == 4:
-                    assert not self.mount_error and self.arg < 2880
+                if op in (4, 7):
+                    assert self.saved[int(op == 7)][0] == 2 and self.arg < 2880
                     self.stream, self.index = bytearray(), 0
                     self.previous, self.reply, self.stale = self.reply, 0x50, 1
                     return
-                if self.op == 1:
+                if op == 5:
+                    status, data = self.configure()
+                    if status:
+                        self.previous, self.reply, self.stale = self.reply, 0x50 | status, 1
+                        return
+                elif self.op == 1:
                     data = bytes([len(self.names)]) + b''.join(n.ljust(17,b'\0') for n in self.names)
                     data = data.ljust(273, b'\0')
                 else:
-                    assert op in (2,3,10) and self.arg < 2880
-                    offset = self.arg*512 if op == 3 else 0
-                    data = self.image[offset:offset+512]
+                    assert op in (11,8) and self.arg < 2880
+                    offset = self.arg*512
+                    target = self.image_b if op == 8 else self.image
+                    data = target[offset:offset+512]
                 crc = binascii.crc_hqx(data,0xffff) ^ (self.corrupt == op)
                 self.index = 0
                 self.stream = data + crc.to_bytes(2,'little')
-                if self.op == 11:
+                if self.op in (8, 11):
                     words = []
                     for i in range(0, len(self.stream), 7):
                         group = self.stream[i:i+7]
@@ -101,12 +129,24 @@ class CardBoard(VideoBoard):
                         words.extend((v & 127) << 1 for v in group)
                     assert len(words) == 588
                     self.stream = bytes(words)
-                reply = 0x50 | self.error
+                reply = 0x50 | (self.error if op == 1 else 0)
         self.previous, self.reply, self.stale = self.reply, reply, 1
 
-    def choose(self):
-        self.keys.extend(b'\r\x06\r')
-        self.advance(260000)
+    def navigate(self, keys, cycles=320000):
+        if isinstance(self, KeyboardIRQ):
+            self.type_keys(keys)
+        else:
+            self.keys.extend(keys)
+        self.advance(cycles)
+
+    def open_catalog(self):
+        self.navigate([6, 13])         # Drive A
+        self.navigate([13])            # Select image
+
+    def choose(self, index=0):
+        self.open_catalog()
+        self.navigate([6]*index + [13])
+        self.navigate([27, 5])         # main menu, Boot
 
     def run_until(self, text, limit=80):
         for _ in range(limit):
@@ -115,48 +155,65 @@ class CardBoard(VideoBoard):
                 return
         raise AssertionError((text, self.tx[-180:], self.requests[-8:], self.commands[-12:]))
 
+    @classmethod
+    def boot_game(cls, game, writable=False, system=IMAGE):
+        """Boot a protected DOS A: and make the game disk the current drive."""
+        board = cls(image=system.read_bytes(), saved=[(1, b'OLD.IMG'),
+                                                    (2 if writable else 1, b'TEST.IMG')])
+        board.image_b[:] = game
+        board.keys.append(13)
+        board.run_until(b'\r\nA>', 220)
+        board.command('B:')
+        return board
+
+    def command(self, text, marker=b'\r\nB>'):
+        self.tx.clear()
+        self.keys.extend(text.encode() + b'\r')
+        self.run_until(marker, 220)
+        return bytes(self.tx)
+
 
 class SDTest(unittest.TestCase):
     def test_keyboard_irq_across_sd_boot_and_disk_reads(self):
         class IRQCard(KeyboardIRQ, CardBoard):
             pass
 
-        b = IRQCard()
-        b.type_keys(b'\r\x06\r')
-        b.advance(340000)
-        b.type_keys(b'\r')
-        b.run_until(b'A> ')
-        b.advance(80000)
-        self.assertEqual(b.pic_mask, 0xce)
-        self.assertIn(0xf9, b.commands)
-        b.type_keys(b'dir\r')
-        b.run_until(b'CITY.COM')
-        self.assertEqual(b.pic_mask, 0xce)
-        self.assertTrue(b.packed_requests)
-        self.assertFalse(b.absent_accesses)
+        for irq, mask in [(1, 0xec), (5, 0xce)]:
+            with self.subTest(irq=irq):
+                b = IRQCard(irq_mask=1 << irq)
+                b.choose()
+                b.type_keys(b'\r')
+                b.run_until(b'A> ')
+                b.advance(80000)
+                self.assertEqual(b.pic_mask, mask)
+                self.assertIn(0xf9, b.commands)
+                count = b.interrupts.count(8 + irq)
+                b.type_keys(b'dir\r')
+                b.run_until(b'CITY.COM')
+                self.assertGreater(b.interrupts.count(8 + irq), count)
+                self.assertEqual(b.pic_mask, mask)
+                self.assertTrue(b.packed_requests)
+                self.assertFalse(b.absent_accesses)
 
-    def test_legacy_read_negotiated_once(self):
-        b = CardBoard(packed=False, mount_error=6)
+    def test_boot_rejects_unpacked_only_module(self):
+        b = CardBoard(packed=False, protected=True)
         b.choose()
-        b.keys.append(13)
-        b.run_until(b'A> ')
+        b.navigate([13], cycles=650000)
         self.assertEqual(b.packed_requests, 1)
         self.assertEqual(b.packed_words, 0)
-        self.assertEqual(b.requests[:3], [(1,0),(10,0),(2,0)])
-        self.assertIn(b'MICROSD A: READ ONLY', bytes(b.lcd))
-        self.assertIn(b'HOME8088 OS', b.text())
+        self.assertEqual(b.requests, [(5,0),(5,0),(1,0),(5,0x10),(5,0),(11,0)])
+        self.assertIn('Update Smart IO', b.screen()[1])
+        self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_empty_slot_can_return_to_uart(self):
         session = pc.Session(mask=1)
         b = session.board
-        b.key(3)
         b.key(2)
         b.key(3)
         b.advance(160000)
-        self.assertIn('Smart IO unavailable', b.screen()[1])
+        self.assertIn('Smart IO not ready', b.screen()[1])
         b.key(4)
-        b.key(4)
-        session.boot(menu=True)
+        session.boot()
         session.until()
         self.assertIn(b'HOME8088 OS', session.output)
 
@@ -207,17 +264,17 @@ class SDTest(unittest.TestCase):
         """)
         image = pc.image_builder.build(fw.BIOS.with_name('os-boot.bin').read_bytes(),
             fw.BIOS.with_name('os-kernel.bin').read_bytes(), [('CHECK.COM', program)])
-        b = CardBoard(image=image, mount_error=7)
+        b = CardBoard(image=image, protected=True)
         b.choose()
         b.keys.append(13)
         b.run_until(b'A> ')
         b.keys.extend(b'run check\r')
         b.run_until(b'RO PASS')
-        b.corrupt = 3
+        b.corrupt = 11
         b.keys.append(13)
         b.run_until(b'CRC PASS')
         self.assertFalse(any(op == 4 for op, _ in b.requests))
-        self.assertEqual(b.packed_requests, sum(op == 3 for op, _ in b.requests))
+        self.assertEqual(b.packed_requests, sum(op == 11 for op, _ in b.requests))
 
     def test_write_through_and_cache(self):
         program = pc.com("""
@@ -273,7 +330,7 @@ class SDTest(unittest.TestCase):
         expected = bytes((i + (i >> 9)) & 255 for i in range(1024))
         self.assertEqual(b.image, image[:-1024] + expected)
         self.assertEqual([(op,n) for op,n in b.requests if n >= 2878 or op == 4],
-                         [(3,2878),(3,2879),(4,2878),(4,2879)])
+                         [(11,2878),(11,2879),(4,2878),(4,2879)])
 
     def test_failed_write_discards_cache(self):
         program = pc.com("""
@@ -313,7 +370,7 @@ class SDTest(unittest.TestCase):
         b.keys.extend(b'run fail\r')
         b.run_until(b'#')
         self.assertEqual(b.image, image)
-        self.assertEqual([op for op,n in b.requests if n == 2879], [3,4,3])
+        self.assertEqual([op for op,n in b.requests if n == 2879], [11,4,11])
 
     def test_cached_reads_and_eviction(self):
         program = pc.com("""
@@ -371,101 +428,198 @@ class SDTest(unittest.TestCase):
         b.run_until(b'A> ')
         b.keys.extend(b'run cache\r')
         b.run_until(b'#')
-        self.assertEqual([n for op,n in b.requests if op == 3 and n >= 2500],
+        self.assertEqual([n for op,n in b.requests if op == 11 and n >= 2500],
                          list(range(2500, 2562)) + [2500])
 
-    @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
-    def test_zork_sd_boot_and_look(self):
-        b = CardBoard(image=IMAGE.read_bytes())
-        b.choose()
-        b.keys.append(13)
-        b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
-        for command, limit in [(b'zork1\r', 80), (b'look\r', 14)]:
-            b.tx.clear()
-            b.requests.clear()
-            b.keys.extend(command)
-            b.run_until(b'\r\n>', 220)
-            self.assertIn(b'West of House', b.tx)
-            self.assertLessEqual(len(b.requests), limit)
-            self.assertLessEqual(b.requests.count((3, 17)), 1)
-        self.assertIn(b'small mailbox', b.text())
-        self.assertFalse(b.absent_accesses)
-
-    def test_f2_preserves_sd_catalog_and_lcd_scroll(self):
+    def test_f2_leaves_catalog_on_video_and_status_on_lcd(self):
         b = CardBoard()
-        b.choose()
+        b.open_catalog()
         b.keys.append(0x13)
         b.advance(120000)
-        self.assertIn('> OLD.IMG', b.screen()[1])
+        panel = b.screen()
+        self.assertIn('SMART IO CONNECTED', panel[2])
+        self.assertIn('► OLD.IMG', b.tft()[2])
         b.keys.extend([6, 6, 6])
         b.advance(50000)
-        self.assertIn('> HOME8088.IMG', b.screen()[3])
+        self.assertEqual(b.screen(), panel)
+        self.assertNotIn('F2', b.tft()[24])
         b.keys.append(0x13)
         b.advance(180000)
-        self.assertIn('> HOME8088.IMG', b.tft()[6])
-        self.assertEqual(b.requests, [(1, 0)])
+        self.assertIn('► HOME8088.IMG', b.tft()[5])
+        self.assertEqual(b.requests, [(5, 0), (5, 0), (1, 0)])
 
     def test_single_image_needs_no_navigation(self):
         b = CardBoard()
         b.names = [b'HOME8088.IMG']
-        b.choose()
+        b.open_catalog()
         b.advance(200000)
         page = b.tft()
-        self.assertIn('> HOME8088.IMG', page[3])
-        self.assertNotIn('Move', page[29])
-        self.assertIn('Enter Boot', page[29])
-        self.assertIn('Esc Back', page[29])
+        self.assertIn('► HOME8088.IMG', page[2])
+        self.assertFalse(any(page[3:24]))
+        self.assertEqual(page[24], ' Enter Mount' + ' '*19 + 'Esc Back')
+
+    def test_image_list_marks_the_mounted_file_and_esc_keeps_it(self):
+        b = CardBoard(saved=[(2, b'OLD.IMG'), (1, b'DISK03.IMG')])
+        b.names = [b'OLD.IMG.IMG', b'OLD.IMG'] + [f'DISK{i:02}.IMG'.encode() for i in range(6)] + [b'123456789012.IMG']
+        b.navigate([6, 13])
+        drive = b.tft()
+        colors = b.colors
+        self.assertIn('Read / write', drive[6])
+        self.assertIn('1.44 MB', drive[9])
+        b.navigate([13])
+        page = b.tft()
+        self.assertEqual(page[0], ' DRIVE A: SELECT IMAGE')
+        # Only this drive's exact file is tagged, whatever the other one holds.
+        self.assertEqual([r for r in range(25) if 'mounted' in page[r]], [3])
+        self.assertEqual(page[3], '   OLD.IMG' + ' '*22 + 'mounted')
+        self.assertEqual((b.colors[3*40+3], b.colors[3*40+38]), (0x70, 0x71))
+        self.assertEqual(b.colors[2*40:3*40], b'\x1f'*40)
+        start = len(b.words)
+        b.navigate([6])
+        self.assertIn('► OLD.IMG', b.tft()[3])
+        self.assertEqual(b.colors[3*40:4*40], b'\x1f'*40)
+        self.assertEqual(b.colors[2*40:3*40], b'\x70'*40)
+        b.navigate([6]*7)
+        self.assertNotIn((14, 0x46), b.words[start:])
+        page = b.tft()
+        self.assertIn('► 123456789012.IMG', page[10])
+        self.assertEqual(sum('►' in row for row in page), 1)
+        b.online = False
+        b.advance(300000)
+        b.online = True
+        b.advance(500000)
+        self.assertEqual(b.tft(), page)
+        b.navigate([27])
+        self.assertEqual(b.tft(), drive)
+        self.assertEqual(b.colors, colors)
+        self.assertEqual(b.requests, [(5, 0), (5, 0), (1, 0)])
 
     def test_full_catalog_without_lcd(self):
         b = CardBoard(lcd_present=False)
         b.names = [f'DISK{i:02}.IMG'.encode() for i in range(16)]
-        b.choose()
+        b.open_catalog()
         b.advance(300000)
-        self.assertEqual([s[:19].strip('> ') for s in b.tft()[3:19]],
-                         [n.decode() for n in b.names])
-        self.assertIn('Move', b.tft()[29])
-        self.assertIn('Enter Boot', b.tft()[29])
+        def check(selected):
+            rows = b.tft()[2:18]
+            self.assertEqual([row[3:] for row in rows], [n.decode() for n in b.names])
+            self.assertEqual([row[1] for row in rows].index('►'), selected)
+        check(0)
         b.keys.extend([6]*15)
         b.advance(350000)
-        self.assertIn('> DISK15.IMG', b.tft()[18])
+        check(15)
+        b.navigate([6])              # the list does not wrap
+        check(15)
+        b.navigate([5]*8)
+        check(7)
+        b.navigate([6]*8)
+        b.navigate([13])
+        self.assertIn('DISK15.IMG', b.tft()[3])
+        b.navigate([27, 5, 13])
+        b.run_until(b'A> ')
+        self.assertEqual(b.requests[3], (5,0x1f))
+        self.assertIn(b'HOME8088 OS', b.text())
+
+    def test_sd_finishes_pending_session_before_taking_mailbox(self):
+        # Drop a video strobe so the next peek starts a new F0h session.
+        # Like the QNX loader, read a sector before the next video call.
+        class LostLink(CardBoard):
+            dropped = None
+
+            def output(self, cpu, port, size, value, user):
+                if port == 0xc0 and value == 0x87 and self.mode == 'video':
+                    self.dropped = len(self.commands)
+                    self.mode, self.reply, self.stale = None, 0xff, 0
+                    return
+                super().output(cpu, port, size, value, user)
+
+        sector = pc.com('''
+            mov ax, 0e7eh
+            int 10h
+            mov ah, 1
+            int 16h
+            xor dx, dx
+            mov es, dx
+            mov bx, 1000h
+            mov cx, 2
+            mov ax, 0201h
+            int 13h
+            jc fail
+            mov ax, 0e56h
+            int 10h
+        fail:
+            jmp $
+            times 510 - ($ - $$) db 0
+            dw 0aa55h
+        ''')
+        b = LostLink(image=sector + bytes(512))
+        b.choose()
+        b.keys.append(13)
+        b.run_until(b'V', limit=10)
+        self.assertIsNotNone(b.dropped)
+        self.assertEqual(b.commands[b.dropped:b.dropped+2], [0xf0, 0xf5])
+        self.assertIn((11, 1), b.requests)
+        self.assertEqual(b.text(), b'V')
+
+    def test_keyboard_and_storage_without_video_session(self):
+        class NoVideoCard(CardBoard):
+            def output(self, cpu, port, size, value, user):
+                if port == 0xc0 and value == 0xf5 and self.mode == 'hello':
+                    return  # supports F1 and F6 only
+                return super().output(cpu, port, size, value, user)
+
+        b = NoVideoCard(saved=[(2, b'HOME8088.IMG'), (0, b'')])
+        b.names = [b'HOME8088.IMG']
+        b.advance(500000)
+        self.assertEqual(b.requests, [])
+        self.assertEqual(b.screen()[2].strip(), 'SMART IO CONNECTED')
         b.keys.append(13)
         b.run_until(b'A> ')
-        self.assertEqual(b.requests[1], (10,15))
-        self.assertIn(b'HOME8088 OS', b.text())
+        self.assertIn(b'UART CONSOLE 80X25', bytes(b.lcd))
+        self.assertIn(b'HOME8088.IMG', bytes(b.lcd))
+        b.keys.extend(b'dir\r')
+        b.run_until(b'CITY.COM')
+        self.assertEqual(b.words, [])
 
     def test_autonomous_boot(self):
         b = CardBoard()
-        b.choose()
-        self.assertIn('> OLD.IMG', b.tft()[3])
+        b.open_catalog()
+        self.assertIn('► OLD.IMG', b.tft()[2])
         self.assertIn('SMART IO CONNECTED', b.screen()[2])
+        start = len(b.words)
         b.keys.extend(b'\x06'*3)
         b.advance(50000)
-        self.assertIn('> HOME8088.IMG', b.tft()[6])
-        b.keys.append(13)
+        self.assertIn('► HOME8088.IMG', b.tft()[5])
+        # Only rows the pointer passed need new cells, not the page.
+        self.assertLessEqual(sum(op == 12 for op, _ in b.words[start:]), 6*40)
+        b.navigate([13])
+        self.assertIn('HOME8088.IMG', b.tft()[3])
+        self.assertNotIn(b'HOME8088 OS', b.tx)
+        b.navigate([27, 5, 13])
         b.run_until(b'A> ')
         self.assertIn(b'HOME8088 OS', b.text())
         self.assertGreater(b.packed_requests, 0)
         self.assertEqual(b.packed_words, 588 * b.packed_requests)
-        self.assertEqual(b.requests[:3], [(1,0),(10,3),(3,1)])
+        self.assertEqual(b.requests[:7], [(5,0),(5,0),(1,0),(5,0x13),(5,0),(11,0),(11,1)])
         self.assertIn(b'MICROSD A: READ/WR', bytes(b.lcd))
         self.assertIn(b'HOME8088.IMG', bytes(b.lcd))
         b.keys.extend(b'dir\r')
         b.run_until(b'CITY.COM')
-        self.assertTrue(any(op == 3 and arg >= 35 for op,arg in b.requests))
+        self.assertIn((11, 19), b.requests)
         self.assertFalse(b.absent_accesses)
 
     def test_missing_and_corrupt(self):
         for error, corrupt, title in [(1,0,'SD card not ready'),(2,0,'Cannot mount FAT'),
-                                     (3,0,'No 1.44 MB images'),(0,1,'Smart IO unavailable')]:
+                                     (3,0,'No 1.44 MB images'),(0,1,'Smart IO not ready')]:
             b = CardBoard()
             b.error, b.corrupt = error, corrupt
-            b.choose()
+            b.open_catalog()
             self.assertEqual(b.screen()[1].strip(), title)
-            self.assertEqual(b.tft()[8].strip(), title)
-            b.keys.extend(b'\x1b\x1b')
+            self.assertEqual(b.tft()[2][21:], title)
+            self.assertEqual(b.tft()[5][21:], 'Put .IMG in root' if error == 3 else '')
+            b.keys.extend([27, 5])
             b.advance(50000)
             b.advance(200000)
-            self.assertIn('> Boot', b.tft()[3])
+            self.assertIn('► Boot', b.tft()[2])
             self.assertEqual(b.transact(fw.PING), b'\0')
 
     def test_invalid_signature_stays_in_menu(self):
@@ -483,7 +637,7 @@ class SDTest(unittest.TestCase):
             b = CardBoard(image=image)
             b.choose()
             b.keys.append(13)
-            b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
+            b.run_until(b'\r\nA>', 220)
             b.tx.clear()
             b.keys.extend(command)
             b.run_until(b'\r\nA>', 220)
@@ -499,10 +653,9 @@ class SDTest(unittest.TestCase):
             pass
 
         b = IRQCard(image=IMAGE.read_bytes(), irq_mask=0x40, initial_ram=b'X' * 655360)
-        b.type_keys(b'\r\x06\r')
-        b.advance(340000)
+        b.choose()
         b.type_keys(b'\r')
-        prompt = b'MS-DOS Version  2.00\r\n\r\nA>'
+        prompt = b'\r\nA>'
         b.run_until(prompt, 220)
         # CP437 superscript n and black square seen after A> on the TFT.
         b.rx.extend(b'\xfc\xfe')
@@ -519,15 +672,15 @@ class SDTest(unittest.TestCase):
             self.assertEqual(b.tx, b'\r\r\nA>')
             self.assertEqual(b.text()[start:], b.tx)
         b.rx.extend(b'ver\r')
-        b.run_until(b'MS-DOS Version  2.00')
+        b.run_until(VERSION)
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_no_host(self):
         b = CardBoard(image=IMAGE.read_bytes())
         b.choose()
         b.keys.append(13)
-        b.run_until(b'MS-DOS Version  2.00\r\n\r\nA>', 220)
+        b.run_until(b'\r\nA>', 220)
         b.tx.clear()
         b.keys.extend(b'ver\r')
-        b.run_until(b'MS-DOS Version  2.00')
-        self.assertIn(b'MS-DOS Version  2.00',b.text())
+        b.run_until(VERSION)
+        self.assertIn(VERSION,b.text())

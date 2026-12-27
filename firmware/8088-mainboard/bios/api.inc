@@ -48,8 +48,6 @@ api_initialize:
     mov ax, ss
     mov es, ax
     xor di, di
-    test ax, ax
-    jnz .bda
     mov cx, 256
 .vectors:
     mov ax, api_unsupported
@@ -57,14 +55,10 @@ api_initialize:
     mov ax, cs
     stosw
     loop .vectors
-.bda:
     mov di, 0400h
     xor ax, ax
     mov cx, 128                      ; clear 0400h..04FFh BDA only
     rep stosw
-    mov ax, ss
-    test ax, ax
-    jnz .no_vectors
     mov word [es:2 * 4], pc_null_interrupt
     mov word [es:BIOS_INT_VIDEO * 4], api_video
     mov word [es:BIOS_INT_SERIAL * 4], api_serial
@@ -75,15 +69,15 @@ api_initialize:
     mov word [es:13h * 4], pc_disk
     mov word [es:19h * 4], pc_boot_interrupt
     mov word [es:1Ah * 4], pc_time
+    mov word [es:1Bh * 4], pc_null_interrupt
     mov word [es:1Ch * 4], pc_null_interrupt
-.no_vectors:
     mov word [es:0400h], UART_BASE
-    mov word [es:0413h], RAM_KIB
-    mov byte [es:0449h], 7Fh         ; board-specific LCD mode, not PC mode 3
-    mov word [es:044Ah], LCD_COLUMNS
-    mov word [es:044Ch], 80
+    mov word [es:0480h], KEYBOARD_BEGIN
+    mov word [es:0482h], KEYBOARD_END
+    mov byte [es:0496h], 10h         ; the BIOS supports the enhanced keyboard
+    ; Clearing the BDA initialized BIOS_BANK_POINTER to RAM0.
+    mov word [es:BIOS_BANK_SIGNATURE], 0B105h
     mov word [es:0460h], 2000h
-    mov byte [es:0484h], 3
     LOAD_STATE ax
     mov es, ax
     mov byte [es:API_HOST_MODE], 0
@@ -104,7 +98,6 @@ api_display_reset:
     mov al, ' '
     rep stosb
     mov word [es:API_CURSOR], 0
-    call api_cursor_bda
     ret
 
 api_key_reset:
@@ -143,61 +136,10 @@ api_restore:
     pop bp
     iret
 
-; INT 10h: page 0, 20x4 monochrome text. AH=02/03/06/0E only.
+; INT 10h always uses the video console. LCD services belong to INT 60h.
 api_video:
     API_ENTER
-    call pc_is_booted
-    jc pc_video
-    cmp ah, 06h
-    je .scroll
-    test bh, bh
-    jnz api_error
-    cmp ah, 02h
-    je .set_cursor
-    cmp ah, 03h
-    je .get_cursor
-    cmp ah, 0Eh
-    je .putc
-    jmp api_error
-.set_cursor:
-    call api_valid_position
-    jc api_error
-    mov [es:API_CURSOR], dx
-    call api_cursor_bda
-    call api_cursor_hardware
-    jmp api_return
-.get_cursor:
-    mov ax, [es:API_CURSOR]
-    mov [ss:bp - 8], ax
-    mov word [ss:bp - 6], 2000h      ; hidden hardware cursor
-    jmp api_return
-.putc:
-    call api_console_putc
-    jmp api_return
-.scroll:
-    cmp ch, dh
-    ja api_error
-    cmp cl, dl
-    ja api_error
-    call api_valid_position
-    jc api_error
-    mov [es:API_SCROLL_TOP], ch
-    mov [es:API_SCROLL_LEFT], cl
-    mov [es:API_SCROLL_BOTTOM], dh
-    mov [es:API_SCROLL_RIGHT], dl
-    sub dh, ch
-    inc dh                          ; window height
-    test al, al
-    jz .clear_window
-    cmp al, dh
-    jb .scroll_count
-.clear_window:
-    mov al, dh
-.scroll_count:
-    mov [es:API_SCROLL_COUNT], al
-    call api_scroll_rectangle
-    call api_redraw
-    jmp api_return
+    jmp pc_video
 
 ; INT 14h: COM index DX=0. Fixed 9600 8N1 initialization (AL=E3h).
 ; Send/receive have a bounded polling timeout and return AH bit7 on timeout.
@@ -370,20 +312,28 @@ api_serial:
     jmp api_return
 
 ; INT 16h: UART and optional Smart IO. AH=00 blocks, AH=01 peeks (ZF),
-; AH=02 returns zero modifier state. Raw ASCII or framed host scan codes;
-; terminal sequences are decoded on the PC, not by this handler. No PS/2 yet.
+; AH=02 returns the modifiers, AH=05 stores a key. AH=10..12 are 00..02 for
+; the enhanced keyboard. Raw ASCII or framed host scan codes; terminal
+; sequences are decoded on the PC, not by this handler. No PS/2 yet.
 api_keyboard:
     API_ENTER
     cmp ah, 80h
-    je pc_graphics_keys
+    je smart_graphics_keys
+    cmp ah, 05h
+    je .store
+    and ah, 0EFh
+    jz .get
     cmp ah, 02h
     je .modifiers
-    cmp ah, 00h
-    je .get
-    cmp ah, 01h
-    jne api_error
+    ja api_error
+.peek:
     call api_key_poll
     jc .empty
+    call .translate
+    jnc .pending
+    call keyboard_take               ; not a key of the standard keyboard
+    jmp .peek
+.pending:
     and word [ss:bp + 6], 0FFBFh     ; ZF=0; do not consume the pending key
     jmp short .result
 .empty:
@@ -400,14 +350,70 @@ api_keyboard:
     call api_key_poll
     jc .get
     call keyboard_take
-    mov [ss:bp - 2], ax
-    jmp api_return
+    call .translate
+    jc .get
 .result:
     mov [ss:bp - 2], ax
     jmp api_return
+.store:
+    mov ax, [ss:bp - 6]
+    call keyboard_enqueue
+    mov ax, 0                        ; keep CF
+    adc al, al                       ; 1 if the ring is full
+    jmp .result
 .modifiers:
-    mov byte [ss:bp - 2], 0
-    jmp api_return
+    call smart_keyboard_sync
+    LOAD_BDA ax
+    mov ds, ax
+    xor ax, ax
+    test byte [ss:bp - 1], 10h
+    jz .standard_modifiers
+    mov ax, [0417h]
+    and ah, 73h
+    mov al, [0496h]                  ; right Ctrl and Alt
+    and al, 0Ch
+    or ah, al
+.standard_modifiers:
+    mov al, [0417h]
+    jmp .result
+
+; AX=key from the ring. AH=10h/11h tell the gray keys apart. AH=00h/01h
+; return the codes of the old keyboard and skip the new keys with CF=1.
+.translate:
+    test byte [ss:bp - 1], 10h
+    jz .standard
+    cmp al, 0F0h
+.fill_in:
+    jne .valid
+    test ah, ah
+    jz .valid
+    xor al, al
+.valid:
+    clc
+    ret
+.standard:
+    cmp ah, 0E0h
+    jne .old
+    mov ah, 1Ch                      ; keypad Enter
+    cmp al, 0Dh
+    je .valid
+    cmp al, 0Ah
+    je .valid
+    mov ah, 35h                      ; keypad /
+    jmp .valid
+.old:
+    cmp ah, 84h
+    ja .skip
+    cmp al, 0F0h
+    jne .gray
+    test ah, ah
+    jz .valid
+.skip:
+    stc
+    ret
+.gray:
+    cmp al, 0E0h
+    jmp .fill_in
 
 api_key_poll:
     cmp byte [es:API_HOST_MODE], 0
@@ -467,7 +473,7 @@ api_scan_pairs_end:
 
 ; INT 60h board extension: AH=00 capabilities, 01 clear, 02 padded line,
 ; 03 glyph, 04 raw cell, 05 console ASCIZ, 06 runtime, 07 ticks,
-; 08 cooperative delay, 09 UART block, 0A console info, 0B Smart IO ownership.
+; 08 cooperative delay, 09 UART block, 0A console info, 0B Smart IO.
 api_board:
     API_ENTER
     cmp ah, 00h
@@ -493,7 +499,7 @@ api_board:
     cmp ah, 0Ah
     je .console_info
     cmp ah, 0Bh
-    je smart_keyboard_owner
+    je api_smart
     jmp api_error
 .console_info:
     xor ax, ax
@@ -701,6 +707,96 @@ api_board:
     pop si
     jmp .string_byte
 
+; One Smart IO record through the mailbox shared with keyboard, video and
+; disks. AL=operation, BX=drive action, ES:DI=buffer. Sectors stay with INT 13h,
+; which keeps the cache and the write permissions consistent.
+api_smart:
+    call sd_record_size
+    jc api_error
+    mov dx, cx                       ; the last byte must not wrap the segment
+    dec dx
+    add dx, di
+    jc api_error
+    cmp al, SD_CONFIG
+    je .drives
+    xor bx, bx
+    cmp al, SD_LIST
+    je .start
+    mov bx, NET_MARKER
+    jmp short .start
+.drives:
+    ; Zero reads both assignments. The OS runs from A, so only B may change.
+    test bx, bx
+    jz .start
+    cmp bh, 1
+    jne api_error
+.start:
+    push cx
+    push ax
+    LOAD_BANK dx
+    mov es, dx
+    cmp al, NET_COMMAND
+    jne .invalidate
+    mov ds, [ss:bp - 16]
+    mov si, di
+    mov di, PC_SECTOR
+    rep movsb
+    push cs
+    pop ds
+.invalidate:
+    cmp al, SD_CONFIG
+    jne .request
+    call sd_invalidate               ; B can change even if its reply is lost
+    mov al, SD_CONFIG
+.request:
+    call sd_exchange
+    pop dx                           ; DL=operation, CF still from the transfer
+    pop cx
+    sbb ah, ah
+    cmp dl, NET_COMMAND
+    jne .reply
+    call net_wipe
+.reply:
+    test ah, ah
+    jnz .failed
+    cmp dl, NET_COMMAND
+    je .ok
+    cmp dl, SD_CONFIG
+    jne .copy
+    push cx
+    call sd_publish
+    pop cx
+    mov al, 0
+    jc .failed
+.copy:
+    push es
+    pop ds
+    mov si, PC_SECTOR
+    mov di, [ss:bp - 12]
+    mov es, [ss:bp - 16]
+    rep movsb
+.ok:
+    and word [ss:bp + 6], 0FFFEh
+    jmp short .leave
+.failed:
+    test al, al
+    jnz .status
+    mov al, 80h                      ; no answer or a damaged reply
+    cmp dl, SD_CONFIG
+    jne .status
+    cmp word [ss:bp - 4], 0
+    je .status
+    mov byte [es:PC_CHANGED + 1], 1  ; B may already hold another image
+.status:
+    mov [ss:bp - 1], al
+    or word [ss:bp + 6], 1
+.leave:
+    push cs
+    pop ds
+    LOAD_STATE ax
+    mov es, ax
+    jmp api_return
+
 ; DX = row:column. CF=1 outside the physical LCD.
 api_valid_position:
     cmp dh, 4
@@ -736,7 +832,7 @@ api_write_cell:
     mov [es:bx], al
     xor bx, bx
     mov bl, dh
-    mov al, [cs:menu_lcd_rows + bx]
+    mov al, [cs:lcd_row_commands + bx]
     add al, dl
     call lcd_command
     pop ax
@@ -744,22 +840,11 @@ api_write_cell:
     call api_lcd_service_host
     ret
 
-api_cursor_bda:
-    push ax
-    push es
-    mov ax, [es:API_CURSOR]
-    LOAD_BDA dx
-    mov es, dx
-    mov [es:0450h], ax
-    pop es
-    pop ax
-    ret
-
 api_cursor_hardware:
     mov dx, [es:API_CURSOR]
     xor bx, bx
     mov bl, dh
-    mov al, [cs:menu_lcd_rows + bx]
+    mov al, [cs:lcd_row_commands + bx]
     add al, dl
     call lcd_command
     ret
@@ -781,7 +866,7 @@ api_draw_line:
     mov si, bx
     xor bx, bx
     mov bl, dh
-    mov al, [cs:menu_lcd_rows + bx]
+    mov al, [cs:lcd_row_commands + bx]
     call lcd_command
     mov di, LCD_COLUMNS
 .byte:
@@ -847,7 +932,6 @@ api_console_putc:
     dec dl                          ; move, do not erase (PC teletype semantics)
 .cursor:
     mov [es:API_CURSOR], dx
-    call api_cursor_bda
     call api_cursor_hardware
 .done:
     ret

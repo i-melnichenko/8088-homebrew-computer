@@ -1,5 +1,6 @@
 #pragma once
 #include "tft_spi.h"
+#include "text_raster.h"
 #include "graphics_screen.h"
 
 namespace tft {
@@ -36,34 +37,33 @@ inline void closeGraphics() {
     }
 }
 
+// The BIOS menu selects 40x25 again for each page. Announce changes only.
+inline void announceMode(uint32_t now) {
+    static const char *const names[] = {
+        " 40x25 TEXT ", " 80x25 TEXT ", " 320x200 CGA ", " 320x200 VGA "
+    };
+    static int current = 0; // the start screen uses 40x25
+    const int mode = graphics.active ? (graphics.vga ? 3 : 2) : (screen.cols == 80 ? 1 : 0);
+    if (mode == current) return;
+    current = mode;
+    if (graphics.active) graphics.showMode(names[mode], now);
+    else screen.showMode(names[mode], now);
+}
+
 inline void accept(uint8_t high, uint8_t low, uint32_t now) {
     const bool wasActive = graphics.active;
-    if (graphics.accept(high, low, now)) return;
-    if (wasActive) screen.invalidate();
-    screen.accept(high, low, now);
+    if (!graphics.accept(high, low, now)) {
+        if (wasActive) screen.invalidate();
+        screen.accept(high, low, now);
+    }
+    announceMode(now);
 }
-static constexpr uint16_t palette[16] = {
-    0x0000,0x0015,0x0540,0x0555,0xA800,0xA815,0xAAA0,0xAD55,
-    0x52AA,0x52BF,0x57EA,0x57FF,0xFAAA,0xFABF,0xFFEA,0xFFFF
-};
 
 static RowSPI spi;
 alignas(4) static uint8_t pixels[RowSPI::rowBytes];
 
 inline void raster(int first, int length, int height) {
-    auto dst = pixels;
-    for (int y = 0; y < height; ++y) {
-        const int line = height == 12 ? y - 2 : y;
-        for (int i = first; i < first + length; ++i) {
-            uint8_t bits = screen.glyph(i, line);
-            uint8_t attr = screen.color(i);
-            for (int bit = 128; bit; bit >>= 1) {
-                uint16_t color = palette[bits & bit ? attr & 15 : attr >> 4];
-                *dst++ = color >> 8;
-                *dst++ = color & 255;
-            }
-        }
-    }
+    rasterText(screen, pixels, first, length, height);
 }
 
 inline bool transfer(uint8_t op, const uint8_t *data, unsigned len) {
@@ -74,12 +74,13 @@ inline bool transfer(uint8_t op, const uint8_t *data, unsigned len) {
 }
 
 inline void draw(int first, int length, bool bitmap = false) {
-    const unsigned col = (first % TextScreen::cols) * 8;
-    const unsigned row = bitmap ? (first / 40) * 8 : screen.top(first / TextScreen::cols);
-    const unsigned height = bitmap ? 8 : screen.height(first / TextScreen::cols);
-    if (!height) return;
-    const unsigned right = col + length*8 - 1;
-    const unsigned bytes = length * 16 * height;
+    const int stride = bitmap ? 40 : screen.cols;
+    const unsigned width = bitmap ? 8 : screen.cellWidth();
+    const unsigned col = (first % stride) * width;
+    const unsigned row = bitmap ? (first / stride) * 8 : screen.top(first / stride);
+    const unsigned height = bitmap ? 8 : screen.height(first / stride);
+    const unsigned right = col + length * width - 1;
+    const unsigned bytes = length * width * height * 2;
     if (bitmap) {
         auto dst = pixels;
         for (unsigned y = row; y < row + height; ++y)
@@ -121,7 +122,7 @@ inline void step(bool debuggerActive = false) {
     if ((phase == Wake || phase == Format) && now - last < 150) return;
     if (phase == Draw) {
         int first, length;
-        const int limit = spi.available ? TextScreen::cols : 4;
+        const int limit = spi.available ? 40 : 4;
         if (graphics.active && !debuggerActive) {
             if (graphics.nextSpan(now, first, length, limit)) draw(first, length, true);
         } else if (screen.nextSpan(now, first, length, limit))

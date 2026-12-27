@@ -53,6 +53,7 @@ keyboard_take:
     LOAD_BDA dx
     add dx, 0040h
     mov es, dx
+    mov word [es:bx], 0              ; don't retain consumed password keystrokes
     add bx, 2
     cmp bx, KEYBOARD_END
     jb .head
@@ -69,18 +70,42 @@ keyboard_take:
 keyboard_menu_step:
     cmp byte [es:OS_RUNNING], 0
     jne .nothing
+    cmp byte [es:MENU_PAGE], PAGE_SD_BUSY
+    jne .take
+    cmp byte [es:SD_JOB], JOB_DRIVES ; the menu is about to appear, keep its keys
+    je .nothing
+.take:
     call keyboard_take
     jc .nothing
+    mov bl, [es:MENU_PAGE]
+    cmp bl, PAGE_POST
+    jne .normal
+    cmp byte [es:VIDEO_ACTIVE], 0
+    je .headless
+    cmp ax, 3C00h                   ; F2, PC extended key via Smart IO or UART
+    je .setup
+    cmp ah, 53h                     ; Del, gray or on the keypad
+    je .setup
+    cmp byte [es:POST_PASSED], 1
+    jne .nothing
+    jmp boot_drive_a
+.setup:
+    mov al, PAGE_MENU
+    jmp boot_page
+.headless:
+    ; Preserve normal UART/keyboard navigation without a local display.
+    mov byte [es:MENU_PAGE], PAGE_MENU
+    mov byte [es:MENU_DIRTY], 1
+.normal:
     cmp al, 0Dh
     je .enter
     cmp al, 1Bh
     je .back
+    cmp al, 0E0h                    ; gray arrows
+    je .arrow
     test al, al
     jnz .nothing
-%ifdef UI_AUTO
-    cmp ah, 3Ch                      ; F2, via BLE or boardctl
-    je ui_toggle
-%endif
+.arrow:
     cmp ah, 48h
     je .up
     cmp ah, 50h

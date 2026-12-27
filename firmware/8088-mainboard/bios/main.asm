@@ -8,7 +8,7 @@ ORG 0
 %endif
 %strlen BIOS_VERSION_LENGTH BIOS_VERSION
 %if BIOS_VERSION_LENGTH < 1 || BIOS_VERSION_LENGTH > 9
-    %error "BIOS_VERSION must be 1..9 characters to fit the LCD Info row"
+    %error "BIOS_VERSION must be 1..9 characters to fit the LCD status row"
 %endif
 %assign BIOS_VERSION_INDEX 1
 %rep BIOS_VERSION_LENGTH
@@ -48,15 +48,6 @@ ram_detected:
     call lcd_initialize
     call api_initialize
     pop bp
-    push es
-    test bp, 1
-    jz .no_bda_pointer
-    xor ax, ax
-    mov es, ax
-    mov [es:BIOS_BANK_POINTER], ax
-    mov word [es:BIOS_BANK_SIGNATURE], 0B105h
-.no_bda_pointer:
-    pop es
     jmp monitor_ready
 
 %include "state.inc"
@@ -67,8 +58,9 @@ ram_detected:
 %include "uart/framing.inc"
 %include "uart/protocol.inc"
 %include "keyboard.inc"
+%include "smart_io.inc"
 %include "smart_keyboard.inc"
-%include "smart_video.inc"
+%include "video.inc"
 %include "uart/keyboard.inc"
 %include "uart/memory_read.inc"
 %include "uart/memory_write.inc"
@@ -77,8 +69,8 @@ ram_detected:
 %include "uart/irq_test.inc"
 %include "menu.inc"
 %include "boot_menu.inc"
-%include "ui/display.inc"
-%include "ui/tft.inc"
+%include "ui/status.inc"
+%include "ui/menu.inc"
 %include "menu_irq.inc"
 %include "utils/memory_check.inc"
 %include "utils/pic_detect.inc"
@@ -89,6 +81,7 @@ ram_detected:
 %include "api.inc"
 %include "pc.inc"
 %include "debugger.inc"
+%include "debugger/smart_io.inc"
 %include "uart/flasher_mode.inc"
 
 ; 8088 reset vector at physical FFFF0h = EEPROM offset 7FF0h.

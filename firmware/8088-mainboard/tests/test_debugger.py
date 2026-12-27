@@ -1,13 +1,16 @@
 """Run the real NMI/trace vectors against an independent C0h peer."""
 from collections import deque
+from pathlib import Path
 import struct
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import test_bios as fw
 import test_pc as pc
-from test_msdos import DOSSession, IMAGE
-from test_smart_keyboard import KeyboardIRQ, VideoBoard
+from dos_session import DOSSession, IMAGE, VERSION
+from test_smart_keyboard import KeyboardIRQ, SmartBoard, VideoBoard
 
 
 class DebugBoard(VideoBoard):
@@ -187,24 +190,33 @@ class DebugTest(fw.FirmwareTest):
     def test_confirm_restarts_monitor(self):
         self.boot()
         b = self.board
-        b.debug_keys.extend(b'\x1b\r')
+        # Enter on Cancel and Esc return to the CPU view. Only Down selects
+        # Restart, and the choice does not survive a cancelled prompt.
+        b.debug_keys.extend([0x1b,13, 0x1b,6,5,13, 0x1b,6,0x1b, 0x1b,6,13])
         b.keys.append(0x1f)
-        b.advance(3500000)
-        self.assertEqual(len(b.snapshots),2)
-        self.assertTrue(b.snapshots[-1][28]&4)
+        b.advance(4500000)
+        self.assertEqual([s[28] & 0x44 for s in b.snapshots],
+                         [0, 4,0, 4,0x44,4,0, 4,0x44,0, 4,0x44])
         self.assertEqual(b.transact(fw.PING),b'\0')
-        self.assertIn('> Boot','\n'.join(b.tft()))
+        # Restart re-enters the reset vector. This session has two banks,
+        # so the first missing bank requires acknowledgement on each boot.
+        self.assertIn('Power-On Self Test', b.tft()[9])
+        self.assertTrue(b.tft()[15].endswith('256 KiB'))
+        self.assertIn('F2 or DEL', b.tft()[23])
+        b.keys.append(0x13)
+        b.advance(300000)
+        self.assertIn('► Boot','\n'.join(b.tft()))
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_f12_and_resume(self):
         with patch.object(fw,'Board',DebugBoard):
             session = DOSSession(IMAGE.read_bytes())
         session.boot()
-        session.wait_output(b'MS-DOS Version  2.00\r\n\r\nA>')
+        session.wait_output(b'\r\nA>')
         b = session.board
         b.debug_keys.append(0x16)
         b.keys.extend(b'\x1fver\r')
-        self.assertIn(b'MS-DOS Version  2.00', session.wait_output(b'A>',len(session.output)))
+        self.assertIn(VERSION, session.wait_output(b'A>',len(session.output)))
         self.assertEqual(len(b.snapshots),1)
         self.assertFalse(b.absent_accesses)
 
@@ -223,6 +235,19 @@ class DebugTest(fw.FirmwareTest):
         self.assertEqual(self.run_api('xor ah,ah\nint 16h\nmov [results],al')[0],ord('a'))
         self.assertGreaterEqual(b.words.count((14,0x4a)),2)
 
+    def test_idle_status_and_disconnect_resume_without_a_guest_key(self):
+        self.boot()
+        b = self.board
+        for status in (1, 3):
+            with self.subTest(status=status):
+                b.debug_keys.extend([0, 2, 4, status])
+                head_tail = b.cpu.mem_read(0x41a, 4)
+                self.run_api('int 2')
+                self.assertFalse(b.debug_keys)
+                self.assertIsNone(b.packet)
+                self.assertEqual(b.commands[-1], 0xfd)
+                self.assertEqual(b.cpu.mem_read(0x41a, 4), head_tail)
+
     def test_monitor_and_flasher_ignore_nmi(self):
         b = DebugBoard()
         b.interrupt(b.cpu,2,None)
@@ -234,3 +259,80 @@ class DebugTest(fw.FirmwareTest):
         b.interrupt(b.cpu,2,None)
         self.assertEqual(b.transact(fw.PING),b'\0')
         self.assertNotIn(0xfb,b.commands)
+
+
+# Bind a debugger that never uses the display session. Test ports report
+# session boundaries and the actual mode byte of each completed frame.
+TEST_DEBUGGER = """
+debug_driver_arm:
+    ret
+debug_driver_available:
+    cmp ax, ax
+    ret
+debug_driver_begin:
+    mov al, 'B'
+    jmp short report
+debug_driver_draw:
+    mov al, [es:DBG_MODE]
+    jmp short report
+debug_driver_step:
+    mov al, 'S'
+    jmp short report
+debug_driver_resume:
+    mov al, 'R'
+    jmp short report
+debug_driver_abort:
+debug_driver_reset:
+    mov al, '!'
+report:
+    out 0e0h, al
+    clc
+    ret
+debug_driver_key:
+    in al, 0e1h
+    clc
+    ret
+"""
+
+
+class IndependentDebuggerTest(fw.FirmwareTest):
+    def test_keyboard_break_and_nmi_step_without_tft(self):
+        class Board(SmartBoard):
+            def input(self, cpu, port, size, user):
+                if port == 0xe1:
+                    return keys.popleft()
+                return super().input(cpu, port, size, user)
+
+            def output(self, cpu, port, size, value, user):
+                if port == 0xe0:
+                    events.append(value)
+                else:
+                    super().output(cpu, port, size, value, user)
+
+        keys, events = deque([0x16, 0x18, 0x16]), bytearray()
+        disk = fw.BIOS.with_name('home8088.img').read_bytes()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / 'debugger').mkdir()
+            (path / 'debugger/smart_io.inc').write_text(TEST_DEBUGGER)
+            image = path / 'bios.bin'
+            subprocess.run(['nasm', '-f', 'bin', '-I', temp+'/', '-I', 'lib/', '-I', 'bios/',
+                            '-D', 'BIOS_VERSION="test"', '-o', str(image), 'bios/main.asm'],
+                           cwd=fw.BIOS.parent.parent, check=True)
+            with patch.object(fw, 'BIOS', image), patch.object(fw, 'Board', Board):
+                session = pc.Session(disk)
+        session.boot()
+        session.until()
+        self.board = b = session.board
+        # Inject a break through the keyboard-only peer. Rev 1 hardware
+        # normally reserves this payload for an armed display session.
+        b.keys.extend(b'\x1fmem\r')
+        self.assertIn(b'224 KiB', session.until())
+        self.assertIn(0xf1, b.commands)
+        self.assertEqual(events, b'B\x18R')    # keyboard wait, stepping disabled
+        events.clear()
+        result = self.run_api('mov ax, 1234h\nint 2\ninc ax\nmov [results], ax')
+        self.assertEqual(result[:2], b'\x35\x12')
+        self.assertEqual(events, b'B\0S\x20R')  # one session across the trap
+        self.assertFalse(keys)
+        self.assertNotIn(0xfb, b.commands)

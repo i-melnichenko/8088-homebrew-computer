@@ -1,16 +1,27 @@
-# Display Module configuration
+# Display Module
 
-This document records the expansion-bus resource selection for the Display
-Module PCB in `hardware/kicad/display-module/`.
+HD44780 character LCD interface. [KiCad project](../hardware/kicad/display-module/display-module.kicad_pro),
+[slot standard](expansion-module-standard.md).
 
-## Design files
+## Configuration
 
-[KiCad project](../hardware/kicad/display-module/display-module.kicad_pro)
+Bridge exactly one jumper. The BIOS requires `JP1`.
+
+| Jumper | Signal | I/O window |
+| --- | --- | --- |
+| `JP1` | `EXP_IO_CS4#` | `80h–9Fh`, command register `80h`, data register `81h` |
+| `JP2` | `EXP_IO_CS5#` | `A0h–BFh` |
+
+- Use a **20×4** display such as the LCD2004. The WC1604A named in the KiCad project
+  is 16×4 and has other row addresses.
+- `R/W` is tied to GND, so software cannot detect the display or read its busy flag.
+  The BIOS always writes with fixed delays and works without the module.
+- The module uses no IRQ or NMI line.
+
+The BIOS shows [system status](../firmware/8088-mainboard/README.md#lcd) on it.
+Programs write to it through [INT 60h](../firmware/8088-mainboard/docs/bios-api.md#int-60h--board-services).
 
 ## Bill of materials
-
-The table below is derived from the KiCad PCB. It includes both through-hole
-and SMD components.
 
 | Designators | Qty. | Part / value | Footprint / notes |
 | --- | ---: | --- | --- |
@@ -23,44 +34,3 @@ and SMD components.
 | C2, C3 | 2 | 100 nF ceramic | THT disc, 5.00 mm pitch |
 | J1 | 1 | Expansion connector A | Right-angle 2×20 male header, 2.54 mm pitch |
 | J2 | 1 | Expansion connector B | Right-angle 2×10 male header, 2.54 mm pitch |
-
-## I/O chip-select
-
-The PCB has no factory-selected I/O window: `JP1` and `JP2` are open solder
-jumpers. Before installing the module, bridge exactly one jumper.
-
-| Jumper to bridge | Selected signal | I/O window |
-| --- | --- | --- |
-| `JP1` | `EXP_IO_CS4#` | `80h`–`9Fh` |
-| `JP2` | `EXP_IO_CS5#` | `A0h`–`BFh` |
-
-Do not bridge both jumpers. The selected window must not be assigned to any
-other installed module.
-
-## LCD access
-
-DS1 pin 5 (`R/W`) is connected to GND on the PCB. The display is write-only;
-software cannot read the busy flag, DDRAM or a hardware presence signature.
-The single BIOS always attempts LCD writes at `80h/81h` with fixed bounded
-delays, and UART remains usable when the module is absent. LCD support reported
-by the BIOS API does not assert physical presence. The default BIOS uses the LCD for
-status when Smart IO video is available. Press F2 for the LCD menu.
-See [display selection](../firmware/8088-mainboard/README.md#bios-display-selection)
-for the optional fixed modes.
-
-## Interrupts
-
-The Display Module does not use an `EXP_IRQ*` line. Its `NMI` connector pin is
-also not used by the display logic.
-
-## Assembly record
-
-Record the actual bridge and the display register addresses used by software
-for each assembled system:
-
-| Field | Value |
-| --- | --- |
-| Bridged jumper | _to be recorded at assembly_ |
-| Selected chip-select | _derived from jumper_ |
-| Display command-register address | _to be recorded by software configuration_ |
-| Display data-register address | _to be recorded by software configuration_ |

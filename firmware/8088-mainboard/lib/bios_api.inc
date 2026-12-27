@@ -7,7 +7,8 @@ BIOS_INT_KEYBOARD equ 16h
 BIOS_INT_BOARD equ 60h
 BIOS_API_VERSION equ 1
 BIOS_API_SIGNATURE equ 0B105h
-BIOS_API_FEATURES equ 00FFh
+BIOS_API_FEATURES equ 01FFh
+BIOS_API_FEATURE_SMART_IO equ 0100h
 BIOS_API_FEATURE_CONSOLE_INFO equ 0080h
 BIOS_API_FEATURE_UART_BLOCK equ 0040h
 BIOS_API_FEATURE_TIME equ 0020h
@@ -115,6 +116,21 @@ BIOS_LCD_ROWS equ 4
 ; CF=1 on failure; SI/CX and other registers are preserved.
 %macro bios_uart_write 0
     mov ah, 09h
+    int BIOS_INT_BOARD
+%endmacro
+; Smart IO records. AL=operation, ES:DI=buffer, BX=action for BIOS_SMART_DRIVES.
+; CF=1 on failure, AH=module status, 80h without an answer, 86h if unsupported.
+BIOS_SMART_IMAGES       equ 1        ; read count and 16 names of 17 bytes
+BIOS_SMART_DRIVES       equ 5        ; read mode and name of A, then B
+BIOS_SMART_NET_STATUS   equ 12       ; read 64 bytes
+BIOS_SMART_NET_COMMAND  equ 13       ; write 98 bytes
+BIOS_SMART_NET_LIST     equ 14       ; read 409 bytes, consumes the scan
+BIOS_SMART_B_SELECT     equ 0110h    ; plus the index in BIOS_SMART_IMAGES
+BIOS_SMART_B_READONLY   equ 0120h
+BIOS_SMART_B_WRITABLE   equ 0130h
+BIOS_SMART_B_EJECT      equ 0140h
+%macro bios_smart_request 0
+    mov ah, 0Bh
     int BIOS_INT_BOARD
 %endmacro
 ; AX host input mode (0 raw, 1 keyboard, 2 terminal), DX bit0 LCD output supported (not physical presence).

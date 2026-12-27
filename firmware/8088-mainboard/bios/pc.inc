@@ -6,10 +6,12 @@ PC_PENDING equ 8011h
 PC_REQUEST equ 8012h
 PC_LBA equ 8014h
 PC_RECEIVED equ 8016h
-PC_ERROR equ 8018h
+PC_ERROR equ 8018h              ; current transport result
 PC_WRITABLE equ 8019h
 PC_SD equ 801Ah                 ; 1=Smart IO image
 PC_SD_BOOT equ 801Bh            ; PC_SECTOR already holds verified boot sector
+PC_LAST equ 801Ch               ; last INT 13h status by DL, two bytes
+PC_CHANGED equ 801Eh            ; unreported disk change by DL, two bytes
 PC_CACHE_VALID equ 8020h
 PC_CACHE_LENGTH equ 8021h
 PC_BOOT_SEQUENCE equ 8023h
@@ -18,8 +20,8 @@ SD_START equ 8026h
 SD_OPERATION equ 8028h
 SD_WAIT equ 8029h
 SD_VICTIM equ 802Ah
-SD_READ_MODE equ 802Ch          ; packed or legacy, per mounted image
 SD_TAGS equ 8030h
+SD_DRIVES equ 80A0h            ; two verified mode/name records after cache tags
 PC_CACHE_DATA equ 8200h             ; exact last DISK_DATA payload, <=125 bytes
 PC_SECTOR equ 8300h
 

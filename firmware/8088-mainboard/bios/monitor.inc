@@ -7,10 +7,12 @@ monitor_ready:
     xor di, di
     mov cx, 256
     rep stosw
+    RUNTIME_ENTER
+    call net_wipe
+    RUNTIME_LEAVE
     mov byte [es:IRQ_TEST_VALID], 0
-    call pic_detect
-    call pit_detect
-    mov [es:RAM_BANK_MASK], bp
+    mov ax, bp
+    mov [es:RAM_BANK_MASK], al
     mov byte [es:RAM_TEST_STATE], 0
     mov byte [es:RAM_TEST_START_VALID], 0
     mov byte [es:RAM_TEST_REMOTE], 0
@@ -30,8 +32,28 @@ monitor_ready:
     jmp .contiguous
 .size:
     mov [ss:0413h], ax
+    mov cl, 6
+    shr ax, cl
+    mov [es:RAM_BLOCKS], al
+    mov byte [es:MENU_PAGE], PAGE_POST
     mov byte [es:MENU_DIRTY], 1
+    mov byte [es:LCD_SESSION], 0FFh
+    mov byte [es:SMART_REQUEST], SMART_KEYS
+    call video_monitor_init
+    call video_text_bda
+    ; Finish the stackless RAM probe before using the video driver. A
+    ; late display will receive the same log from the saved test results.
+    call post_video_start
+    mov al, POST_RAM_TOTAL
+    call post_through
+    call pic_detect
+    mov al, POST_PIC
+    call post_through
+    call pit_detect
+    mov al, POST_COUNTER
+    call post_through
     call runtime_initialize
+    call post_check_results
     mov si, greeting
     call uart_print
 
@@ -44,24 +66,15 @@ monitor_loop:
     call boot_step
     test al, al
     jnz pc_boot
-    ; Finish any outstanding key response before sending the next TFT burst.
-    cmp byte [es:UI_PENDING], 0
-    je .poll
-    cmp byte [es:SMART_PHASE], SMART_READY
-    je .poll
-    call smart_keyboard_drain
-    jmp short .input
-.poll:
-    call smart_keyboard_step
-.input:
+    call smart_keyboard_monitor
+    call video_monitor_poll
     call keyboard_menu_step
     test al, al
     jnz pc_boot
     call memory_step
-    call ui_select
+    call lcd_status_poll
     call menu_render
-    call menu_blink_step
-    call menu_lcd_step
+    call lcd_status_step
     call ui_step
     call menu_irq_step
     jmp monitor_loop

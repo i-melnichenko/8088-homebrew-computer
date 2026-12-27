@@ -26,8 +26,6 @@ struct Discovery {
 struct Reply { esp_gattc_cb_event_t event; uint16_t handle; int status; };
 QueueHandle_t replies;
 std::atomic<bool> opened{false}, alive{false};
-std::atomic<uint16_t> selected{0};
-std::atomic<unsigned> received{0};
 
 void gatt(esp_gattc_cb_event_t event, esp_gatt_if_t client, esp_ble_gattc_cb_param_t *p) {
     // During discovery every completion belongs to esp_hidh and must reach
@@ -82,12 +80,8 @@ void gatt(esp_gattc_cb_event_t event, esp_gatt_if_t client, esp_ble_gattc_cb_par
             link.nSubscriptions < CONFIG_BT_GATTC_NOTIF_REG_MAX)
             link.subscriptions[link.nSubscriptions++] = p->reg_for_notify.handle;
         break;
-    case ESP_GATTC_NOTIFY_EVT:
-        if (p->notify.handle == selected) ++received;
-        break;
     case ESP_GATTC_CLOSE_EVT:
         alive = false;
-        selected = 0;
         break;
     default: break;
     }
@@ -158,17 +152,14 @@ int waitFor(esp_err_t submitted, esp_gattc_cb_event_t event, uint16_t handle) {
 }
 } // namespace
 
-void begin() {
+bool begin() {
     replies = xQueueCreate(4, sizeof(Reply));
-    ESP_ERROR_CHECK(replies ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(esp_ble_gattc_register_callback(gatt));
+    return replies && esp_ble_gattc_register_callback(gatt) == ESP_OK;
 }
 
 bool open(esp_bd_addr_t address, uint8_t type) {
     opened = false;
     alive = false;
-    selected = 0;
-    received = 0;
     link = {};
     xQueueReset(replies);
     if (!esp_hidh_dev_open(address, ESP_HID_TRANSPORT_BLE, type)) return false;
@@ -182,11 +173,11 @@ void remember(const esp_hid_report_item_t &item) {
         link.keyboards[link.nKeyboards++] = {item.map_index, item.report_id, item.value_len};
 }
 
-Result enable(esp_bd_addr_t address, bool boot) {
-    if (!opened || !alive) return {"link", ESP_ERR_INVALID_STATE, 0};
+int enable(esp_bd_addr_t address, bool boot) {
+    if (!opened || !alive) return ESP_ERR_INVALID_STATE;
     if (!link.inspected) inspect();
     const Endpoint ep = boot ? link.boot : link.report;
-    if (!ep.value) return {"missing", ESP_ERR_NOT_FOUND, 0};
+    if (!ep.value) return ESP_ERR_NOT_FOUND;
 
     auto subscribe = [&]() {
         return waitFor(esp_ble_gattc_register_for_notify(link.client, address, ep.value),
@@ -201,33 +192,29 @@ Result enable(esp_bd_addr_t address, bool boot) {
             if (!h || h == link.report.value || h == link.boot.value) continue;
             status = waitFor(esp_ble_gattc_unregister_for_notify(link.client, address, h),
                              ESP_GATTC_UNREG_FOR_NOTIFY_EVT, h);
-            if (status) return {"release", status, h};
+            if (status) return status;
             h = 0;
             status = subscribe();
             break;
         }
     }
-    if (status) return {"register", status, ep.value};
+    if (status) return status;
 
     // Require a remote acknowledgement for the notification descriptor.
     uint8_t on[] = {1, 0};
     status = waitFor(esp_ble_gattc_write_char_descr(link.client, link.conn, ep.ccc,
                      sizeof on, on, ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NO_MITM),
                      ESP_GATTC_WRITE_DESCR_EVT, ep.ccc);
-    if (status) return {"CCCD", status, ep.ccc};
+    if (status) return status;
     if (ep.mode) {
         uint8_t mode = boot ? ESP_HID_PROTOCOL_MODE_BOOT : ESP_HID_PROTOCOL_MODE_REPORT;
         status = waitFor(esp_ble_gattc_write_char(link.client, link.conn, ep.mode,
                          1, &mode, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NO_MITM),
                          ESP_GATTC_WRITE_CHAR_EVT, ep.mode);
-        if (status) return {"protocol", status, ep.mode};
+        if (status) return status;
     }
-    received = 0;
-    selected = ep.value;
-    return {"ready", 0, ep.value};
+    return 0;
 }
 
 bool hasBoot() { return link.boot.value != 0; }
-void resetNotifications() { received = 0; }
-unsigned notifications() { return received.load(); }
 } // namespace hid_input

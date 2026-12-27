@@ -21,32 +21,25 @@ runtime_initialize:
     push ax
     push cx
     push di
-    push es
-    LOAD_BANK ax
-    mov es, ax
     mov di, RT_FLAGS
     xor ax, ax
     mov cx, (RT_END - RT_FLAGS) / 2
     rep stosw
-    pop es
     mov byte [es:RT_PAUSED], 1
-    cmp word [es:BIOS_BANK_SIGNATURE], 0B105h
-    jne .done
-    mov ax, [es:BIOS_BANK_POINTER]
-    test ax, ax
-    jnz .done
     cmp byte [es:BIOS_STATE_BASE + PIC_PRESENT], 1
     jne .done
     push es
     xor ax, ax
     mov es, ax
     mov word [es:PIC_VECTOR_BASE * 4], runtime_timer_handler
+    mov word [es:(PIC_VECTOR_BASE + 1) * 4], runtime_smart_handler
     mov word [es:(PIC_VECTOR_BASE + 4) * 4], runtime_uart_handler
     mov word [es:(PIC_VECTOR_BASE + 5) * 4], runtime_smart_handler
     mov word [es:(PIC_VECTOR_BASE + 6) * 4], runtime_smart_handler
     mov word [es:(PIC_VECTOR_BASE + 7) * 4], pc_null_interrupt ; spurious IRQ7
     mov ax, cs
     mov [es:PIC_VECTOR_BASE * 4 + 2], ax
+    mov [es:(PIC_VECTOR_BASE + 1) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 4) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 5) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 6) * 4 + 2], ax

@@ -1,283 +1,152 @@
-# Revision-2 8088 mainboard firmware
+# Mainboard firmware
 
-ROM BIOS performs POST, provides hardware services, runs diagnostics, loads an
-operating system and updates EEPROM. Applications are loaded and run by the OS.
-There is no BIOS program registry, application upload command or resident-app menu.
+32 KiB ROM BIOS for the revision-2 board: POST, PC/XT services, disk boot, diagnostics,
+F12 debugger and EEPROM updater. Interfaces: [BIOS API](docs/bios-api.md),
+[UART protocol](../../docs/uart-protocol.md).
 
 ## Build
 
-Requirements: NASM, make, Python 3; Go for boardctl.
+Requires NASM, make and Python 3, for boardctl also Go.
 
-```sh
-make bios os
-```
-
-`build/bios.bin` is the single 32-KiB image for the 28C256 at physical
-F8000..FFFFF. `build/home8088.img` is the FAT12 floppy containing
-HOME8088 OS, CITY, TIMER, TERMINAL and the Smart IO utilities.
-HOME8088 only reads its filesystem; boardctl opens disk images
-read/write unless `--disk-readonly` is supplied. See
-[OS build, commands and memory layout](../../software/home8088/README.md).
-
-To use Microsoft MS-DOS 2.0, build `make bios msdos` and boot
-`build/msdos20.img`. This build also requires a host C compiler for JWasm.
-For experimental [QNX 2.21](../../software/qnx/README.md), supply the original
-floppy image to `make qnx`. All three systems use the same ROM.
-
-### BIOS display selection
-
-The standard build uses `BIOS_DISPLAY=auto`. One ROM works with either
-display, both displays or only UART. For a fixed panel, run one of these
-commands. Each produces `build/bios.bin`.
-
-| Command | Display before OS boot |
+| Target | Result in `build/` |
 | --- | --- |
-| `make bios BIOS_DISPLAY=auto` | Start on LCD and switch to Smart IO when its video link answers |
-| `make bios BIOS_DISPLAY=lcd` | Keep the LCD menu and use Smart IO for keyboard and SD |
-| `make bios BIOS_DISPLAY=tft` | Reserve the menu for TFT and keep LCD in status mode even while waiting for Smart IO |
+| `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
+| `make os` | `home8088.img` |
+| `make msdos3`, `quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS](../../software/msdos3/README.md) and [QNX](../../software/qnx/README.md) images |
+| `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-Display selection applies only to the ROM monitor. OS video is negotiated
-again at boot. The independent RAM flasher keeps its LCD and UART interface.
+`make clean` removes `build/`. Keep writable images in `private/disks/` at the repository
+root. See [Private files](../../software/README.md#private-files) for originals and backups.
 
-## Source layout
+## Hardware
 
-- `bios/`: ROM BIOS, PC services, UART protocol, diagnostics and RAM flasher.
-- `bios/ui/`: monitor display selection, LCD status and TFT rendering.
-- `lib/`: shared hardware drivers, memory definitions and BIOS API constants.
-- `../../software/home8088/`: native OS and its `programs/` applications.
-- `../../software/msdos/`: Microsoft DOS OEM layer, `programs/hello/` and the `zork/` package.
-- `../../software/qnx/` contains the QNX 2.21 BIOS adapter.
-- `scripts/`: general image-building tools and ROM size reporting.
-- `tests/`: board emulator and firmware/OS integration tests.
-- `docs/`: BIOS API documentation.
-- `build/`: generated binaries, disk images and upstream caches.
-- `disks/`: ignored writable working images, preserved by `make clean`.
+| Part | Requirement |
+| --- | --- |
+| RAM | One to five 128 KiB chips in order from RAM0. RAM0 is required |
+| UART | 16550 at 3F8..3FF, 9600 8N1 |
+| PIC, PIT | 20/21 and 40..43. Required for disk boot, otherwise the monitor polls |
+| [Smart IO](../../docs/smart-io-module.md) | Optional, C0h. Keep the port free without it |
+| [LCD](../../docs/display-module.md) | Optional 20×4 HD44780, 80h/81h |
 
-See the [operating systems index](../../software/README.md) for build targets and images.
+One ROM covers all combinations. Without a display use `boardctl` over UART, the menu
+is not sent there.
 
-## Hardware and POST
+## Power-on self test
 
-- Intel 8088, 8086 instructions, 20-bit real-mode address space.
-- Five optional, distinct 128-KiB SRAM chips at 00000..9FFFF. At least one is
-  required; the monitor and flasher can use any working bank. OS boot requires RAM0.
-- GM16C550/16550 at 3F8..3FF, 9600 baud, 8N1.
-- Optional PIC 8259A at 20/21 and PIT 8254 at 40..43. POST checks presence and
-  independently verifies timer IRQ0 and UART IRQ4. Failed checks select polling.
-- Optional HD44780 LCD2004 at 80/81 with display JP1 bridged. The single BIOS
-  always writes it with bounded delays. R/W is grounded, so presence is not read.
+![POST screen](../../docs/renders/bios-post.png)
 
-The PC timer uses divisor 65536: approximately 18.2065 Hz. IRQ0 is vector 08h,
-IRQ4 is 0Ch. The timer updates the BDA clock and calls INT 1Ch; UART IRQ drains
-bytes into a bounded ring. Framing, console requests and disk service remain
-foreground work. Long-running code must call BIOS regularly. ISR hooks must
-remain short and must not reenter cooperative transport processing.
+| Result | Meaning |
+| --- | --- |
+| `OK` | Passed |
+| `FAIL/ABSENT` | No valid response |
+| `SKIP` | RAM bank after a gap, or a check without its prerequisite |
+| `STOPPED` | The PIT responds but does not count |
+| `FAIL` | The IRQ test failed. Without IRQ4 the UART is polled, without IRQ0 disk boot is unavailable |
 
-## Monitor
+POST probes sample patterns only. The full RAM test is in the menu. If RAM0 fails, the
+board prints `RAM0 REQUIRED - HALTED` over UART and stops.
 
-The menu contains Boot, Memory check, IRQ test and Info. Use Up/Down
-to select an item. On the TFT, the right pane shows help for that item.
-The bottom row shows what Enter will do. **Open** leads to another menu
-or a confirmation, **Test** starts the IRQ check and **Boot** starts a disk.
-Highlight **Info** to see POST results and hardware status in the right pane.
-On the 20×4 LCD, press Enter on **Info** and scroll the list with Up/Down.
-In auto mode, **F2** switches between LCD and TFT while Smart IO video is
-available. Switching from the LCD Info list to the TFT highlights **Info**
-in the main menu. Other pages keep their selection. The manual LCD choice lasts
-until another F2 or reset. Both the paired BLE keyboard and boardctl
-keyboard events can send F2.
+POST waits for a key. **F2** or **Del** opens the menu. Any other key boots drive A if
+all five banks and both IRQ tests passed.
 
-The [TFT menu and debugger](../../docs/renders/tft-bios-debugger.png)
-use all 40 columns. The blue title fills the first row, the teal heading
-follows directly below and shortcuts occupy the last row. Control 4Bh
-adds two pixels above and below each blue or teal band’s 8×8 characters.
-The extra height comes from unused rows above the shortcuts. Clear (46h)
-restores the regular 40×30 grid for applications. Yellow keys
-are available, gray keys are disabled.
+## BIOS menu
 
-The BIOS polls C0h during normal monitor work, including while the ESP32
-starts. It checks F0h/4Bh and F5h/D5h. This detects a video-capable ESP32.
-Neither panel has physical presence feedback. Use F2 if Smart IO is connected
-without a TFT. On link loss, auto mode resumes the LCD menu and retries
-discovery. UART commands and direct boot remain available throughout.
+Up and Down select, the bottom row shows what Enter and Esc do.
+A question opens with **Cancel** selected.
 
-While TFT is primary, LCD shows the BIOS version, installed memory and
-link status, diagnostic progress or errors. When booting from microSD,
-the selected filename remains visible on LCD alongside the drive mode.
+![Main menu and drive pages](../../docs/renders/bios-drives.png)
 
-The [TFT diagnostic screens](../../docs/renders/tft-bios-diagnostics.png)
-show the test state in the upper right.
+| Item | Function |
+| --- | --- |
+| **Boot** | Start the microSD image in A. It never falls back to B or UART |
+| **Drive A**, **Drive B** | **Select image**, **Access mode** (read only or read/write), **Eject**. The module saves each change. [Card setup](../smart-io-module/README.md#microsd) |
+| **Diagnostics** | **Memory test**, **IRQ test** |
+| **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |
 
-- **Memory check** lists the installed banks and asks for confirmation.
-  Enter starts a destructive test. Esc cancels before it starts or stops
-  it while running. Stopping cannot recover overwritten data. The percentage
-  covers ten passes over the installed banks. The current pass, pattern and
-  16-byte block appear while testing. The result shows successful and failed
-  byte checks and the first mismatch with its address, expected byte and
-  actual byte.
-- **IRQ test** checks eight timer interrupts from PIT channel 0 through
-  PIC IRQ0 to the CPU, then restores the runtime. **PASS** and **TIMEOUT**
-  show the received count. For **NOT RUN**, check the hardware rows in red.
-  The target rate is the timer setting.
+On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) changes drive B,
+Wi-Fi and the module firmware.
 
-Esc returns to the menu. Info includes the same POST/runtime fields as UART
-`boardctl info`, including tested RAM banks, PIC/PIT, timer and UART RX mode.
+### Diagnostics
 
-**Boot** opens a source menu. Both sources require RAM0 and a working IRQ0 timer.
+![Diagnostic screens](../../docs/renders/bios-diagnostics.png)
 
-- **UART disk** is selected first. It boots a boardctl mount and works with
-  an empty Smart IO slot. The TFT shows the mount status in the right pane
-  and offers **Enter Boot** once a disk is mounted. Pressing Enter without
-  a mount still shows NO BOOT TARGET.
-  The boardctl `--boot` option still boots directly.
-- **microSD images** requests the root directory from Smart IO on C0h.
-  Use Up/Down and Enter to boot an image as A: without boardctl.
-  Writes update the selected image on the card. The LCD shows READ ONLY
-  for a FAT read-only file or an older Smart IO firmware.
-  Esc goes back. Missing media, timeouts and invalid boot signatures leave
-  the monitor available. See [wiring and card preparation](../smart-io-module/README.md#microsd).
+- **Memory test** erases RAM. Ten passes write and verify five patterns. In the map a
+  cell is 16 KiB: blue is written, green verified, a red `█!█` marks an error. The
+  result shows the first bad address with the read and the expected byte. Esc stops it.
+- **IRQ test** counts eight PIT interrupts. For **NOT RUN** check the rows in red.
 
-There is no automatic countdown.
-The RAM test preserves live BIOS state and stack while probing reserved bytes.
-UART tests stop when host heartbeats disappear.
+`boardctl ram-test`, `irq-test` and `info` do the same over UART.
 
-```sh
-# From tools/boardctl, after building its current binary:
-./boardctl -port /dev/cu.usbserial-0001 info
-./boardctl -port /dev/cu.usbserial-0001 ram
-./boardctl -port /dev/cu.usbserial-0001 irq-test
-./boardctl -port /dev/cu.usbserial-0001 ram-test
-./boardctl -port /dev/cu.usbserial-0001 terminal \
-  --disk ../../firmware/8088-mainboard/build/home8088.img --boot
-```
+### LCD
 
-The normal UART protocol is **2.0**, frame version byte 02h. Normal boardctl
-commands require it. EEPROM operations negotiate the installed upgrade transport
-separately, including framing version 1, so older installed BIOS can be updated.
-See [boardctl](../../tools/boardctl/README.md) and the
-[wire specification](../../docs/uart-protocol.md).
+The LCD shows BIOS version, RAM, Smart IO and UART status, then test progress, boot
+errors and disk status. The menu is only on the TFT.
 
-### Optional BLE keyboard and TFT
+## F12 debugger
 
-The standard `build/bios.bin` supports UART input with or without a
-[Smart IO module](../smart-io-module/README.md). Reserve C0h for Smart IO
-(JP2 / CS6) or leave it unused. The BIOS writes F0h there during discovery
-and continues servicing UART even when the module never replies.
+Press **F12** on the BLE keyboard while HOME8088 or MS-DOS runs.
 
-After pairing once, wake the keyboard on its saved BLE channel. Use Up/Down
-arrows, Enter and Esc in the BIOS menu. To try **Boot → UART disk**, mount the image
-with the terminal command above and omit `--boot`. Keep boardctl running for
-the virtual floppy and console. All three systems read keys via INT 16h.
-Only pairing, diagnostics and OTA need the updated Smart IO utilities.
-
-The standard ROM detects [D2 with JP3 or JP4](../../docs/smart-io-module.md#interrupt-request)
-on the first idle keyboard reply. The **SMART KBD** field in **Info** reports `IRQ5` or
-`IRQ6` after a successful interrupt test. Older firmware, open
-jumpers or an unavailable IRQ0 timer keep the field at `POLLING`. The same
-INT 16h calls work in either mode.
-
-At disk boot the ROM checks for Smart IO video support again. A compatible ESP32
-enables a 40×30 text page on the ILI9341, with 8×8 CP437 characters and
-16 foreground and background colors.
-INT 10h output reaches the TFT and UART. Without video support the UART
-console remains 80×25. Direct B800h writes are unsupported.
-The [mode 4 BIOS services](docs/bios-api.md#smart-io-graphics) enable
-320×200 graphics in four colors on an updated Smart IO TFT.
-
-To check the palette, run `make os` in this directory, boot
-`build/home8088.img` via boardctl and type `RUN VIDEO`.
-See [INT 10h](docs/bios-api.md) for mode, cursor and attribute services.
-
-### F12 debugger
-
-Update both BIOS and Smart IO, boot HOME8088 or MS-DOS on the 40×30 TFT
-and press **F12** on the paired BLE keyboard. With [D4](../../docs/smart-io-module.md#f12-debugger)
-fitted, a program can be interrupted even in a loop with IF clear. Without
-D4 the request waits for a BIOS keyboard poll. The same builds support both
-configurations. The BIOS menu, pairing utility and EEPROM updater do not
-enable this feature.
-
-F12 opens the CPU view. The program stays paused while you inspect memory.
-Use **F8** for memory or **F9** for the stack, then **Esc** to return to
-the registers. **F5** continues the program from either view.
+![Debugger](../../docs/renders/bios-debugger.png)
 
 | Key | Action |
 | --- | --- |
-| F5 | Restore the saved text, colors and cursor and continue execution |
-| F7 | Execute one supported instruction and stop again |
-| F6 / F8 / F9 / F10 | Inspect CS:IP, DS:SI, SS:SP or ES:DI respectively |
-| Left / Right, Up / Down, PgUp / PgDn | Move by a byte, eight bytes or a page of 80 bytes |
-| G | Edit the address above the dump. Type eight hex digits, e.g. `0040006C` for `0040:006C`. Backspace moves left, Enter accepts and Esc cancels |
-| Esc in a memory view | Return to the CPU view without executing an instruction |
-| Esc in the CPU view, then Enter | Restart the BIOS, discarding unsaved work. Esc again cancels |
+| F5 | Continue the program and restore its screen |
+| F7 | Execute one instruction |
+| F6, F8, F9, F10 | Show memory at CS:IP, DS:SI, SS:SP, ES:DI |
+| Arrows, PgUp, PgDn | Move by a byte, 8 bytes or 80 bytes |
+| G | Go to an address, eight hex digits |
+| Esc | Return to the registers. From there: restart the BIOS, after a question |
 
-The CPU view shows registers, flags as 0 or 1 and eight bytes at CS:IP.
-Common instructions have a mnemonic. `DB` shows an undecoded byte and `??`
-marks unmapped memory. Inspection is read-only. F7 is grayed out during a
-blocking INT 16h wait, when TF already belongs to a program, and for
-instructions outside the supported subset, including INT, IRET, HLT,
-prefixes and port I/O. During a keyboard wait, the address shown is the
-return address. F5 resumes the wait. See the [protocol and limits](docs/bios-api.md#smart-io-debugger).
-
-## BIOS and OS boundary
-
-[The BIOS API](docs/bios-api.md) supplies standard PC-style interrupts plus
-LCD/timing/UART extensions. Before OS boot, data and stack live in the selected
-working bank. Boot moves the live upper half-bank into the upper 32 KiB of
-contiguous RAM and reduces INT 12h/BDA conventional memory accordingly. BIOS
-services and IRQ handlers locate their data independently of application SS.
-
-The OS accesses a virtual floppy through INT 13h and owns application memory
-and stacks. The current BIOS is an incremental PC/XT implementation. HOME8088 loads native COM files; Microsoft DOS loads DOS COM/EXE
-programs through its OEM I/O layer. The Microsoft DOS target is tested;
-arbitrary PC software compatibility is not implied. There is no RTC, PC video
-RAM or physical PC keyboard controller.
+- [D4](../../docs/smart-io-module.md#f12-debugger) is needed to stop a program that does
+  not call the BIOS keyboard service.
+- Memory is read-only. `??` is unmapped, `DB` an undecoded byte.
+- F7 is unavailable during a keyboard wait, when the program uses TF, and for INT, IRET,
+  HLT, prefixes and port I/O.
 
 ## EEPROM updater
 
-`bios/programs/flasher/` contains the independent RAM updater embedded in ROM.
-Entering it stops PIT/UART IRQs, masks PIC, clears host sharing and copies the
-updater into working RAM. It uses polling and makes no calls into ROM while
-writing EEPROM. The normal ROM monitor cannot program EEPROM directly.
+[`boardctl bios-write`](../../tools/boardctl/README.md#eeprom-update) starts it. It runs
+from RAM with polling and makes no ROM calls.
 
-Host writes verify the complete EEPROM with SHA-256 before optional Reset.
-ROM write SW1 must permit writing. `bios-read` can save or compare a complete
-32-KiB image. Do not run another serial client during an update.
+![BIOS update page](../../docs/renders/bios-update.png)
+
+A cell is 1 KiB: blue is written, green read back, a red `!` failed. The host verifies
+the image, so check the result in `boardctl` before a restart.
+
+## Source layout
+
+| Path | Content |
+| --- | --- |
+| `bios/main.asm` | ROM entry, selects the debugger driver |
+| `bios/pc/` | INT 10h, 13h, 19h and 1Ah, UART and microSD disk drivers |
+| `bios/uart/` | UART protocol commands |
+| `bios/ui/` | POST, menu, lists, diagnostics, LCD status |
+| `bios/video.inc`, `bios/video/` | Video driver interface and the Smart IO driver |
+| `bios/debugger.inc`, `bios/debugger/` | Debugger core and its Smart IO driver |
+| `bios/smart_*.inc`, `bios/keyboard.inc` | Mailbox, BLE keyboard, key queue |
+| `bios/programs/flasher/` | EEPROM updater |
+| `lib/` | Hardware drivers, memory map, [SDK](docs/bios-api.md#sdk) |
+| `scripts/`, `tests/` | Image builders, emulator and tests |
+
+Another display needs its own driver behind `bios/video.inc` and, for F12, a
+`debug_driver_*` implementation. [test_flasher.py](tests/test_flasher.py) and
+[test_debugger.py](tests/test_debugger.py) contain examples without Smart IO.
 
 ## Verification
 
-`make test` runs BIOS, HOME8088 and standalone QNX adapter tests in Docker with Unicorn.
-Tests cover protocol 2.0 rejection of other frame versions, optional
-RAM/chips, diagnostics, EEPROM transfer/readback/reset, BIOS calls on independent
-stacks, PC clock services, boot sectors, FAT12, fragmented COM files and OS return.
-Go tests cover the host transport, PTYs, cancellation and legacy EEPROM upgrades.
-The Docker build excludes host `build/` and `disks/` directories.
-To boot QNX in the emulator, run [`make test-qnx`](../../software/qnx/README.md#verification)
-with a local disk image.
+The tests run the assembled ROM in an emulator. They do not check wiring or timing.
 
-To include MS-DOS and games, install the packages from
-`tests/requirements.txt` in a local Python environment, then from the repository
-root run:
+| Command | Scope |
+| --- | --- |
+| `make test` | BIOS, HOME8088, QNX adapter, in Docker |
+| `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
+| `make test-qnx` | QNX boot, needs the local image |
+| `go -C ../../tools/boardctl test ./...` | Host tool |
+| `make renders` | Regenerates the BIOS screenshots. Needs Docker, a C++17 compiler, pkg-config and libpng |
+
+Without Docker, install `tests/requirements.txt` and run from the repository root:
 
 ```sh
-make -C firmware/8088-mainboard test-images msdos BIOS_VERSION=dev
+make -C firmware/8088-mainboard test-images msdos3 quickbasic games BIOS_VERSION=dev
 BIOS_VERSION=dev python3 -m unittest discover -s firmware/8088-mainboard/tests -v
 ```
-
-Set the test `BIOS_VERSION` to the same label used for assembly.
-Emulation checks behavior, not physical timing or wiring.
-
-## Microsoft MS-DOS 2.0
-
-`make msdos` builds an image with the pinned, unmodified Microsoft MS-DOS 2.00
-kernel and COMMAND 2.02, plus a small OEM I/O layer using our PC BIOS services.
-MS-DOS is a supported OS option with a UART console and a FAT12 disk.
-boardctl mounts are writable by default; `--disk-readonly` protects the image.
-The image includes HELLO, Microsoft DEBUG and [Zork I](../../software/msdos/zork/README.md)
-with Infocom's DOS console interpreter. The game requires at least 256 KiB RAM.
-The same build adapts local copies of [Digger](../../software/msdos/digger/README.md)
-and [Prince of Persia 1.4](../../software/msdos/pop1_4/README.md)
-for Smart IO modes 04h and 13h respectively.
-See [build and run instructions](../../software/msdos/README.md). The DOS target
-downloads verified Microsoft and Zork inputs into build output. The default build stays offline.
-Use the updated `dev` BIOS and boardctl for write support. The Microsoft
-kernel and COMMAND.COM remain unmodified.

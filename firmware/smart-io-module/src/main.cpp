@@ -1,10 +1,14 @@
-// Smart I/O Rev 1.0. BLE keyboard, OTA and write-only TFT. SD MISO only on J2.
+// Smart I/O Rev 1.x. BLE keyboard, OTA and write-only TFT. SD MISO only on J2.
 #include <Arduino.h>
+#include "driver/dedic_gpio.h"
 #include "driver/gpio.h"
+#include "esp_log.h"
+#include "hal/cpu_ll.h"
 #include "soc/gpio_reg.h"
 #include "ota.h"
 #include "keyboard.h"
 #include "tft.h"
+#include "ota_panel.h"
 #include "debugger.h"
 #include "sd_link.h"
 
@@ -48,7 +52,7 @@ void holdLow(gpio_num_t pin) {
     configure(bitOf(pin), GPIO_MODE_OUTPUT);
 }
 
-uint8_t readU4() {
+inline __attribute__((always_inline)) uint8_t readU4() {
     // Sample all eight U7 outputs in one read. D0..3 = IO4..7, D4..7 = IO15..18.
     const uint32_t pins = REG_READ(GPIO_IN_REG);
     return ((pins >> 4) & 0x0F) | ((pins >> 11) & 0xF0);
@@ -109,27 +113,70 @@ bool loadU8(uint8_t reply) {
     return ready;
 }
 
-// Only available during the update window. Reply tags prevent a stale U8
-// value from being mistaken for the next IP address nibble.
-void otaStatus(const uint8_t ip[4], bool fallback) {
-    static uint8_t previous = 0;
-    uint8_t cmd = readU4();
-    if (cmd == previous || cmd < 0xB0 || cmd > 0xB9 || !busReady()) return;
-    delay(1);
-    if (cmd != readU4()) return;
-    uint8_t reply = 0x5D;
-    if (cmd == 0xB1) reply = 0x10 | fallback;
-    if (cmd >= 0xB2) {
-        uint8_t part = ip[(cmd - 0xB2) / 2];
-        reply = (cmd << 4) | ((cmd & 1) ? part & 15 : part >> 4);
+// WR# is low for about 360 ns on a 4.77 MHz host. Dedicated GPIO reads it
+// and CS# together in one CPU cycle, unlike the GPIO registers on the APB.
+struct FastBus {
+    static constexpr uint32_t startLimit = 5000 * (F_CPU / 1000000);
+    static constexpr uint32_t gapLimit = 100 * (F_CPU / 1000000);
+    const uint32_t lines;
+    inline __attribute__((always_inline)) bool strobe() const {
+        return !(cpu_ll_read_dedic_gpio_in() & lines);
     }
-    if (loadU8(reply)) previous = cmd;
+    inline __attribute__((always_inline)) uint8_t data() const { return readU4(); }
+    inline __attribute__((always_inline)) uint32_t clock() const { return cpu_ll_get_cycle_count(); }
+};
+uint32_t strobeLines;
+
+// The inputs belong to the core that creates them, here the one of loop().
+void beginStrobes() {
+    const int pins[] = {writeN, selectN};
+    dedic_gpio_bundle_config_t c = {};
+    c.gpio_array = pins;
+    c.array_size = 2;
+    c.flags.in_en = 1;
+    dedic_gpio_bundle_handle_t bundle;
+    ESP_ERROR_CHECK(dedic_gpio_new_bundle(&c, &bundle));
+    ESP_ERROR_CHECK(dedic_gpio_get_in_mask(bundle, &strobeLines));
 }
 
-bool handleOta(uint8_t sample) {
-    if (!ota::command(sample)) return false;
-    if (loadU8(0xAC)) ota::request();
-    return true;
+enum class Rect { Busy, Rejected, Received };
+
+// Up to 1.4 ms at 4.77 MHz with interrupts off on this core. The radio
+// and its tasks run on the other one.
+IRAM_ATTR __attribute__((noinline)) Rect receiveRect(RectPacket &rect, uint8_t start, bool vga) {
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    FastBus bus = {strobeLines};
+    Rect result = Rect::Busy;
+    portENTER_CRITICAL(&lock);
+    if (loadU8(RectPacket::started))
+        result = rect.receive(bus, start, vga) ? Rect::Received : Rect::Rejected;
+    portEXIT_CRITICAL(&lock);
+    return result;
+}
+
+// The updater keeps F6 status alive without a keyboard or a video session.
+void otaStatus(const network::Status &status) {
+    static uint8_t previous = 0;
+    if (!busReady()) return;
+    uint8_t cmd = readU4();
+    if (disk.active() || cmd == 0xF6) {
+        uint8_t reply;
+        if (cmd != readU4()) return;
+        if (disk.respond(cmd, millis(), reply, &status)) {
+            if (cmd != previous && loadU8(reply)) {
+                disk.latched();
+                previous = cmd;
+            }
+            return;
+        }
+    }
+    // Optional rev 1 mirror. The BIOS reads status independently above.
+    static uint8_t shown = 0;
+    if (shown != status.state) {
+        shown = status.state;
+        drawOtaPanel(tft::screen, status, millis());
+    }
+    tft::step();
 }
 
 void pollMailbox() {
@@ -137,7 +184,6 @@ void pollMailbox() {
     // duplicate reads and repeated OUTs cannot dequeue an extra character.
     static uint8_t previous = 0;
     static uint32_t lastPoll = 0;
-    static bool pairingUI = false;
     static bool video = false;
     uint8_t cmd = readU4();
     // Short, stable samples during a sector burst. Yield regularly even if
@@ -169,13 +215,28 @@ void pollMailbox() {
         if (disk.respond(cmd, millis(), reply)) {
             if (cmd != previous && loadU8(reply)) {
                 disk.latched();
+                ota::restartIfPrepared();
                 previous = cmd;
                 lastPoll = millis();
             }
             return;
         }
     }
-    // Burst payloads can look like keyboard, OTA or video strobes.
+    if (armed && video && !debugger.active && cmd != previous && tft::graphics.rectReady(cmd)) {
+        static RectPacket rect;
+        const Rect result = receiveRect(rect, cmd, tft::graphics.vga);
+        if (result == Rect::Busy) return;
+        const bool ok = result == Rect::Received;
+        // The next keyboard poll is 60h, as after EFh of a burst. Sample U4
+        // before the reply, which lets the host start the next packet.
+        previous = ok ? RectPacket::commit : readU4();
+        while (!loadU8(ok ? RectPacket::accepted : RectPacket::rejected))
+            if (inhibited()) return;
+        lastPoll = millis();
+        if (ok) tft::graphics.writeRect(rect, lastPoll);
+        return;
+    }
+    // Burst payloads can look like keyboard or video strobes.
     // A held U4 byte must never be decoded twice, including after EFh.
     if (armed && video && !debugger.active && cmd != previous &&
         tft::graphics.burstReply(cmd, reply)) {
@@ -186,16 +247,15 @@ void pollMailbox() {
         }
         return;
     }
-    if (!tft::graphics.receiving() && handleOta(cmd)) return;
     if (cmd == previous) {
         if (cmd == irqWait) {
             const uint8_t key = keyboard::peek();
-            if (debugger.requested || key == 2 || key > 4) tft::setIrq(true);
+            if (debugger.requested || key == keyboard::Overflow || key > irqOffer) tft::setIrq(true);
         }
         return;
     }
-    bool start = (cmd == 0xF1 || cmd == 0xF3 || cmd == 0xF5) && previous == 0xF0;
-    const bool irqCommand = armed && !pairingUI && !debugger.active &&
+    bool start = (cmd == 0xF1 || cmd == 0xF5) && previous == 0xF0;
+    const bool irqCommand = armed && !debugger.active &&
                             (previous == 0x60 || previous == 0x61)
                             && (cmd == irqProbe || cmd == irqWait);
     const uint8_t group = cmd >> 4;
@@ -214,21 +274,18 @@ void pollMailbox() {
     } else if (armed && video && debugger.respond(cmd, reply)) {
         debugCommand = true;
     } else if (start) {
-        reply = cmd == 0xF5 ? 0xD5 : cmd == 0xF3 ? 0xC5 : 0xC2;
+        reply = cmd == 0xF5 ? 0xD5 : 0xC2;
     } else if (irqCommand) {
         reply = cmd == irqProbe ? 0xD7 : 0xD9;
     } else if (high || low) {
         reply = high ? 0x7F : 0xD5;
-        if (low && previous == 0xE4 && (cmd == 0x9C || cmd == 0x9E)) reply = 0xD6;
-        if (low && previous == 0xE4 && cmd == 0x9F &&
-            tft::graphics.active && tft::graphics.vga) reply = 0xDE;
         if (low && previous == 0xE4 && cmd == 0x9D && tft::graphics.active)
             reply = 0xA0 | keyboard::controls(tft::graphics.vga);
     } else if (armed && debugger.canPoll() && cmd >= 0x60 &&
-               cmd <= (pairingUI ? 0x77 : 0x61) && (cmd & 1) == bit) {
-        key = debugger.requested ? 0x1F : keyboard::peek();
-        // Legacy ROMs ignore reserved status 04h. F3 uses it for notices.
-        if (!pairingUI && !debugger.active && key <= 1) key = irqOffer;
+               cmd <= 0x61 && (cmd & 1) == bit) {
+        key = debugger.requested ? keyboard::debugKey : keyboard::peek();
+        // Offer IRQ support even before a keyboard connects.
+        if (!debugger.active && key <= keyboard::Disconnected) key = irqOffer;
         // Esc in a subview is local. Echo an idle poll so BIOS keeps waiting.
         reply = ((cmd & 1) << 7) | (debugger.backToCpu(key) ? 0 : key);
     } else {
@@ -247,9 +304,8 @@ void pollMailbox() {
         }
         if (cmd == 0xFB || cmd == 0xFD) keyboard::debugInput(debugger.active);
     } else if (start) {
-        pairingUI = cmd == 0xF3;
         video = cmd == 0xF5;
-        keyboard::capture(true, pairingUI);
+        keyboard::capture(true);
         armed = true;
     } else if (irqCommand) {
         if (cmd == irqProbe) tft::setIrq(true);
@@ -259,10 +315,7 @@ void pollMailbox() {
     } else if (armed) {
         // Never pop a key that arrived between an idle peek and the latch.
         if (debugger.active) debugger.keyLatched(key, tft::screen);
-        if (!debugger.requested && (pairingUI || key != irqOffer)) keyboard::consume(key);
-        // Dispatch only once, after the reply was actually latched.
-        const char commands[] = " sd123456789";
-        if (cmd >= 0x62) keyboard::console(commands[(cmd - 0x60) / 2]);
+        if (!debugger.requested && key != irqOffer) keyboard::consume(key);
     }
     previous = cmd;
     lastPoll = millis();
@@ -280,18 +333,20 @@ void setup() {
     configure(bitOf(reset) | bitOf(hlda) | bitOf(writeN) | bitOf(readN) | bitOf(selectN),
               GPIO_MODE_INPUT, true);
     configure((0xFULL << 4) | (0xFULL << 15), GPIO_MODE_INPUT);
+    beginStrobes();
     for (auto pin : outputPins) {
         if (pin == sharedMiso) configure(bitOf(pin), GPIO_MODE_INPUT);
         else holdLow(pin);
     }
-    Serial.begin(115200);
-    Serial.setTxTimeoutMs(20);
+    // Neither the native USB port nor the U2 shift clock is a console.
+    esp_log_level_set("*", ESP_LOG_NONE);
     ota::bootIfRequested(otaStatus);
     keyboard::begin();
 }
 
 void loop() {
     pollMailbox();
+    if (!disk.active()) network::poll();
     if (keyboard::takeFpsToggle() && armed && !debugger.active && tft::graphics.active)
         tft::graphics.toggleFps();
     if (keyboard::takeBreak() && armed && debugger.enabled && !debugger.active)
@@ -302,11 +357,16 @@ void loop() {
             tft::pulseNmi();
             debugger.pulsed = true;
         }
-        if (!tft::graphics.receiving()) tft::step(debugger.active);
-    }
-    if (Serial && Serial.available()) {
-        int c = Serial.read();
-        if (c == 'o') ota::request();
-        else keyboard::console(c);
+        if (tft::graphics.receiving()) return;
+        static uint32_t lastCheck;
+        if (millis() - lastCheck >= 50) {
+            lastCheck = millis();
+            keyboard::Banner banner;
+            if (keyboard::readBanner(banner)) {
+                tft::screen.banner(banner);
+                tft::graphics.banner(banner);
+            }
+        }
+        tft::step(debugger.active);
     }
 }

@@ -5,7 +5,8 @@
 #include "ff.h"
 #include "diskio_impl.h"
 #include "spi_bus.h"
-#include "sd_link.h"
+#include "drives.h"
+#include "nvs.h"
 
 namespace floppy {
 namespace {
@@ -16,8 +17,12 @@ uint32_t started;
 BYTE drive = FF_DRV_NOT_USED;
 char root[] = "0:/";
 FATFS fs;
-FIL image;
-bool opened = false, writable = false;
+struct Image {
+    FIL file;
+    bool opened, writable;
+};
+Image slots[2];
+bool mounted = false;
 char names[maxImages][nameSize];
 unsigned count = 0;
 
@@ -160,14 +165,8 @@ DRESULT ioctlCard(BYTE, BYTE cmd, void *data) {
 }
 const ff_diskio_impl_t driver = {status, status, readCard, writeCard, ioctlCard};
 
-void closeImage() {
-    if (opened) f_close(&image);
-    opened = writable = false;
-}
-
-Result catalog(uint8_t *dst) {
-    closeImage();
-    count = 0;
+Result volume() {
+    if (mounted) return Ok;
     if (drive == FF_DRV_NOT_USED) {
         if (ff_diskio_get_drive(&drive) != ESP_OK) return NoVolume;
         ff_diskio_register(drive, &driver);
@@ -177,6 +176,16 @@ Result catalog(uint8_t *dst) {
     ready = initialize();
     if (!ready) return NoCard;
     if (f_mount(&fs, root, 1) != FR_OK) return NoVolume;
+    mounted = true;
+    return Ok;
+}
+
+// The volume remains mounted while browsing. Re-registering it would
+// invalidate both FatFs file handles, even if the user pressed Esc.
+Result catalog(uint8_t *dst) {
+    count = 0;
+    Result status = volume();
+    if (status != Ok) return status;
     FF_DIR dir;
     if (f_opendir(&dir, root) != FR_OK) return NoVolume;
     FILINFO info;
@@ -199,12 +208,73 @@ Result catalog(uint8_t *dst) {
         if (printable) memcpy(names[count++], name, len);
     }
     f_closedir(&dir);
-    if (result != Ok) return result;
+    if (result != Ok) { count = 0; return result; }
     if (!count) return Empty;
     dst[0] = count;
     memcpy(dst+1,names,sizeof names);
     return Ok;
 }
+
+struct CardStore {
+    const char *lookup(unsigned i) const {
+        return i < count ? names[i] : nullptr;
+    }
+
+    bool load(Selection (&saved)[2]) {
+        memset(saved, 0, sizeof saved);
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open("smart-floppy", NVS_READONLY, &handle);
+        if (err == ESP_ERR_NVS_NOT_FOUND) return true;
+        if (err != ESP_OK) return false;
+        for (unsigned d=0; d<2; ++d) {
+            size_t len = sizeof(Selection);
+            err = nvs_get_blob(handle, d ? "b" : "a", &saved[d], &len);
+            if (err == ESP_ERR_NVS_NOT_FOUND) continue;
+            if (err != ESP_OK || len != sizeof(Selection)) {
+                nvs_close(handle);
+                return false;
+            }
+        }
+        nvs_close(handle);
+        return true;
+    }
+
+    bool save(unsigned d, const Selection &s) {
+        nvs_handle_t handle;
+        if (nvs_open("smart-floppy", NVS_READWRITE, &handle) != ESP_OK) return false;
+        bool ok = nvs_set_blob(handle, d ? "b" : "a", &s, sizeof s) == ESP_OK &&
+                  nvs_commit(handle) == ESP_OK;
+        nvs_close(handle);
+        return ok;
+    }
+
+    void close(unsigned d) {
+        Image &image = slots[d];
+        if (image.opened) f_close(&image.file);
+        image.opened = image.writable = false;
+    }
+
+    Result open(unsigned d, const Selection &s) {
+        Result status = volume();
+        if (status != Ok) return status;
+        char path[sizeof root + nameSize];
+        snprintf(path, sizeof path, "%s%s", root, s.name);
+        Image &image = slots[d];
+        const bool rw = s.access == ReadWrite;
+        FRESULT result = f_open(&image.file, path, FA_READ | (rw ? FA_WRITE : 0));
+        if (rw && (result == FR_DENIED || result == FR_WRITE_PROTECTED)) return Protected;
+        if (result != FR_OK) return BadImage;
+        image.opened = true;
+        image.writable = rw;
+        if (f_size(&image.file) != sectors * blockSize) {
+            close(d);
+            return BadImage;
+        }
+        return Ok;
+    }
+};
+CardStore store;
+Drives<CardStore> disks(store);
 } // namespace
 
 void begin() {
@@ -215,42 +285,41 @@ void begin() {
 Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
     started = millis();
     if (op == List && arg == 0) return catalog(dst);
+    if (op == Configure) return disks.configure(arg, dst);
     const bool mounting = op == Mount || op == MountRW;
     if (mounting) {
-        closeImage();
         if (arg >= count) return BadImage;
-        char path[sizeof root + nameSize];
-        snprintf(path,sizeof path,"%s%s",root,names[arg]);
-        FRESULT result = f_open(&image, path, FA_READ | (op == MountRW ? FA_WRITE : 0));
-        if (op == MountRW && (result == FR_DENIED || result == FR_WRITE_PROTECTED))
-            return Protected;
-        if (result != FR_OK) return BadImage;
-        opened = true;
-        if (f_size(&image) != sectors * blockSize) {
-            closeImage();
-            return BadImage;
-        }
+        disks.reset();
+        Selection s = {};
+        s.access = op == MountRW ? ReadWrite : ReadOnly;
+        memcpy(s.name, names[arg], nameSize);
+        Result result = store.open(0, s);
+        if (result != Ok) return result;
         arg = 0;
-    } else if ((op != Read && op != Write) || arg >= sectors) return Invalid;
+    } else if ((op != Read && op != Write && op != ReadB && op != WriteB) || arg >= sectors)
+        return Invalid;
+    Image &slot = slots[op == ReadB || op == WriteB];
+    if (!slot.opened) return NoDisk;
+    FIL &image = slot.file;
     UINT n = 0;
     DWORD offset = DWORD(arg) * blockSize;
-    if (op == Write) {
-        if (!opened || !writable) return Protected;
+    if (op == Write || op == WriteB) {
+        if (!slot.writable) return Protected;
         if (f_lseek(&image, offset) != FR_OK || f_tell(&image) != offset ||
             f_write(&image, dst, blockSize, &n) != FR_OK || n != blockSize ||
             f_sync(&image) != FR_OK) return WriteError;
         return Ok;
     }
-    if (!opened || f_lseek(&image, offset) != FR_OK || f_tell(&image) != offset ||
+    if (f_lseek(&image, offset) != FR_OK || f_tell(&image) != offset ||
         f_read(&image, dst, blockSize, &n) != FR_OK || n != blockSize) {
-        if (mounting) closeImage();
+        if (mounting) store.close(0);
         return ReadError;
     }
+    // Only the old combined mount-and-boot command requires a signature.
     if (mounting && (dst[510] != 0x55 || dst[511] != 0xaa)) {
-        closeImage();
+        store.close(0);
         return BadImage;
     }
-    if (mounting) writable = op == MountRW;
     return Ok;
 }
 }

@@ -36,21 +36,20 @@ pc_boot:
     LOAD_STATE ax
     mov es, ax
     mov byte [es:OS_RUNNING], 1
+    call pc_text_clear
     RUNTIME_ENTER
     mov byte [es:PC_MODE], 1
+    mov bx, 0001h                  ; UART A only
     cmp byte [es:PC_SD], 0
     je .disk_ready
+    or bl, 40h                     ; two microSD drives, even if B is empty
     call sd_invalidate
 .disk_ready:
+    mov word [es:PC_CHANGED], 0    ; the OS has not seen any disk yet
     RUNTIME_LEAVE
     xor ax, ax
     mov ds, ax
-    mov word [0410h], 0001h        ; one floppy
-    mov byte [0449h], 3
-    mov word [044Ah], 80
-    mov word [044Ch], 4000
-    mov byte [0484h], 24
-    mov word [0450h], 0
+    mov [0410h], bx
     mov ax, cs
     mov ds, ax
     call runtime_enable
@@ -58,18 +57,7 @@ pc_boot:
     xor ax, ax
     call pc_read_sector
     jc .failed
-    call smart_video_boot
-    cmp byte [es:SMART_VIDEO], 0
-    je .console
-    xor ax, ax
-    mov ds, ax
-    mov byte [0449h], 1
-    mov word [044Ah], TFT_COLS
-    mov word [044Ch], TFT_COLS * TFT_ROWS * 2
-    mov byte [0484h], TFT_ROWS - 1
-    push cs
-    pop ds
-.console:
+    call video_boot
     call pc_lcd_status
     push ds
     LOAD_BANK ax

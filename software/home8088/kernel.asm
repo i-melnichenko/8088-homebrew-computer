@@ -7,7 +7,9 @@ KERNEL_SEG equ 1000h
 ROOT_SEG equ 0200h
 FAT_SEG equ 0400h
 APP_SEG equ 0600h
-DATA_LBA equ 49                    ; 17 reserved + 2*9 FAT + 14 root
+FAT_LBA equ 1
+ROOT_LBA equ FAT_LBA + 2*9
+DATA_LBA equ ROOT_LBA + 14
 start:
     cli
     mov ax, cs
@@ -137,7 +139,7 @@ load_root:
     mov ax, ROOT_SEG
     mov es, ax
     xor bx, bx
-    mov ax, 35
+    mov ax, ROOT_LBA
     mov cx, 14
 .loop:
     push ax
@@ -160,7 +162,7 @@ directory:
     je .done
     cmp byte [es:di], 0E5h
     je .skip
-    test byte [es:di+11], 18h
+    test byte [es:di+11], 1Eh     ; hide system files, directories and labels
     jnz .skip
     push cx
     mov cx, 8
@@ -252,7 +254,7 @@ run_program:
     mov si, not_found
     jmp message
 .found:
-    test byte [es:di+11], 18h
+    test byte [es:di+11], 1Eh
     jnz bad_name
     cmp word [es:di+30], 0
     jne too_large
@@ -271,7 +273,7 @@ run_program:
     mov ax, FAT_SEG
     mov es, ax
     xor bx, bx
-    mov ax, 17
+    mov ax, FAT_LBA
     mov cx, 9
 .fat:
     push ax
@@ -290,7 +292,7 @@ run_program:
     mov ax, [cluster]
     cmp ax, 2
     jb disk_error
-    cmp ax, 2833
+    cmp ax, 2880 - DATA_LBA + 2
     jae disk_error
     add ax, DATA_LBA-2
     call read_sector

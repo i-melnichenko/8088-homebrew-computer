@@ -1,7 +1,8 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
-#include "font8x8.h"
+#include "rect_link.h"
+#include "text_screen.h"
 #include "fps_overlay.h"
 
 // Share one page between CGA mode 4 and indexed mode 13h. The TFT
@@ -11,17 +12,34 @@ class GraphicsScreen {
     uint8_t page[vgaSize] = {};
     uint8_t dac[256*3] = {};
     uint16_t rgb[256] = {};
-    uint8_t colors = 0x20, ink = 3;
+    uint8_t colors = 0x30, ink = 3;
     unsigned address = 0, x = 0, y = 0;
     uint8_t left[30], right[30];
     unsigned scan = 0;
     uint32_t lastInput = 0, lastPaint = 0;
     enum Phase { Idle, Middle, Low, Data, Extended };
     Phase phase = Idle;
-    bool negotiated = false;
     uint8_t span[256], prefix = 0;
     unsigned used = 0;
     FpsOverlay fps;
+    keyboard::Banner notice{};
+    ModeBadge mode;
+
+    void redrawBadge(int width) {
+        dirty(0, 40 - width);
+        dirty(0, 39);
+    }
+
+    // Both graphics modes have 20 unused scanlines above and below the game.
+    // Keep the badges above the FPS counter and pairing prompts below the game.
+    void redrawNotice() {
+        if (!active) return; // Mode entry repaints both borders.
+        if (notice.badgeWidth) redrawBadge(notice.badgeWidth);
+        else {
+            dirty(28, 0); dirty(28, 39);
+            dirty(29, 0); dirty(29, 39);
+        }
+    }
 
     void redrawFps() {
         dirty(FpsOverlay::row, FpsOverlay::col);
@@ -93,6 +111,15 @@ class GraphicsScreen {
 
 public:
     bool active = false, vga = false;
+    void banner(const keyboard::Banner &b) {
+        if (notice.duration) redrawNotice();
+        notice = b;
+        if (notice.duration) redrawNotice();
+    }
+    void showMode(const char *name, uint32_t now) {
+        mode.show(name, now);
+        redrawBadge(mode.width);
+    }
     void resetFps() { fps.reset(); }
     void toggleFps() {
         fps.toggle();
@@ -101,13 +128,12 @@ public:
     bool receiving() const { return phase != Idle; }
     void resetBurst() {
         phase = Idle;
-        negotiated = false;
     }
 
     // Called only for a new stable U4 value. The reply is calculated
     // without advancing the decoder in case U8 cannot be latched yet.
     bool burstReply(uint8_t cmd, uint8_t &reply) const {
-        if (!negotiated || cmd >= 0xF0) return false;
+        if (!active || !vga || cmd >= 0xF0) return false;
         if (phase == Idle && (cmd >> 4) != 0xB) return false;
         reply = phase == Idle ? 0x7F : phase == Middle ? 0x70 : cmd;
         return true;
@@ -161,6 +187,37 @@ public:
         resetBurst();
     }
 
+    bool rectReady(uint8_t cmd) const {
+        return active && phase == Idle && RectPacket::isStart(cmd);
+    }
+
+    void writeRect(const RectPacket &rect, uint32_t now) {
+        lastInput = now;
+        const uint8_t *source = rect.pixels();
+        const unsigned pitch = vga ? RectPacket::vgaPitch : RectPacket::cgaPitch;
+        const unsigned cell = pitch / 40; // bytes in eight pixels
+        for (unsigned r = 0; r < rect.rows; ++r, source += rect.width) {
+            const unsigned start = rect.address + r * pitch, y = start / pitch, x = start % pitch;
+            if (y >= 200 || x + rect.width > pitch) { // the palette or two lines
+                for (unsigned i = start; i < start + rect.width; ++i) {
+                    if (vga) writeVga(i, source[i - start]);
+                    else store(offset(i / pitch) + i % pitch, source[i - start]);
+                }
+                continue;
+            }
+            uint8_t *dest = page + (vga ? start : offset(y) + x);
+            unsigned first = 0, last = rect.width;
+            while (first < last && dest[first] == source[first]) ++first;
+            if (first == last) continue;
+            while (dest[last-1] == source[last-1]) --last;
+            memcpy(dest + first, source + first, last - first);
+            fps.changed = true;
+            const unsigned row = (20 + y) / 8;
+            dirty(row, (x + first) / cell);
+            dirty(row, (x + last - 1) / cell);
+        }
+    }
+
     void invalidate() {
         memset(left, 0, sizeof left);
         memset(right, 40, sizeof right);
@@ -179,7 +236,7 @@ public:
             active = true;
             address = x = y = 0;
             ink = 3;
-            colors = 0x20;
+            colors = 0x30; // the IBM default
             memset(page, 0, vga ? sizeof page : 16384);
             memset(dac, 0, sizeof dac);
             memset(rgb, 0, sizeof rgb);
@@ -187,13 +244,16 @@ public:
         }
         if (!active) return false;
         lastInput = now;
-        if (op == 0xE0 && v == 0x46) { resetBurst(); active = false; return false; }
+        if (op == 0xE0 && (v == TextScreen::text40 || v == TextScreen::text80)) {
+            resetBurst();
+            active = false;
+            return false;
+        }
         if (op == 0xE0 && v == 0x4D) {
             if (fps.poll(now)) redrawFps();
             return true;
         }
         if (vga) {
-            if (op == 0xE0 && v == 0x4F) negotiated = true;
             if (op == 0x80) address = unsigned(v) << 8;
             else if (op == 0xA0) address = (address & 0xFF00) | v;
             else if (op == 0xC0 && address < vgaSize + sizeof dac) writeVga(address++, v);
@@ -224,6 +284,9 @@ public:
     // One bounded SPI transfer per poll, same budget as a text span.
     bool nextSpan(uint32_t now, int &first, int &length, unsigned limit) {
         if (fps.expire(now)) redrawFps();
+        if (notice.expire(now)) redrawNotice();
+        const int badge = mode.width;
+        if (mode.expire(now)) redrawBadge(badge);
         if (now - lastInput < 2 && now - lastPaint < 24) return false;
         for (unsigned n = 0; n < 30; ++n) {
             unsigned r = scan;
@@ -241,7 +304,26 @@ public:
     }
 
     uint16_t pixel(unsigned col, unsigned row, const uint16_t *palette) const {
-        if (row < 20 || row >= 220) return fps.pixel(col, row);
+        if (row < 20 || row >= 220) {
+            const unsigned x = col / 8, y = row / 8;
+            if (notice.duration) {
+                const unsigned start = 40 - notice.badgeWidth;
+                if (y == 0 && x >= start) {
+                    uint8_t ch = notice.message[x-start];
+                    return palette[font8x8[ch][row%8] & (128 >> (col%8)) ? 15 : 2];
+                }
+                if (!notice.badgeWidth && y >= 28) {
+                    uint8_t ch = y == 28 ? notice.title[x] : notice.message[x];
+                    return palette[font8x8[ch][row%8] & (128 >> (col%8)) ? (y == 28 ? 15 : 14) : 1];
+                }
+            }
+            const unsigned start = 40 - mode.width;
+            if (y == 0 && x >= start) {
+                const bool ink = font8x8[mode[x-start]][row%8] & (128 >> (col%8));
+                return palette[ink ? ModeBadge::attr & 15 : ModeBadge::attr >> 4];
+            }
+            return fps.pixel(col, row);
+        }
         if (vga) return rgb[page[(row - 20) * 320 + col]];
         return palette[color(col, row)];
     }

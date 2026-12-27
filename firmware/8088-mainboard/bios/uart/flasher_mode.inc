@@ -21,12 +21,8 @@ monitor_bios_flasher_mode:
     pop es
     cli
     cld
-    mov ax, ss
-    add ax, FLASHER_BASE / 16
-    mov [es:FLASHER_FAR + 2], ax
-    mov word [es:FLASHER_FAR], 0
     mov sp, SRAM_STACK_TOP
-    jmp far [es:FLASHER_FAR]
+    jmp (FLASHER_BASE / 16):0
 .error:
     mov al, 18
     jmp monitor_reply
