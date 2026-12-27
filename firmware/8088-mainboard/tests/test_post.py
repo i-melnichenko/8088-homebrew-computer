@@ -93,7 +93,7 @@ class PostTest(unittest.TestCase):
         page = self.first_frame(b)
         self.assertTrue(page[15].endswith('256 KiB'))
         self.assertEqual([s.split()[-1] for s in page[10:15]],
-                         ['OK', 'OK', 'FAIL/ABSENT', 'SKIP', 'SKIP'])
+                         ['OK', 'OK', 'FAIL/ABSENT', 'SKIP', 'EMPTY'])
         self.assertEqual(b.colors[13*40+38], 0x0e)
         self.assertEqual([s.split()[-1] for s in page[17:22]],
                          ['FAIL/ABSENT', 'FAIL/ABSENT', 'SKIP', 'SKIP', 'SKIP'])
@@ -106,17 +106,39 @@ class PostTest(unittest.TestCase):
         self.assertEqual(b.tft(), page)
         self.assertNotIn(0xf6, b.commands)
 
-    def test_incomplete_ram_keeps_results_even_with_working_irqs(self):
-        b = VideoBoard(ram_mask=1, pic=True, pit='running', irq_delivery='working',
-                       wait_for_menu=False)
-        self.assertGreater(b.irq0_epoch, 55)
-        self.assertEqual(b.tft(), self.first_frame(b))
-        self.assertTrue(b.tft()[15].endswith('128 KiB'))
-        self.assertEqual(b.tft()[22].strip(), 'POST failed. Boot paused.')
-        self.assertFalse(b.tft()[24])
-        b.keys.extend([ord('x'), 13, 27, 5])
-        b.advance(300000)
-        self.assertNotIn(0xf6, b.commands)
+    def test_home8088_boots_from_sd_with_consecutive_ram(self):
+        for count in range(1, 6):
+            with self.subTest(banks=count):
+                b = CardBoard(ram_mask=(1 << count) - 1, saved=[(1, b'HOME8088.IMG'), (0, b'')])
+                page = self.first_frame(b)
+                self.assertEqual([s.split()[-1] for s in page[10:15]],
+                                 ['OK'] * count + ['EMPTY'] * (5 - count))
+                self.assertTrue(page[15].endswith(f'{count * 128} KiB'))
+                self.assertFalse(page[22])
+                self.assertEqual(page[24].strip(), 'Press any other key to boot')
+                b.absent_accesses.clear()     # only POST may probe empty sockets
+                b.keys.append(13)
+                b.run_until(b'A> ')
+                self.assertIn(b'HOME8088 OS', b.tx)
+                self.assertIn(f'{count * 128 - 32} KiB'.encode(), b.command('mem', b'A> '))
+                self.assertFalse(b.absent_accesses)
+
+    def test_ram_gap_prevents_boot_but_keeps_setup_and_diagnostics(self):
+        for mask in (0b00101, 0b10001, 0b01011, 0b10111):
+            with self.subTest(mask=mask):
+                b = CardBoard(ram_mask=mask, saved=[(1, b'HOME8088.IMG'), (0, b'')])
+                page = self.first_frame(b)
+                self.assertIn('RAM gap', page[22])
+                self.assertFalse(page[24])
+                b.navigate([ord('x'), 13, 27, 5])
+                self.assertEqual(b.tft(), page)
+                self.assertFalse(b.requests)
+                self.assertEqual(b.transact(fw.KEYBOARD_MODE, b'\2'), b'\0\0')
+                self.assertEqual(b.transact(fw.DISK_MOUNT), b'\0')
+                self.assertEqual(b.transact(fw.DISK_BOOT), b'\x12')
+                self.assertEqual(b.transact(fw.PING), b'\0')
+                b.navigate([0x13])
+                self.assertEqual(b.tft()[0], ' BIOS SETUP')
 
     def test_stopped_pit_and_uart_fallback_are_distinct(self):
         b = VideoBoard(pic=True, pit='stopped', irq_delivery='working', wait_for_menu=False)
@@ -166,7 +188,7 @@ class PostTest(unittest.TestCase):
                     self.keys.append(self.setup_key)
                     self.setup_key = None
 
-        for key, mask in ((0x13, 31), (0x11, 31), (0x13, 3), (0x11, 3)):
+        for key, mask in ((0x13, 31), (0x11, 31), (0x13, 5), (0x11, 5)):
             with self.subTest(key=key, mask=mask):
                 SetupBoard.setup_key = key
                 b = SetupBoard(ram_mask=mask, pic=True, pit='running', irq_delivery='working',

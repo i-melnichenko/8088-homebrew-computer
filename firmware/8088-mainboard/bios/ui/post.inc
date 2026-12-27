@@ -61,11 +61,10 @@ post_through:
     pop ax
     ret
 
-; A failed bank probe cannot distinguish a bad chip from an empty socket.
-; Require all five banks and both verified IRQ paths (which require PIC,
-; PIT readback and counter activity) for direct boot from the POST screen.
+; RAM0 is required before the monitor can run. Empty sockets at the end
+; are allowed. Direct boot still requires both verified IRQ paths.
 post_check_results:
-    cmp byte [es:RAM_BLOCKS], RAM_END >> 16
+    cmp byte [es:RAM_SKIPPED], 0
     jne .done
     cmp byte [ss:RT_FLAGS], RT_TIMER | RT_UART
     jne .done
@@ -123,10 +122,13 @@ ui_post:
 .warning:
     cmp byte [es:POST_PASSED], 0
     jne .skip
-    mov si, .paused
-    test byte [ss:RT_FLAGS], RT_TIMER
-    jnz .error
     mov si, .timer_required
+    test byte [ss:RT_FLAGS], RT_TIMER
+    jz .error
+    mov si, .gap
+    cmp byte [es:RAM_SKIPPED], 0
+    jne .error
+    mov si, .paused
 .error:
     add di, 7
     call ui_copy
@@ -145,9 +147,18 @@ ui_post:
     ; RAM_BLOCKS counts 64 KiB halves. BX is twice the bank number.
     cmp bl, [es:RAM_BLOCKS]
     jb .ok
-    ja .skipped
-    mov bx, .absent
-    jmp .amber
+    mov cl, bl
+    shr cl, 1
+    mov al, [es:RAM_SKIPPED]
+    shr al, cl
+    jz .empty
+    test al, 1
+    jnz .skipped
+    jmp .missing
+.empty:
+    mov bx, .empty_text
+    mov ah, POST_TEXT_INK
+    jmp .result
 .total:
     mov si, info_ram
     call info_line
@@ -251,11 +262,13 @@ ui_post:
 .timer:     db 'IRQ0 timer delivery ',0
 .uart:      db 'IRQ4 UART loopback ',0
 .pass:      db 'OK',0
+.empty_text: db 'EMPTY',0
 .absent:    db 'FAIL/ABSENT',0
 .stopped:   db 'STOPPED',0
 .fail:      db 'FAIL',0
 .skip_text: db 'SKIP',0
 .timer_required: db 'Disk boot requires IRQ0.',0
+.gap:            db 'RAM gap. Check chip order.',0
 .paused:         db 'POST failed. Boot paused.',0
 .keys:           db 'Press',UI_TOGGLE,'F2 or DEL',UI_TOGGLE,'to enter BIOS Setup',0
 .boot:           db 'Press',UI_TOGGLE,'any other key',UI_TOGGLE,'to boot',0

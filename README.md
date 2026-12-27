@@ -55,8 +55,8 @@ module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without 
 | `C0h–DFh` | `EXP_IO_CS6#`, both slots |
 | `3F8h–3FFh` | GM16C550 UART, mirrored by partial decoding |
 
-- **RAM:** install one to five chips in order from RAM0. RAM0 is required. Banks
-  after a gap are ignored.
+- **RAM:** install one to five chips in order from RAM0. Leave unused sockets at
+  the end. A gap between chips blocks disk boot.
 - **Interrupts:** IR0 is the PIT, IR4 the UART, IR1–IR3 and IR5–IR7 the expansion
   lines `EXP_IRQ1`–`EXP_IRQ3` and `EXP_IRQ5`–`EXP_IRQ7`. Each input has a 10 kΩ
   pull-down.

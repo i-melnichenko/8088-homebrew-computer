@@ -743,6 +743,9 @@ class MonitorV2Test(unittest.TestCase):
                     self.assertTrue(board.boot_output.endswith(b'RAM0 REQUIRED - HALTED\r\n'))
                     self.assertEqual(board.cpu.reg_read(UC_X86_REG_SP), 0)
                     continue
+                if count < 5:
+                    result = b'EMPTY' if mask == (1 << count) - 1 else b'RAM GAP'
+                    self.assertIn(result + b'\r\n', board.boot_output)
                 ram = board.transact(RAM_INFO)
                 self.assertEqual(ram[1:3], bytes([(1 << count) - 1, 0]))
                 size = count * 0x20000

@@ -43,7 +43,7 @@ start:
 %include "utils/ram_detect.inc"
 
 ram_detected:
-    ; Detection returns ES=bank base, BP=usable bank mask. First stack use.
+    ; ES=bank base, BP=skipped and usable bank masks. First stack use.
     mov ax, es
     mov ss, ax
     mov sp, SRAM_STACK_TOP

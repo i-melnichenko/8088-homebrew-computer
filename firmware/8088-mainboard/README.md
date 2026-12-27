@@ -26,7 +26,7 @@ root. See [Private files](../../software/README.md#private-files) for originals 
 
 | Part | Requirement |
 | --- | --- |
-| RAM | One to five 128 KiB chips in order from RAM0. RAM0 is required |
+| RAM | One to five consecutive 128 KiB chips starting at RAM0. See the [memory requirements for each OS](../../software/README.md) |
 | UART | 16550 at 3F8..3FF, 9600 8N1 |
 | PIC, PIT | 20/21 and 40..43. Required for disk boot, otherwise the monitor polls |
 | [Smart IO](../../docs/smart-io-module.md) | Optional, C0h. Keep the port free without it |
@@ -37,21 +37,25 @@ is not sent there.
 
 ## Power-on self test
 
-![POST screen](../../docs/renders/bios-post.png)
+![POST with 640 KiB, 128 KiB, a gap in RAM and a stopped timer](../../docs/renders/bios-post.png)
 
 | Result | Meaning |
 | --- | --- |
 | `OK` | Passed |
+| `EMPTY` | No working RAM detected beyond the last responding bank. These sockets can stay empty |
 | `FAIL/ABSENT` | No valid response |
-| `SKIP` | RAM bank after a gap, or a check without its prerequisite |
+| `SKIP` | A responding RAM bank after a gap, or a check without its prerequisite |
 | `STOPPED` | The PIT responds but does not count |
 | `FAIL` | The IRQ test failed. Without IRQ4 the UART is polled, without IRQ0 disk boot is unavailable |
 
-POST probes sample patterns only. The full RAM test is in the menu. If RAM0 fails, the
-board prints `RAM0 REQUIRED - HALTED` over UART and stops.
+POST probes all five sockets with sample patterns. The full RAM test is in the menu.
+If RAM0 fails, the board prints `RAM0 REQUIRED - HALTED` over UART and stops.
+If a bank responds after a gap, disk boot is blocked. Setup and diagnostics remain
+available using the consecutive banks below the gap.
 
 POST waits for a key, including after a restart from Setup. **F2** or **Del** opens
-BIOS Setup. Any other key starts the disk if all five banks and both IRQ tests passed.
+BIOS Setup. Any other key starts the disk if RAM is consecutive from RAM0 and both
+IRQ tests passed. A single 128 KiB chip in RAM0 is enough to start HOME8088.
 A failed POST keeps the results on screen and still accepts **F2** and **Del**.
 
 The BIOS starts the microSD image in A. Only an empty A lets it start

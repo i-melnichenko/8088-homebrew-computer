@@ -107,7 +107,11 @@ keyboard_menu_step:
 .headless:
     ; Enter on a keyboard-only module can still start the saved disk.
     cmp al, 0Dh
+    jne .menu
+    cmp byte [es:RAM_SKIPPED], 0
     je boot_disk
+    jmp .nothing
+.menu:
     ; Preserve normal UART/keyboard navigation without a local display.
     mov byte [es:MENU_PAGE], PAGE_MENU
     mov byte [es:MENU_DIRTY], 1

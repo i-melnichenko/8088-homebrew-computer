@@ -81,7 +81,7 @@ RAM_INFO:
 | Offset | Type | Meaning |
 | --- | --- | --- |
 | 0 | u8 | Status |
-| 1 | u8 | POST-approved bank mask, bits 0..4 |
+| 1 | u8 | POST-approved bank mask, bits 0..4, consecutive from RAM0 up to the first failed probe |
 | 2 | u8 | Working bank, always 0 |
 | 3 | u8 | Flags: bit 0 diagnostic running, bit 1 heartbeat supported |
 | 4 | u32 | Total usable RAM bytes |
@@ -150,8 +150,9 @@ BIOS versions. Smaller images require the two-byte form, which those versions
 reject. Invalid access or format values leave the previous mount unchanged.
 
 **Mount and boot.** DISK_MOUNT requires the idle monitor. The mode, read-only without a
-payload or with 0, writable with 1, stays until Reset. DISK_BOOT also requires mode 2
-and a verified timer. It replies before loading sector 0 and enters it with DL=0.
+payload or with 0, writable with 1, stays until Reset. DISK_BOOT also requires mode 2,
+a verified timer and consecutive RAM starting at RAM0. A gap between banks returns
+status 18. On success the BIOS replies before loading sector 0 and enters it with DL=0.
 UART provides drive A only and does not change the microSD drives.
 
 **DISK_POLL** has no side effects. `pending` is 0 idle, 1 read, 2 write.

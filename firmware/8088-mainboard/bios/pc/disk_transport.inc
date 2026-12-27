@@ -156,6 +156,8 @@ monitor_disk_boot:
     jne .bad
     cmp byte [es:RAM_TEST_STATE], 1
     je .bad
+    cmp byte [es:RAM_SKIPPED], 0
+    jne .bad
     RUNTIME_ENTER
     cmp byte [es:PC_MOUNTED], 1
     jne .runtime_bad

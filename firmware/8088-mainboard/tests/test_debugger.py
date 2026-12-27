@@ -198,8 +198,7 @@ class DebugTest(fw.FirmwareTest):
         self.assertEqual([s[28] & 0x44 for s in b.snapshots],
                          [0, 4,0, 4,0x44,4,0, 4,0x44,0, 4,0x44])
         self.assertEqual(b.transact(fw.PING),b'\0')
-        # Restart re-enters the reset vector. This session has two banks,
-        # so the first missing bank requires acknowledgement on each boot.
+        # Restart re-enters the reset vector and waits at POST with two banks.
         self.assertIn('Power-On Self Test', b.tft()[9])
         self.assertTrue(b.tft()[15].endswith('256 KiB'))
         self.assertIn('F2 or DEL', b.tft()[23])

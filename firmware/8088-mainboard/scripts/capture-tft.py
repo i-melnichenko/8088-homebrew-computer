@@ -34,10 +34,13 @@ def sheet(*frames):
 
 def post():
     full = CardBoard(wait_for_menu=False)
-    partial = VideoBoard(ram_mask=3, pic=True, pit='stopped', irq_delivery='working',
+    single = CardBoard(ram_mask=1)
+    gap = CardBoard(ram_mask=0b101)
+    stopped = VideoBoard(ram_mask=3, pic=True, pit='stopped', irq_delivery='working',
                          wait_for_menu=False)
-    startup = screen(full, 'Press F2 or DEL to enter BIOS Setup', frame=0)
-    sheet(startup, screen(partial, 'Disk boot requires IRQ0', frame=0))
+    sheet(screen(full, 'Press F2 or DEL to enter BIOS Setup', frame=0),
+          screen(single, 'Press any other key to boot', frame=0),
+          screen(gap, 'RAM gap', frame=0), screen(stopped, 'Disk boot requires IRQ0', frame=0))
 
 
 def menus():

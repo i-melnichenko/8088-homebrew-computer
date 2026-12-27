@@ -37,7 +37,7 @@ class CardBoard(VideoBoard):
         self.stream = b''
         self.error = self.corrupt = 0
         self.names = [b'OLD.IMG', b'TEST.IMG', b'ABC.IMG', b'HOME8088.IMG']
-        super().__init__(ram_mask=31, pic=True, pit='running', irq_delivery='working', **options)
+        super().__init__(pic=True, pit='running', irq_delivery='working', **options)
 
     def configure(self):
         drive, action = divmod(self.arg, 256)
@@ -672,7 +672,12 @@ class SDTest(unittest.TestCase):
                     return  # supports F1 and F6 only
                 return super().output(cpu, port, size, value, user)
 
-        b = NoVideoCard(saved=[(2, b'HOME8088.IMG'), (0, b'')])
+        b = NoVideoCard(ram_mask=0b101, saved=[(2, b'HOME8088.IMG'), (0, b'')])
+        b.navigate([13], cycles=500000)
+        self.assertEqual(b.requests, [])
+        self.assertEqual(b.transact(fw.PING), b'\0')
+
+        b = NoVideoCard(ram_mask=1, saved=[(2, b'HOME8088.IMG'), (0, b'')])
         b.names = [b'HOME8088.IMG']
         b.advance(500000)
         self.assertEqual(b.requests, [])

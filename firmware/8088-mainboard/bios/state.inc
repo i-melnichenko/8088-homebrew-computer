@@ -36,7 +36,7 @@ UI_RAM_PHASE          equ 0190h       ; pass displayed alongside progress
 UI_RAM_ERROR          equ 0191h       ; first mismatch already scheduled
 DIAG_ITEM             equ 0192h       ; selection in Diagnostics
 RAM_RETURN_PAGE       equ 0193h       ; Diagnostics for local tests, main menu for UART
-POST_PASSED           equ 0194h       ; all RAM and IRQ paths verified
+POST_PASSED           equ 0194h       ; consecutive RAM and both IRQ paths verified
 WARM_PENDING          equ 0195h       ; restart at a safe foreground boundary
 SCREEN_POSITION       equ 0196h
 SCREEN_COMMAND        equ 0197h
@@ -57,6 +57,7 @@ SD_JOB                equ 01ACh
 SD_STATUS             equ 01ADh
 SD_COUNT              equ 01AEh
 RESTART_PENDING       equ 01AFh       ; finish a UART key reply before reset
+RAM_SKIPPED           equ 01B0h       ; responding banks outside the verified prefix
 ; Monitor-only video work fits below IRQ test state, including during RAM test.
 UI_LINE               equ 01C0h       ; one 40-character menu row
 UI_ROWS               equ 01E8h       ; 25 pending row bits, low row first

@@ -14,11 +14,13 @@ monitor_ready:
     rep stosb
     mov ax, bp
     mov [es:RAM_BANK_MASK], al
+    mov [es:RAM_SKIPPED], ah
     RUNTIME_ENTER
     call net_wipe
     RUNTIME_LEAVE
     ; BDA conventional size covers contiguous banks starting at physical zero.
     mov dx, bp
+    xor dh, dh
     xor ax, ax
 .contiguous:
     shr dx, 1
