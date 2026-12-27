@@ -408,6 +408,48 @@ class HardDiskTest(unittest.TestCase):
         self.assertEqual(b.tft()[2][21:], 'Image unavailable')
         self.assertEqual(b.hard_requests, [])
 
+    def test_restart_after_ejecting_a(self):
+        image = floppy('''
+            mov di, 1000h
+            mov ax, 0b05h
+            mov bx, 40h              ; SMARTIO A /E
+            int 60h
+            jc fail
+            mov ax, 3                ; refresh the LCD after the disk change
+            int 10h
+            mov ax, 0e3fh
+            int 10h
+            xor ax, ax
+            int 16h                  ; Ctrl+Alt+Del or Enter for INT 19h
+            std
+            int 19h
+            jmp fail
+        ''')
+        hard = boot_sector('HARD').ljust(340 * 512, b'\0')
+        for mode, restart, status in [(0, key_record(0x53ff), b'No disk inserted'),
+                                      (3, b'\r', b'Image unavailable'),
+                                      (1, key_record(0x53ff), b'MICROSD C: READ ONLY')]:
+            with self.subTest(hard_mode=mode):
+                b = CardBoard(image=image, saved=[A, B], hard=hard, hard_mode=mode, geometry=(4, 17))
+                b.keys.append(13)
+                b.run_until(b'?', 10)
+                self.assertEqual(b.saved, [EMPTY, B])
+                self.assertEqual(bytes(b.lcd[0x14:0x28]).rstrip(), status)
+                self.assertEqual(bytes(b.lcd[0x54:0x68]).rstrip(), b'C.IMG' if mode == 1 else b'')
+                b.navigate(restart, cycles=1600000)
+                self.assertEqual(b.requests, [(5, 0), (11, 0), (5, 0x40)])
+                self.assertNotIn(b'BOOT FAILED', b.tx)
+                if mode == 1:
+                    self.assertIn(b'HARD', b.tx)
+                    self.assertNotIn(b'RAM POST', b.tx)
+                    self.assertEqual(b.hard_requests, [(11, 0)])
+                else:
+                    self.assertEqual(b.hard_requests, [])
+                    self.assertIn('F2 or DEL', b.tft()[23])
+                    b.navigate([0x13])
+                    self.assertEqual(b.tft()[0], ' BIOS SETUP')
+                    self.assertEqual(b.tft()[3][21:], 'Empty')
+
     def test_menu_selects_the_disk(self):
         # 20 and 100 MB, cut to whole cylinders like the images of the module.
         disk = lambda text, cylinders: boot_sector(text).ljust(cylinders * 1008 * 512, b'\0')
@@ -452,6 +494,36 @@ class HardDiskTest(unittest.TestCase):
         self.assertEqual(bytes(b.lcd[0x14:0x28]).rstrip(), b'MICROSD C: READ/WR')
         self.assertEqual(bytes(b.lcd[0x54:0x68]).rstrip(), b'WORK.IMG')
         self.assertFalse(b.absent_accesses)
+
+    def test_boot_reports_failed_hard_disk_query(self):
+        for corrupt, status, message in [(9, 0, 'Smart IO not ready'),
+                                         (0, 5, 'SD transfer failed'),
+                                         (0, 0, 'No disk inserted')]:
+            with self.subTest(message=message):
+                b = CardBoard(saved=[EMPTY, B])
+                b.corrupt, b.hard_error = corrupt, status
+                b.navigate([13])
+                page = b.tft()
+                self.assertTrue(page[0].endswith(' ERROR'))
+                self.assertEqual(page[2][21:], message)
+                self.assertEqual(b.screen()[1].strip(), message)
+                self.assertEqual(page[5][21:], '' if corrupt or status else 'Select boot image')
+                self.assertEqual(b.hard_queries, 1)
+                self.assertEqual(b.requests, [(5, 0)])
+                self.assertEqual(b.hard_requests, [])
+
+    def test_setup_retries_failed_hard_disk_query(self):
+        b = CardBoard(hard=pattern(340), geometry=(4, 17), saved=[EMPTY, B])
+        b.corrupt = 9                  # A and B reply correctly, C has a bad CRC
+        b.navigate([0x13, 6, 6], cycles=900000)
+        self.assertIn('► Drive C', b.tft()[6])
+        self.assertEqual(b.tft()[2][21:], 'Smart IO not ready')
+        self.assertEqual(b.hard_queries, 2)
+        b.corrupt = 0
+        b.navigate([13])
+        self.assertEqual(b.tft()[0], ' DRIVE C')
+        self.assertEqual(b.tft()[3][21:], 'C.IMG')
+        self.assertEqual(b.hard_queries, 3)
 
     def test_menu_without_hard_disk_images(self):
         b = CardBoard(saved=[A, B])

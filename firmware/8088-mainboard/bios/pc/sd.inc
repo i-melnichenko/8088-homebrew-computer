@@ -494,7 +494,7 @@ sd_publish:
     clc
     ret
 
-; ES=bank. Read the parameters of hard disk C. HD_MODE=0 without one.
+; ES=bank. CF=1 with AL=status on error. Only CF=0 and HD_MODE=0 mean empty.
 ; Clobbers AX/BX/CX/DX/SI/DI.
 hd_query:
     xor bx, bx

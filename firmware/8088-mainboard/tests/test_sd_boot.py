@@ -21,6 +21,7 @@ class CardBoard(VideoBoard):
         self.geometry = geometry
         self.hard_requests = []      # sectors of C, the parameters are counted apart
         self.hard_queries = 0
+        self.hard_error = 0
         self.clock = clock
         self.clock_reads = 0
         self.clock_pending = clock_pending
@@ -193,6 +194,9 @@ class CardBoard(VideoBoard):
                 elif op == 9:
                     assert self.arg == 0
                     self.hard_queries += 1
+                    if self.hard_error:
+                        self.previous, self.reply, self.stale = self.reply, 0x50 | self.hard_error, 1
+                        return
                     data = self.hard_parameters()
                 elif self.op == 1:
                     assert self.arg < 2

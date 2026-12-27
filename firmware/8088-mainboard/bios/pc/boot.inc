@@ -83,7 +83,7 @@ pc_warm_start:
     mov [es:SMART_RECORD], al
     call smart_irq_reset
     call api_console_reset
-    call runtime_resume              ; restore PIC and PIT before reading A:0
+    call runtime_resume              ; restore PIC and PIT before disk boot
     jmp pc_boot
 
 pc_boot_interrupt:
@@ -98,6 +98,7 @@ pc_boot_interrupt:
 ; The entire used half-bank, including the current monitor stack, is copied.
 pc_boot:
     cli
+    cld
     xor ax, ax
     mov ds, ax
     mov ax, [0413h]
@@ -137,11 +138,13 @@ pc_boot:
     call sd_invalidate
 .disk_ready:
     mov word [es:PC_CHANGED], 0    ; the OS has not seen any disk yet
-    call hd_present
+    ; A guest can eject A. With no boot drive, return to POST for Setup
+    ; before enabling interrupts or requesting sector zero.
+    call pc_boot_source
     mov cl, al
     RUNTIME_LEAVE
-    xor dl, dl
-    call pc_geometry
+    jc ram_detect
+    call pc_geometry               ; DL=0 for the diskette table, even on C
     add di, PC_DPT
     xor ax, ax
     mov ds, ax
@@ -156,12 +159,10 @@ pc_boot:
     mov ds, ax
     call runtime_api_enable
     ; Publish the first disk request before pumping frames for video.
-    call pc_boot_source
     xor ax, ax
     call pc_read_sector
     jc .failed
-    call video_boot
-    call pc_lcd_status
+    push es
     push ds
     LOAD_BANK ax
     mov ds, ax
@@ -173,7 +174,11 @@ pc_boot:
     rep movsw
     pop ds
     cmp word [es:7DFEh], 0AA55h
+    pop es
     jne .failed
+    push dx                         ; hand off the drive we actually read
+    call video_boot
+    call pc_lcd_status
     ; PC_SECTOR is free now. Allow a short grace period for DHCP/SNTP
     ; only when the module explicitly reports a pending synchronization.
     RUNTIME_ENTER
@@ -192,6 +197,7 @@ pc_boot:
 .ready:
     RUNTIME_LEAVE
     cli
+    pop dx
     xor ax, ax
     mov ds, ax
     mov es, ax
@@ -199,7 +205,7 @@ pc_boot:
     mov [2*4+2], cs
     mov ss, ax
     mov sp, 7C00h
-    call pc_boot_source
+    test dx, dx
     jz .jump
     mov dx, 80h
 .jump:
@@ -210,8 +216,18 @@ pc_boot:
     mov ds, ax
     LOAD_STATE ax
     mov es, ax
+    ; A failed read can leave a stale screen and no live video session.
+    call video_boot
+    call pc_lcd_boot_error
     mov si, pc_boot_error
-    call pc_print_rom
+.print:
+    lodsb
+    test al, al
+    jz .failure_wait
+    push ds
+    call pc_put                     ; display, UART and text page, returns DS=0
+    pop ds
+    jmp short .print
 .failure_wait:
     call runtime_pump
     call smart_keyboard_step
@@ -220,19 +236,27 @@ pc_boot:
     je .failure_wait
     jmp pc_warm_restart              ; no interrupt frame at this idle point
 
-; -> DX=upper address word of the boot drive and ZF: A, or C while A is empty.
+; ES=bank -> AL=hard disk count, CF=1 if no boot drive is available.
+; DX=0 for A or no drive, SD_C_TAG for C. Only an empty A permits C.
 pc_boot_source:
+    call hd_present
     xor dx, dx
-    RUNTIME_ENTER
     cmp byte [es:PC_SD], 0
     je .done
+    cmp byte [es:SD_DRIVES], SD_MISSING
+    jae .none
     cmp byte [es:SD_DRIVES], 0
     jne .done
+    test al, al
+    jz .none
     mov dh, SD_C_TAG >> 8
 .done:
-    RUNTIME_LEAVE
-    test dx, dx
+    clc
     ret
+.none:
+    stc
+    ret
+
 pc_boot_error: db 13, 10, 'BOOT FAILED - check disk image', 13, 10
                db 'Ctrl+Alt+Del to retry', 13, 10, 0
 

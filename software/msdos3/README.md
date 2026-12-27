@@ -156,7 +156,9 @@ clock and updates the module. Without arguments it opens a menu. A failed comman
 
 - Close files on a disk before you change it. A BAT file must not be on the disk it changes.
 - Only BIOS Setup can select, protect or eject the image in [drive C](#hard-disk-c).
-- The computer also starts from the disk you leave in A.
+- **Ctrl+Alt+Del** boots the disk you leave in A. After `SMARTIO A /E` it boots
+  from C. If C is empty or its image is missing, the BIOS returns to POST.
+  Press **F2** or **Del** to select a disk in BIOS Setup.
 - Keep `COMMAND.COM` on every disk you put in A if DOS started from A. DOS reads it again
   after large programs. Without it only a restart helps.
 - Select names with a space in the menu.

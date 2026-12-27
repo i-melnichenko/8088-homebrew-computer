@@ -241,12 +241,12 @@ boot_step:
     ; scanning the catalog.
     RUNTIME_ENTER
     call sd_publish
+    mov al, 0                        ; malformed A/B records have no module status
     jc .published
     call hd_query
-    clc
 .published:
     RUNTIME_LEAVE
-    jc .protocol
+    jc boot_error
     mov byte [es:SD_KNOWN], SD_VALID
     mov al, PAGE_MENU
     cmp byte [es:SD_JOB], JOB_DRIVES

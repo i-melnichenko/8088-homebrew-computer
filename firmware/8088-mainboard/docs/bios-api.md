@@ -78,25 +78,32 @@ and BIOS timeouts follow it.
 
 ## Warm boot
 
-After disk boot, **Ctrl+Alt+Del** reloads sector zero of the boot drive without the
-RAM test or setup prompt. The microSD selections, access modes, the UART disk
-session and the BIOS ticks survive. A synchronized RTC refreshes the ticks at
-boot. The BIOS rebuilds the interrupt vectors,
-clears the keyboard queue and resets the PIC, PIT and text display. Unsaved
-work is lost.
+With a boot drive available, **Ctrl+Alt+Del** reloads sector zero without the
+RAM test or setup prompt. The microSD selections, access modes, UART disk
+session and BIOS ticks survive. A synchronized RTC refreshes the ticks at
+boot. The BIOS rebuilds the interrupt vectors, clears the keyboard queue
+and resets the PIC, PIT and text display. INT 19h reloads the boot sector
+without rebuilding the interrupt vectors. Unsaved work is lost.
+
+On microSD, **Ctrl+Alt+Del** and INT 19h use the current image in A. Only an
+empty A allows booting from C. If both drives are empty or Smart IO reports
+the selected image missing, the BIOS returns to POST. Press **F2** or **Del**
+to select an image in BIOS Setup.
 
 The BIOS must poll the keyboard or the framed UART to receive the request.
 INT 16h/AH=01h and 11h keep polling Smart IO even when the program leaves a
 key unread or the keyboard queue is full. The BIOS finishes the current call,
-including any disk transfer, or restarts while waiting in INT 16h. At
-`BOOT FAILED`, **Ctrl+Alt+Del** tries again. A program that never returns
-to these services can still require the physical Reset button.
+including any disk transfer, or restarts while waiting in INT 16h. A program that
+never returns to these services can still require the physical Reset button.
+
+If the BIOS cannot read sector zero or its signature is invalid during a warm
+boot, it shows `BOOT FAILED` on the display, over UART and on the optional LCD.
+Press **Ctrl+Alt+Del** to retry.
 
 Software can set the [BIOS warm boot flag](https://stanislavs.org/helppc/bios_data_area.html)
 by writing 1234h to 0040:0072 and then jump to FFFF:0000. The ROM checks
 for a relocated BIOS with a mounted boot drive and consumes the flag. Without
-a valid session the reset vector runs POST. INT 19h still reloads the boot drive
-without rebuilding the interrupt vectors.
+a valid session the reset vector runs POST.
 
 ## INT 10h — text console
 

@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from test_drives import CardBoard, floppy, fw, pc
-from test_smart_keyboard import KeyboardIRQ, key_record, modifiers
+from test_smart_keyboard import KeyboardIRQ, key_record, modifiers, module_page
 
 
 class WarmBootTest(unittest.TestCase):
@@ -73,16 +73,33 @@ class WarmBootTest(unittest.TestCase):
             jmp fail
         rebooted:
         ''')
-        b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (0, b'')])
-        b.keys.append(13)
-        b.run_until(b'?', 10)
-        b.corrupt = 11
-        b.keys.append(13)
-        b.run_until(b'BOOT FAILED', 12)
-        b.corrupt = 0
-        b.keys.extend(b'x' + key_record(0x53ff))
-        b.run_until(b'~', 15)
-        self.assertEqual(b.requests.count((11, 0)), 3)
+        for failure in ('read', 'signature'):
+            with self.subTest(failure=failure):
+                b = CardBoard(image=image, saved=[(1, b'OLD.IMG'), (0, b'')])
+                b.keys.append(13)
+                b.run_until(b'?', 10)
+                if failure == 'read':
+                    b.corrupt = 11
+                    b.keys.extend(key_record(0x53ff))  # warm reset drops the video session
+                else:
+                    b.image[510:512] = b'XX'
+                    b.keys.append(13)                  # INT 19h from a live session
+                b.run_until(b'Ctrl+Alt+Del to retry\r\n', 12)
+                message = b'BOOT FAILED - check disk image'
+                retry = b'Ctrl+Alt+Del to retry'
+                self.assertEqual(b.tx, b'?\r\n' + message + b'\r\n' + retry + b'\r\n')
+                page = module_page(b.words, 80)[::2]
+                self.assertEqual(page.strip(), message.ljust(80) + retry)
+                self.assertIn(b'BOOT FAILED', b.lcd)
+                self.assertIn(b'Ctrl+Alt+Del', b.lcd)
+
+                b.corrupt = 0
+                b.image[510:512] = image[510:512]
+                b.keys.extend(b'x' + key_record(0x53ff))
+                b.run_until(b'~', 15)
+                self.assertEqual(b.requests.count((11, 0)), 3)
+                self.assertEqual(module_page(b.words, 80)[::2].strip(), b'~')
+                self.assertNotIn(b'BOOT FAILED', b.lcd)
 
     def test_warm_boot_takes_the_new_disk_in_a(self):
         class Swap(CardBoard):

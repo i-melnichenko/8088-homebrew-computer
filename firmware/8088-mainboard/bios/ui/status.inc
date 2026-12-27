@@ -237,6 +237,22 @@ lcd_status_step:
     ret
 
 lcd_row_commands: db LCD_LINE1, LCD_LINE2, LCD_LINE3, LCD_LINE4
+
+; DS=ROM. Each row is shorter than 20 cells so lcd_write_line consumes
+; its terminator and leaves SI at the next row. Clobbers AX/BX/CX/SI.
+pc_lcd_boot_error:
+    mov si, .message
+    xor bx, bx
+.row:
+    mov al, [lcd_row_commands + bx]
+    call lcd_write_line
+    inc bx
+    cmp bl, BIOS_LCD_ROWS
+    jb .row
+    ret
+.message: db 'BOOT FAILED',0,'Check disk image',0
+          db 'To retry, press',0,'Ctrl+Alt+Del',0
+
 ; LCD remains a board status display while the OS owns the UART console.
 pc_lcd_status:
     push ax
@@ -251,53 +267,54 @@ pc_lcd_status:
     call video_description
 .console:
     call lcd_write_line
-    mov si, pc_lcd_disk_readonly
     RUNTIME_ENTER
+    call pc_boot_source
+    jc .unavailable
     cmp byte [es:PC_SD], 0
     je .uart_disk
-    call pc_boot_source
+    ; Keep the image name in ES:DX while printing the access mode.
+    test dx, dx
     jnz .hard_disk
+    mov dx, SD_DRIVES + 1
     mov si, pc_lcd_sd
     cmp byte [es:SD_DRIVES], SD_RW
-    jne .sd_mode
+    jne .disk
     mov si, pc_lcd_sd_writable
-    jmp short .sd_mode
+    jmp short .disk
 .hard_disk:
+    mov dx, HD_MODE + 1
     mov si, pc_lcd_hd
     cmp byte [es:HD_MODE], SD_RW
-    jne .sd_mode
+    jne .disk
     mov si, pc_lcd_hd_writable
-.sd_mode:
-    RUNTIME_LEAVE
+    jmp short .disk
+.unavailable:
+    mov si, sd_image
+    mov al, [es:SD_DRIVES]
+    or al, [es:HD_MODE]
+    jnz .disk
+    mov si, sd_no_disk
     jmp short .disk
 .uart_disk:
+    mov si, pc_lcd_disk_readonly
     cmp byte [es:PC_WRITABLE], 1
-    RUNTIME_LEAVE
     jne .disk
     mov si, pc_lcd_disk_writable
 .disk:
     mov al, LCD_LINE3
     call lcd_write_line
     mov al, LCD_LINE4
-    RUNTIME_ENTER
-    cmp byte [es:PC_SD], 1
-    RUNTIME_LEAVE
-    je .filename
-    mov si, pc_lcd_blank
-    call lcd_write_line
-    jmp short .done
-.filename:
-    call pc_boot_source
-    mov si, SD_DRIVES + 1
-    jz .image
-    mov si, HD_MODE + 1
-.image:
     push ds
-    LOAD_BANK dx
-    mov ds, dx
+    mov si, pc_lcd_blank
+    test dx, dx
+    jz .filename
+    mov si, dx
+    push es
+    pop ds
+.filename:
     call lcd_write_line
     pop ds
-.done:
+    RUNTIME_LEAVE
     pop si
     pop ax
     ret

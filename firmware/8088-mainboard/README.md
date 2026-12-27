@@ -58,6 +58,10 @@ The BIOS starts the microSD image in A. Only an empty A lets it start
 [hard disk C](../smart-io-module/README.md#hard-disk-c). A missing or invalid image
 opens Setup on the affected drive. B and UART are never fallback targets.
 
+At boot, `No disk inserted` means both A and C are empty. If the drive query
+times out or the reply fails its CRC check, Setup shows `Smart IO not ready`.
+Select a drive and press **Enter** to read the drive settings again.
+
 ## BIOS Setup
 
 Up and Down select an item. The bottom row shows what Enter and Esc do.
