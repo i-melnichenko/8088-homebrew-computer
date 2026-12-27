@@ -1,0 +1,64 @@
+name: Release Smart I/O firmware
+
+on:
+  push:
+    tags: ['smart-io-fw-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: firmware/smart-io-module
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Validate firmware tag
+        run: |
+          if [[ ! $GITHUB_REF_NAME =~ ^smart-io-fw-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected smart-io-fw-vX.Y.Z"
+            exit 1
+          fi
+
+      - name: Run host tests
+        run: |
+          for source in tests/*.cpp; do
+            echo "Testing $source"
+            g++ -std=c++17 "$source" -o "$RUNNER_TEMP/smart-io-test"
+            "$RUNNER_TEMP/smart-io-test"
+          done
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
+      # The build generates a private OTA identity. Keep it on this runner.
+      - name: Check ESP32-S3 build
+        run: |
+          python -m pip install platformio==6.2.0
+          pio run -e n16r8
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Smart I/O Firmware ${GITHUB_REF_NAME#smart-io-fw-}" --notes-file - <<EOF
+          Build the ESP32-S3 firmware from this tag using the [Smart I/O firmware guide]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/firmware/smart-io-module/README.md).
+
+          Each build uses a private OTA identity. Keep your .ota directory for future updates.
+          The version identifies the source release and is not embedded in the firmware.
+          EOF

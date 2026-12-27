@@ -24,6 +24,18 @@ Program the first `build/bios.bin` into the EEPROM with an external programmer,
 later ones with [boardctl](tools/boardctl/README.md#eeprom-update). With a Smart IO
 module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without a host.
 
+## Firmware releases
+
+Push a new tag on a commit containing the release workflows. GitHub Actions
+publishes a [release](https://github.com/i-melnichenko/8088-homebrew-computer/releases)
+after the corresponding build and tests pass. Use three decimal components
+without leading zeros. Firmware and PCB revisions are independent.
+
+| Example tag | Release |
+| --- | --- |
+| `bios-v1.0.0` | 32 KiB EEPROM image `8088-bios-v1.0.0.bin` and `SHA256SUMS`. The BIOS displays `1.0.0` (maximum 9 characters). |
+| `smart-io-fw-v1.0.0` | Source only. [Build locally](firmware/smart-io-module/README.md#flash-over-usb) with your own OTA identity. The firmware does not embed the tag. |
+
 ## Documentation
 
 | Topic | Document |

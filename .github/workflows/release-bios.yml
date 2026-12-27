@@ -1,0 +1,71 @@
+name: Release BIOS
+
+on:
+  push:
+    tags: ['bios-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate BIOS version
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#bios-v}
+          if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || ${#version} -gt 9 ]]; then
+            echo "::error::Expected bios-vX.Y.Z with at most 9 characters after the prefix"
+            exit 1
+          fi
+          echo "BIOS_VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build and test the versioned ROM in the emulator
+        working-directory: firmware/8088-mainboard
+        env:
+          EMULATOR_IMAGE: bios-release
+        run: |
+          make test BIOS_VERSION="$BIOS_VERSION"
+          image="8088-$GITHUB_REF_NAME.bin"
+          docker run --rm "$EMULATOR_IMAGE" cat build/bios.bin > "$image"
+          test "$(wc -c < "$image")" -eq 32768
+          grep -aFq "8088 BIOS $BIOS_VERSION" "$image"
+          sha256sum "$image" > SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bios
+          path: |
+            firmware/8088-mainboard/8088-${{ github.ref_name }}.bin
+            firmware/8088-mainboard/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bios
+
+      - name: Publish BIOS image and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "8088-$GITHUB_REF_NAME.bin" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "8088 BIOS ${GITHUB_REF_NAME#bios-}" --notes-file - <<EOF
+          This 32 KiB ROM image targets the 28C256 EEPROM on the 8088 Mainboard Rev. 2.0.
+          Verify the download with \`sha256sum --check SHA256SUMS\` before programming.
+
+          [BIOS guide]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/firmware/8088-mainboard/README.md) · [EEPROM update]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/tools/boardctl/README.md#eeprom-update)
+          EOF
