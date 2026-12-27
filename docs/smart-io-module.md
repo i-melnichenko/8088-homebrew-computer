@@ -197,10 +197,12 @@ Wait for each tagged reply before advancing.
 | 7, 8, 9 | Write protected, write failure, CRC mismatch |
 | A, B, C | Image used by the other drive, settings failure, empty drive |
 | D, E | Clock synchronization pending, clock unavailable |
-| F | [New image](#new-images) unfinished, repeat the command |
+| F | [Image command](#new-images) unfinished, repeat it |
 
-**List (11)** with argument 000 returns the floppy images, with 001 the hard disks: a count
-byte and 16 NUL-padded ASCII names of 17 bytes.
+**List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes. The last digit
+of the argument is 0 for floppy images or 1 for hard disks, the upper two are the page:
+000 returns the first 16 floppies, 010 the next 16. A page with fewer names is the last
+one, an empty page returns status 3. The module looks at the first 512 files on the card.
 
 **Drives (15)** with argument 000 queries A and B. Otherwise the upper digit selects A (0),
 B (1) or C (2) and the low byte is the action:
@@ -208,7 +210,7 @@ B (1) or C (2) and the low byte is the action:
 | Low byte | Action |
 | --- | --- |
 | 00 | Query C with argument 200 |
-| 10–1F | Select image by zero-based index in the most recent list |
+| 10–1F | Select image by zero-based index in the most recent page of the list |
 | 20 | Set read-only |
 | 30 | Set read/write |
 | 40 | Eject |
@@ -273,7 +275,7 @@ nor a video session. Sizes and states are decimal, strings are NUL-padded.
 | OUT after F6h | Direction | Payload before CRC |
 | --- | --- | --- |
 | 1Ch | Read | 64 bytes. State, SSID[33], IPv4 text[16], signal text[14] |
-| 1Dh | Write | 98 bytes. Action, SSID[33], password[64], or a [new image](#new-images) |
+| 1Dh | Write | 98 bytes. Action, SSID[33], password[64], or an [image command](#new-images) |
 | 1Eh | Read | 409 bytes. Count followed by 12 records of SSID[33] and a locked flag (0 or 1) |
 | 1Fh | Read | 12 bytes. UTC time, date and BIOS ticks at the same instant |
 
@@ -322,6 +324,26 @@ Command 1Dh with action 7 creates a blank image on the card:
   than 128 fragments, 6 wrong size, name or order.
 - A floppy is erased as a whole. On the hard disk only the partition table, boot sector,
   FATs and root directory are written, free sectors keep what the card held.
+
+### Delete and rename
+
+Command 1Dh with action 8 deletes an image, with action 9 renames it:
+
+| Offset | Content |
+| --- | --- |
+| 0 | 8 or 9 |
+| 1 | Zero, 5 bytes |
+| 6 | Name[17] |
+| 23 | New name[17], zero for action 8 |
+| 40 | Zero, 58 bytes |
+
+- The name does not have to be in the last list. After a success read the list again
+  before you select an image.
+- A hard disk is shortened from its end, each request works for about two seconds. Status F
+  asks for the same command again. An interrupted one leaves a shorter file with the same
+  name, delete it again.
+- **Errors:** D drive A, B or C holds the image, 4 no such image, 7 the file to delete has
+  the read-only attribute, A the new name is taken, 6 invalid name.
 
 ## Bill of materials
 

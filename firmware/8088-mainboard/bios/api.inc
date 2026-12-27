@@ -698,7 +698,7 @@ api_smart:
     je api_error                     ; INT 13h has the size of C
     cmp al, SD_CONFIG
     je .drives
-    and bx, 1                        ; floppy or hard disk images
+    and bh, 0Fh                      ; kind and page, above them is the tag of B
     cmp al, SD_LIST
     je .start
     mov bx, NET_MARKER

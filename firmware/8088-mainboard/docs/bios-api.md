@@ -451,21 +451,21 @@ access port C0h themselves.
 
 | AL | Buffer at ES:DI | Operation |
 | --- | --- | --- |
-| 01h | Read 273 bytes | Image count and 16 names of 17 bytes. BX=0 for floppies, 1 for hard disks |
+| 01h | Read 273 bytes | Image count and 16 names of 17 bytes. BX=0 for floppies, 1 for hard disks, plus 16 for every page after the first. An empty page returns AH=03h |
 | 05h | Read 36 bytes | BX=0000h queries A and B. BX=0200h queries C. Other values change A or B |
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
-| 0Dh | Write 98 bytes | Wi-Fi, OTA or new image command |
+| 0Dh | Write 98 bytes | Wi-Fi, OTA or image command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
 | 0Fh | Read 12 bytes | UTC time, date and ticks from one sample. Leaves BIOS ticks unchanged |
 
-- For **AL=05h**, set BH=0 for A or 1 for B. BL=10h..1Fh selects an image from the last
-  list, 20h sets read-only, 30h sets read/write and 40h ejects. Flush buffers and close
+- For **AL=05h**, set BH=0 for A or 1 for B. BL=10h..1Fh selects an image from the page
+  read last, 20h sets read-only, 30h sets read/write and 40h ejects. Flush buffers and close
   files on the disk first. The reply contains the mode and name of A, then B.
   BX=0200h returns the current C record twice to keep the 36-byte buffer layout.
   Requests to change C return CF=1 and AH=86h.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
   [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols and
-  [new images](../../../docs/smart-io-module.md#new-images). Erase the password in your
+  [image commands](../../../docs/smart-io-module.md#new-images). Erase the password in your
   buffer after the call.
 - **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Fh, 80h for
   no valid answer or 86h for an invalid call. After 80h read the state again, the change

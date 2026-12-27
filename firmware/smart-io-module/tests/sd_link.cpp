@@ -75,7 +75,7 @@ Result hardDiskParameters(uint8_t *dst) {
 static unsigned imageRequests;
 static ImageCommand lastImage;
 static Result imageResult;
-Result createImage(const ImageCommand &command) {
+Result imageRequest(const ImageCommand &command) {
     ++imageRequests;
     lastImage = command;
     return imageResult;
@@ -122,6 +122,9 @@ int main() {
     assert(start(List, listHardDisks) == 0x50 && operation == List && argument == 1);
     receive(listSize);
     assert(!link.active() && requests == 2);
+    assert(start(List, 3 << listPage | listHardDisks) == 0x50 && argument == 0x31);
+    receive(listSize);
+    requests = 2;
 
     // Sectors are packed. send() repeats every request before latching.
     // Include the short group containing byte 511 and the two CRC bytes.
@@ -346,7 +349,7 @@ int main() {
 
     // A new image has its own record in the same request. Every status reaches
     // the host with bit 7 set.
-    ImageCommand image = {newImage, 32, {0, 0, 4}, "C.IMG", {}};
+    ImageCommand image = {newImage, 32, {0, 0, 4}, "C.IMG", {}, {}};
     memcpy(&command, &image, sizeof command);
     assert(action(1) == (0xd0 | BadCRC) && !imageRequests);
     for (Result result : {Ok, NameTaken, Unfinished}) {
@@ -355,6 +358,16 @@ int main() {
         assert(!memcmp(&lastImage, &image, sizeof image));
     }
     assert(imageRequests == 3 && submitted == 2);
+    image = {renameImage, 0, {}, "OLD.IMG", "NEW.IMG", {}};
+    for (uint8_t code : {deleteImage, renameImage}) {
+        image.action = code;
+        memcpy(&command, &image, sizeof command);
+        imageResult = InDrive;
+        assert(action(0) == (0xd0 | InDrive) && !memcmp(&lastImage, &image, sizeof image));
+        assert(!strcmp(lastImage.target, "NEW.IMG"));
+    }
+    command.action = renameImage + 1;
+    assert(action(0) == (0xd0 | Invalid) && imageRequests == 5 && submitted == 2);
 
     // The updater accepts only a status read. Freeze its snapshot for
     // the whole response even if the HTTP upload starts mid-transfer.

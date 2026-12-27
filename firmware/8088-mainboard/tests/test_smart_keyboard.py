@@ -502,6 +502,7 @@ class VideoBoard(SmartBoard):
         attr = 7
         colors = bytearray([attr] * 1000)
         x = y = 0
+        corner = 0, 0
         # A partial page stays off the panel until the BIOS presents it.
         end = len(self.words)
         for i in range(end-1, -1, -1):
@@ -523,6 +524,18 @@ class VideoBoard(SmartBoard):
                 elif value == 0x4b:     # fill text cells in the current color
                     cells[:] = b' ' * 1000
                     colors[:] = bytes([attr]) * 1000
+                elif value == 0x5a:
+                    corner = x, y
+                elif value >= 0xc0:     # scroll a window, 0 clears it
+                    window = [(row*40 + corner[0], row*40 + x + 1) for row in range(corner[1], y + 1)]
+                    move = value & 31
+                    for page, blank in ((cells, 32), (colors, attr)):
+                        rows = [page[a:b] for a, b in window]
+                        new = [bytes([blank]) * (x + 1 - corner[0])] * (move or len(rows))
+                        kept = rows[:-move] if value >= 0xe0 else rows[move:]
+                        rows = (new if not move else new + kept if value >= 0xe0 else kept + new)
+                        for (a, b), row in zip(window, rows):
+                            page[a:b] = row
             elif op == 10:
                 attr = value
             elif op == 12:
@@ -530,8 +543,8 @@ class VideoBoard(SmartBoard):
                 colors[y*40+x] = attr
                 x += 1
         self.colors = colors
-        # Python leaves the CP437 pointer at 10h as a control character.
-        page = cells.decode('cp437').replace('\x10', '►')
+        # Python leaves the CP437 pointers as control characters.
+        page = cells.decode('cp437').translate({0x10: '►', 0x1e: '▲', 0x1f: '▼'})
         return [page[i:i+40].rstrip() for i in range(0,1000,40)]
 
 

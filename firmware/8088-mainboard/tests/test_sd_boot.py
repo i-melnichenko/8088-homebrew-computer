@@ -37,6 +37,7 @@ class CardBoard(VideoBoard):
         self.stream = b''
         self.error = self.corrupt = 0
         self.names = [b'OLD.IMG', b'TEST.IMG', b'ABC.IMG', b'HOME8088.IMG']
+        self.listed = []             # the last list, a selection is its index
         super().__init__(pic=True, pit='running', irq_delivery='working', **options)
 
     def configure(self):
@@ -45,7 +46,7 @@ class CardBoard(VideoBoard):
             return self.configure_hard(action)
         mode, name = self.saved[drive]
         if action & 0xf0 == 0x10:
-            candidate = self.names[action & 15]
+            candidate = self.listed[action & 15]
             if candidate == self.saved[drive^1][1]:
                 return 10, None
             if name != candidate:
@@ -66,7 +67,7 @@ class CardBoard(VideoBoard):
     def configure_hard(self, action):
         mode, name = self.hard_mode, self.hard_name
         if action & 0xf0 == 0x10:
-            choice = list(self.hard_disks)[action & 15]
+            choice = self.listed[action & 15]
             mode, name = mode if name == choice else 2, choice
         elif action in (0x20, 0x30):
             mode = (action >> 4) - 1
@@ -199,8 +200,10 @@ class CardBoard(VideoBoard):
                         return
                     data = self.hard_parameters()
                 elif self.op == 1:
-                    assert self.arg < 2
-                    names = list(self.hard_disks) if self.arg else self.names
+                    page, kind = divmod(self.arg, 16)
+                    assert kind < 2
+                    names = list(self.hard_disks) if kind else self.names
+                    names = self.listed = names[16*page:16*page+16]
                     if not names:
                         self.previous, self.reply, self.stale = self.reply, 0x53, 1
                         return

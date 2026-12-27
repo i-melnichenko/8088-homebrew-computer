@@ -114,6 +114,10 @@ class WarmBootTest(unittest.TestCase):
 
         b = Swap(image=floppy("""
             mov di, 1000h
+            mov ax, 0b01h            ; a selection is an index in this list
+            xor bx, bx
+            int 60h
+            jc fail
             mov ax, 0b05h
             mov bx, 0012h
             int 60h

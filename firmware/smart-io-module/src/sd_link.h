@@ -11,34 +11,36 @@ constexpr unsigned listSize = 1 + maxImages * nameSize;
 enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid,
                         Protected, WriteError, BadCRC, InUse, SaveError, NoDisk,
                         ClockPending, NoClock,
-                        // For a new image.
+                        // For an image command.
                         NameTaken = InUse, CardFull = SaveError, Fragmented = NoDisk,
-                        Unfinished = 15 };
+                        InDrive = ClockPending, Unfinished = 15 };
 enum Operation : uint8_t { Check = 0, List = 1, Write = 4, Configure = 5,
                            WriteB = 7, ReadB = 8, HardDisk = 9, Read = 11,
                            NetStatus = 12, NetCommand = 13, NetCatalog = 14, Clock = 15 };
 constexpr unsigned configSize = 2 * (1 + nameSize);
 constexpr uint16_t listHardDisks = 1, configureC = 0x200; // arguments of List and Configure
+constexpr unsigned listPage = 4; // a page of maxImages names above this bit of a List argument
 constexpr uint16_t driveBTag = 0x1000; // part of the write CRC, outside the 12-bit LBA
 // An argument has three digits. The address of a sector on C has seven, the
 // drive number 2 and a 24-bit LBA.
 constexpr unsigned shortArgument = 3, longArgument = 7;
 constexpr uint32_t driveC = 0x2000000, lbaMask = 0xffffff;
 
-// A network command with this action works on a new image. It takes the file
-// to a level: 0 removes it, 32 is the full size, 33 gives it its name.
+// A network command with one of these actions works on an image. A new one is
+// taken to a level: 0 removes it, 32 is the full size, 33 gives it its name.
+// Only a new image has a level and a size, only Rename has a target.
 // Unfinished asks for the same command again.
-constexpr uint8_t newImage = 7, fullLevel = 32;
+constexpr uint8_t newImage = 7, deleteImage = 8, renameImage = 9, fullLevel = 32;
 struct ImageCommand {
     uint8_t action, level;
     uint8_t kb[4];
-    char name[nameSize];
-    uint8_t reserved[sizeof(network::Command) - 6 - nameSize];
+    char name[nameSize], target[nameSize];
+    uint8_t reserved[sizeof(network::Command) - 6 - 2 * nameSize];
 };
 static_assert(sizeof(ImageCommand) == sizeof(network::Command), "both share one request");
 
 void begin();
-Result createImage(const ImageCommand &command);
+Result imageRequest(const ImageCommand &command);
 Result request(uint8_t op, uint16_t arg, uint8_t *buffer);
 Result hardDisk(uint8_t op, uint32_t lba, uint8_t *buffer);
 Result hardDiskParameters(uint8_t *buffer);
@@ -97,10 +99,10 @@ class Link {
     Result commit() {
         if (digits == longArgument) return hardDisk(op, arg & lbaMask, bytes);
         if (op != NetCommand) return request(op, arg, bytes);
-        if (bytes[0] == newImage) {
+        if (bytes[0] >= newImage && bytes[0] <= renameImage) {
             ImageCommand image;
             memcpy(&image, bytes, sizeof image);
-            return createImage(image);
+            return imageRequest(image);
         }
         network::Command command;
         memcpy(&command, bytes, sizeof command);

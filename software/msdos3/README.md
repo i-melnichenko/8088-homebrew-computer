@@ -73,8 +73,8 @@ through and return to `C:\`.
 
 You can also install plain DOS on a new image from the [system floppy](#system-floppy).
 
-1. Boot DOS from A. Enter `SMARTIO NEW DOS.IMG 32` or choose **New image** in the
-   `SMARTIO` menu. The image is partitioned and formatted.
+1. Boot DOS from A. Enter `SMARTIO NEW DOS.IMG 32` or press **F2** under
+   **Images** in the `SMARTIO` menu. The image is partitioned and formatted.
 2. Run `REBOOT` and press **F2** or **Del** during POST. Select `DOS.IMG` for **Drive C**
    and leave the floppy in A.
 3. Choose **Exit & restart → Restart** and press Enter at POST. DOS starts from A again.
@@ -126,10 +126,11 @@ to save.
 
 ## Smart IO utility
 
-`SMARTIO` changes the disks in A and B, creates disk images, sets up Wi-Fi, sets the DOS
-clock and updates the module. Without arguments it opens a menu. A failed command sets ERRORLEVEL 1.
+`SMARTIO` changes the disks in A and B, creates, renames and deletes images on the card, sets up
+Wi-Fi, sets the DOS clock and updates the module. Without arguments it opens a menu. A failed
+command sets ERRORLEVEL 1.
 
-![SMARTIO menu: main page, image list, new image, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
+![SMARTIO menu: main page, images, mount, new image, the delete question, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
 
 | Command | Action |
 | --- | --- |
@@ -140,10 +141,23 @@ clock and updates the module. Without arguments it opens a menu. A failed comman
 | `SMARTIO B /R`, `/W`, `/E` | Read only, read/write, eject. The same for A |
 | `SMARTIO NEW GAMES.IMG 720` | Create a formatted floppy image of 360, 720 or 1440 KB on the card |
 | `SMARTIO NEW WORK.IMG 32` | Create a formatted [hard disk](#hard-disk-c) image of 5 to 256 MB |
+| `SMARTIO REN OLD.IMG NEW.IMG` | Rename an image |
+| `SMARTIO DEL GAMES.IMG` | Delete an image after a question |
 | `SMARTIO WIFI SCAN` | List networks, `key` marks a password |
 | `SMARTIO WIFI JOIN network` | Ask for the password, connect and save |
 | `SMARTIO WIFI ON`, `OFF`, `FORGET` | Connect to the saved network, disconnect, erase it |
 | `SMARTIO OTA` | [Update over Wi-Fi](../../firmware/smart-io-module/README.md#update-over-wi-fi), restarts the computer |
+
+**Images** in the menu lists everything on the card, floppies first. Up, Down, PgUp, PgDn,
+Home and End move through the list, the other keys act on the selected image:
+
+| Key | Action |
+| --- | --- |
+| **Enter** | Put a floppy in A or B, read/write or read only. The same page changes the access of a mounted one |
+| **F1** | Eject it |
+| **F2** | Create an image |
+| **F3** | Rename it |
+| **Del** | Delete it after a question |
 
 - Close files on a disk before you change it. A BAT file must not be on the disk it changes.
 - Only BIOS Setup changes [drive C](#hard-disk-c).
@@ -154,6 +168,10 @@ clock and updates the module. Without arguments it opens a menu. A failed comman
 - Select names with a space in the menu.
 - A new image never replaces a file. Its name has up to 12 characters before `.IMG`.
   Esc in the menu or Ctrl+C stops and removes it.
+- An image in A, B or C cannot be renamed or deleted. Eject it first, C in BIOS Setup.
+- BIOS Setup shows only the first 16 floppies and 16 hard disks on the card. With 16 hard
+  disks `SMARTIO` creates no more of them.
+- Deleting a large hard disk can take a minute.
 
 ### Date and time
 

@@ -119,8 +119,9 @@ BIOS_LCD_ROWS equ 4
     int BIOS_INT_BOARD
 %endmacro
 ; Smart IO records. AL=operation, ES:DI=buffer. BIOS_SMART_IMAGES: BX=0 for floppy
-; images, 1 for hard disks. BIOS_SMART_DRIVES: BH=0 for A or 1 for B, BL=action.
-; BX=0000h queries A and B. BX=0200h queries C. Only Setup can change C.
+; images, 1 for hard disks, plus 16 for every page after the first. BIOS_SMART_DRIVES:
+; BH=0 for A or 1 for B, BL=action. BIOS_SMART_SELECT takes an index in the last page
+; read. BX=0000h queries A and B. BX=0200h queries C. Only Setup can change C.
 ; CF=1 on failure, AH=module status, 80h without an answer, 86h if unsupported.
 BIOS_SMART_IMAGES       equ 1        ; read count and 16 names of 17 bytes
 BIOS_SMART_DRIVES       equ 5        ; two 18-byte records, A and B or C twice

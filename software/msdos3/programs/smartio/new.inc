@@ -4,22 +4,23 @@
 NEW_IMAGE    equ 7                       ; action, as NET_*
 NEW_FULL     equ 32
 NEW_DONE     equ NEW_FULL + 1
-NEW_TAKEN    equ 10                      ; statuses, the next two in new_errors
+NEW_TAKEN    equ 10                      ; statuses, the next three in new_errors
 NEW_MORE     equ 15                      ; send the same level again
 NEW_NAME_MAX equ NAME_SIZE - 1 - 4       ; without .IMG
 FLOPPY_MAX   equ 1440                    ; KB
 HARD_DISK_MAX equ 256                    ; MB, less than any floppy has KB
-IMAGES_MAX   equ 16
-IMAGES_NONE  equ 3
 
 ; Create `name` with `new_size` KB. [new_show]=routine that shows `new_level`
 ; and returns CF=1 to stop. CF=1 on failure, SI=what happened, DI=what to do or 0.
 new_create:
     mov byte [new_level], 0
     call new_drive
-    call drive_images                ; another one could push an image off the list
+    cmp byte [drive], DRIVE_C
+    jne .up
+    mov bx, 1
+    call read_page
     jc .no_list
-    cmp byte [images], IMAGES_MAX
+    cmp byte [catalog], IMAGES_PAGE  ; BIOS Setup shows only one page
     jb .up
     mov si, err_many
     mov di, fix_many
@@ -68,16 +69,17 @@ new_send:
     mov si, new_level                ; the size and the name follow
     mov cx, 1 + 4 + NAME_SIZE
     rep movsb
+; Repeat `command` until the module has finished it. CF=1 and AH=status on failure.
+image_request:
     mov di, command
     mov al, BIOS_SMART_NET_COMMAND
     call request
-    call wipe_command                ; other actions carry no data
     jnc .done
     cmp ah, NEW_MORE
-    je new_send
+    je image_request
     stc
 .done:
-    ret
+    jmp wipe_command                 ; other actions carry no data
 
 ; CF=1 if `new_size` is a floppy.
 new_floppy:
@@ -107,6 +109,31 @@ new_error:
     shl bx, 1
     mov si, [new_errors+bx]
     mov di, [new_errors+bx+2]
+    ret
+
+; Every size here is valid, so a rejected request means the name.
+name_error:
+    cmp si, err_command
+    jne .done
+    mov si, err_name
+    mov di, fix_name
+.done:
+    ret
+
+; The next word -> `name` with .IMG. CF=1 if it is missing or too long.
+; Clobbers AX/BX/CX/DI.
+name_word:
+    call next_word
+    jc .done
+    call new_clear
+    push si
+    mov si, word_text
+    call length
+    mov di, name
+    rep movsb
+    call new_extension
+    pop si
+.done:
     ret
 
 ; Clobbers AX/CX/DI.
@@ -169,16 +196,7 @@ new_percent:
 
 ; NEW name.IMG 360 | 720 | 1440, NEW name.IMG megabytes
 cmd_new:
-    call next_word
-    jc .bad
-    call new_clear
-    push si
-    mov si, word_text
-    call length
-    mov di, name
-    rep movsb
-    call new_extension
-    pop si
+    call name_word
     jc .bad
     call next_word
     jc .bad
@@ -274,15 +292,16 @@ number:
 
 new_errors:
     dw err_taken, fix_taken, err_full, fix_full, err_pieces, fix_pieces
+    dw err_used, fix_eject
 .end:
 err_taken:      db 'Name is taken',0
 fix_taken:      db 'Use another name',0
 err_full:       db 'Card is full',0
-fix_full:       db 'Delete some files',0
+fix_full:       db 'Delete some images',0
 err_pieces:     db 'Card fragmented',0
 fix_pieces:     db 'Use an empty card',0
 err_many:       db 'Too many images',0
-fix_many:       db 'The list holds 16',0
+fix_many:       db 'Delete one of 16',0
 err_name:       db 'Invalid name',0
 fix_name:       db 'Use A-Z and 0-9',0
 new_stopped:    db 'Cancelled',0

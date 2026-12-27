@@ -184,7 +184,7 @@ Result volume() {
 
 // The volume remains mounted while browsing. Re-registering it would
 // invalidate both FatFs file handles, even if the user pressed Esc.
-Result catalog(bool hard, uint8_t *dst) {
+Result catalog(bool hard, unsigned page, uint8_t *dst) {
     count = 0;
     hardNames = hard;
     Result status = volume();
@@ -194,6 +194,7 @@ Result catalog(bool hard, uint8_t *dst) {
     FILINFO info;
     memset(names, 0, sizeof names);
     Result result = Ok;
+    unsigned skip = page * maxImages;
     for (unsigned i=0; i<512 && count < maxImages; ++i) {
         if (millis()-started > 2500 || f_readdir(&dir,&info) != FR_OK) {
             result = ReadError;
@@ -208,7 +209,9 @@ Result catalog(bool hard, uint8_t *dst) {
         bool printable = true;
         for (size_t j=0; j<len; ++j)
             if (name[j] < 32 || name[j] > 126) printable = false;
-        if (printable) memcpy(names[count++], name, len);
+        if (!printable) continue;
+        if (skip) --skip;
+        else memcpy(names[count++], name, len);
     }
     f_closedir(&dir);
     if (result != Ok) { count = 0; return result; }
@@ -424,6 +427,96 @@ Result finishImage(const char *path, const char *unfinished) {
     fresh.opened = false;
     return f_close(&fresh.file) == FR_OK && f_rename(unfinished, path) == FR_OK ? Ok : WriteError;
 }
+
+// Compare long names. FatFs also finds a file by its short alias, under which
+// no drive knows it.
+Result findImage(const char *name, FILINFO &info) {
+    FF_DIR dir;
+    if (f_opendir(&dir, root) != FR_OK) return NoVolume;
+    Result result = ReadError;
+    while (millis() - started < 2500 && f_readdir(&dir, &info) == FR_OK) {
+        if (info.fname[0] && strcasecmp(info.fname, name)) continue;
+        result = !info.fname[0] || (info.fattrib & (AM_DIR|AM_HID|AM_SYS)) ? BadImage : Ok;
+        break;
+    }
+    f_closedir(&dir);
+    started = millis();
+    return result;
+}
+
+// FatFs frees the clusters one by one, too slow for a hard disk in one
+// request. The file gets shorter from its end instead. An interrupted one stays
+// on the card under its name. The chain is followed once: `marks` has the last
+// cluster before each part.
+struct {
+    FIL file;
+    char name[nameSize];
+    bool opened, marked;
+    uint32_t part;        // clusters
+    unsigned count;
+    DWORD marks[256];
+
+    uint64_t end(unsigned i) const { return uint64_t(i + 1) * part * fs.csize * blockSize; }
+} doomed;
+
+Result removeImage(const ImageCommand &c, const char *path) {
+    const uint32_t begun = millis();
+    FIL &file = doomed.file;
+    if (!doomed.opened || strcasecmp(doomed.name, c.name)) {
+        FILINFO info;
+        const Result found = findImage(c.name, info);
+        if (found != Ok) return found;
+        if (info.fattrib & AM_RDO) return Protected;
+        if (f_open(&file, path, FA_READ | FA_WRITE) != FR_OK) return WriteError;
+        doomed.part = max<uint32_t>(32 * 128, info.fsize / (fs.csize * blockSize) / 256 + 1);
+        doomed.count = 0;
+        doomed.marked = false;
+        doomed.opened = true;
+        memcpy(doomed.name, c.name, nameSize);
+    }
+    while (!doomed.marked) {
+        const uint64_t end = doomed.end(doomed.count);
+        doomed.marked = end >= f_size(&file);
+        if (doomed.marked) break;
+        if (millis() - begun >= 2000) return Unfinished;
+        if (!walk(file, end / blockSize)) {
+            doomed.opened = false;
+            return ReadError;
+        }
+        doomed.marks[doomed.count++] = file.clust;
+    }
+    while (doomed.count) {
+        if (millis() - begun >= 2000) return Unfinished;
+        started = millis();
+        --doomed.count;
+        // What f_lseek does, without the way from the start of the file.
+        file.fptr = doomed.end(doomed.count);
+        file.clust = doomed.marks[doomed.count];
+        if (f_truncate(&file) != FR_OK || f_sync(&file) != FR_OK) {
+            doomed.opened = false;
+            return WriteError;
+        }
+    }
+    started = millis();
+    doomed.opened = false;
+    return f_close(&file) == FR_OK && f_unlink(path) == FR_OK ? Ok : WriteError;
+}
+
+Result moveImage(const ImageCommand &c, const char *path) {
+    if (!validName(c.target)) return Invalid;
+    FILINFO info;
+    const Result found = findImage(c.name, info);
+    if (found != Ok) return found;
+    char target[sizeof root + nameSize];
+    snprintf(target, sizeof target, "%s%s", root, c.target);
+    doomed.opened = false; // it knows the old directory entry
+    switch (f_rename(path, target)) {
+    case FR_OK: return Ok;
+    case FR_EXIST: return NameTaken;
+    case FR_INVALID_NAME: return Invalid;
+    default: return WriteError;
+    }
+}
 } // namespace
 
 void begin() {
@@ -449,15 +542,10 @@ Result hardDisk(uint8_t op, uint32_t lba, uint8_t *data) {
     return writeCard(0, data, sector, 1) == RES_OK ? Ok : WriteError;
 }
 
-Result createImage(const ImageCommand &c) {
-    started = millis();
-    Selection name = {ReadWrite, {}};
-    memcpy(name.name, c.name, nameSize);
-    if (!name.valid() || c.level > fullLevel + 1) return Invalid;
-    Result status = volume();
-    if (status != Ok) return status;
-    char path[sizeof root + nameSize], unfinished[sizeof root + sizeof unfinishedName];
-    snprintf(path, sizeof path, "%s%s", root, c.name);
+static Result createImage(const ImageCommand &c, const char *path) {
+    if (c.level > fullLevel + 1) return Invalid;
+    Result status = Ok;
+    char unfinished[sizeof root + sizeof unfinishedName];
     snprintf(unfinished, sizeof unfinished, "%s%s", root, unfinishedName);
     if (!fresh.opened || fresh.kb != tableWord(c.kb) || strcasecmp(fresh.name, c.name)) {
         if (c.level != 1) return c.level ? Invalid : Ok;
@@ -482,9 +570,26 @@ Result createImage(const ImageCommand &c) {
     return status;
 }
 
+Result imageRequest(const ImageCommand &c) {
+    started = millis();
+    if (!validName(c.name)) return Invalid;
+    Result status = volume();
+    if (status != Ok) return status;
+    char path[sizeof root + nameSize];
+    snprintf(path, sizeof path, "%s%s", root, c.name);
+    if (c.action == newImage) return createImage(c, path);
+    if (disks.holds(c.name) || hardDrive.holds(c.name)) return InDrive;
+    status = c.action == deleteImage ? removeImage(c, path) : moveImage(c, path);
+    if (status == Ok) count = 0; // a selection needs a new list
+    return status;
+}
+
 Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
     started = millis();
-    if (op == List && arg <= listHardDisks) return catalog(arg == listHardDisks, dst);
+    if (op == List) {
+        const unsigned kind = arg % (1 << listPage);
+        return kind <= listHardDisks ? catalog(kind == listHardDisks, arg >> listPage, dst) : Invalid;
+    }
     if (op == Configure) return (arg & 0xf00) == configureC ? hardDrive.configure(uint8_t(arg), dst)
                                                            : disks.configure(arg, dst);
     if ((op != Read && op != Write && op != ReadB && op != WriteB) || arg >= sectors) return Invalid;

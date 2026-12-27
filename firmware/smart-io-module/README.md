@@ -56,16 +56,16 @@ programs can show zero.
 ## microSD
 
 1. Copy raw 360 KB, 720 KB or 1.44 MB floppy images to the root of a FAT32 card. Names have up to 16
-   ASCII characters including `.img`, the list shows 16 images.
+   ASCII characters including `.img`, BIOS Setup shows the first 16 images.
 2. Insert the card with power off.
 3. Press **F2** or **Del** during POST and open **Drive A → Select image**.
    For a second disk also open **Drive B**.
    A file can be in only one drive.
 4. Return to the main screen and choose **Exit & restart → Restart**. Press Enter at POST.
 
-[SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS changes A and B and creates
-blank floppy and hard disk images on the card. `SMARTIO.TMP` is an unfinished one, the next new
-image replaces it.
+[SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS changes A and B and creates,
+renames and deletes floppy and hard disk images on the card. `SMARTIO.TMP` is an unfinished
+new one, the next new image replaces it.
 
 A and B can hold different sizes. The exact file size selects the
 [format](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.

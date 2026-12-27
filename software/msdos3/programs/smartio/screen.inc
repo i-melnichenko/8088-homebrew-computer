@@ -2,6 +2,7 @@
 ; Layout and colors follow the BIOS menu.
 COLS       equ 40
 ROWS       equ 25
+LIST_ROWS  equ ROWS - 5                  ; from row 2 to a message above the keys
 CELLS      equ COLS * ROWS
 INK_TEXT   equ 70h
 INK_VALUE  equ 71h
@@ -73,6 +74,60 @@ put_right:
     pop di
     ret
 
+; Move the list by [scroll] rows, up if positive, on the display and in
+; `previous`. Only a few cells differ after that. Clobbers AX/BX/CX/DX/SI/DI/BP.
+scroll_list:
+    xor ax, ax
+    xchg ax, [scroll]
+    test ax, ax
+    jz .done
+    mov di, previous + 2 * COLS * 2
+    mov bp, COLS * 2                 ; step to the next row
+    mov dl, 6
+    jns .up
+    neg ax
+    mov di, previous + (LIST_ROWS + 1) * COLS * 2
+    neg bp
+    inc dx
+.up:
+    cmp ax, LIST_ROWS
+    jae .done
+    push ax
+    mov ah, dl
+    mov bh, INK_TEXT
+    mov cx, 2 << 8
+    mov dx, (LIST_ROWS + 1) << 8 | (COLS - 1)
+    int 10h
+    pop ax
+    mov bx, ax                       ; new rows
+    imul bp
+    mov si, di
+    add si, ax
+    mov dx, LIST_ROWS
+    sub dx, bx
+.move:
+    mov cx, COLS
+    push si
+    push di
+    rep movsw
+    pop di
+    pop si
+    add si, bp
+    add di, bp
+    dec dx
+    jnz .move
+.new:
+    mov cx, COLS
+    mov ax, INK_TEXT << 8 | ' '
+    push di
+    rep stosw
+    pop di
+    add di, bp
+    dec bx
+    jnz .new
+.done:
+    ret
+
 ; BP=attribute << 8 | space, DI=first cell, CX=count.
 fill:
     mov ax, bp
@@ -95,6 +150,7 @@ present:
     push es
     push cs
     pop es
+    call scroll_list
     mov si, page
     mov di, previous
 .next:
@@ -133,6 +189,8 @@ present:
     jmp short .next
 .done:
     pop es
+    mov ax, [current]
+    mov [drawn], ax
     cli
     pop word [es:14h*4+2]
     pop word [es:14h*4]

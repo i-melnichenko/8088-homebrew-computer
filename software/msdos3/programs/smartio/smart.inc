@@ -57,17 +57,6 @@ floppy_request:
 drive_request:
     mov al, BIOS_SMART_DRIVES
     jmp short request
-; The images that fit `drive`.
-drive_images:
-    xor bx, bx
-    cmp byte [drive], DRIVE_C
-    jne read_images
-    inc bx
-; BX=0 for floppies, 1 for hard disks.
-read_images:
-    mov di, images
-    mov al, BIOS_SMART_IMAGES
-    jmp short request
 read_net:
     mov di, net
     mov al, BIOS_SMART_NET_STATUS
@@ -205,33 +194,6 @@ access_text:
     je .done
     mov si, err_image
 .done:
-    ret
-
-; SI=image name -> DI=text if a drive holds it, otherwise 0. Clobbers AX.
-image_tag:
-    push bx
-    push cx
-    mov bx, drives
-    mov ax, tag_a
-.next:
-    cmp byte [bx], DRIVE_EMPTY
-    je .other
-    push si
-    lea di, [bx+1]
-    mov cx, NAME_SIZE
-    repe cmpsb
-    pop si
-    mov di, ax
-    je .done
-.other:
-    add ax, tag_b - tag_a
-    add bx, DRIVE_SIZE
-    cmp bx, drives + DRIVES * DRIVE_SIZE
-    jb .next
-    xor di, di
-.done:
-    pop cx
-    pop bx
     ret
 
 ; `net` -> SI=text. Clobbers BX.

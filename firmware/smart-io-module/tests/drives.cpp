@@ -70,6 +70,32 @@ struct HardStore {
     }
 };
 
+// Names that must not be deleted or renamed. Drives answer before their first query.
+static void heldImages() {
+    MemoryStore store;
+    store.settings[0] = {ReadOnly, "OS.IMG"};
+    store.settings[1] = {ReadWrite, "Gone.img"};   // not on this card
+    Drives<MemoryStore> disks(store);
+    assert(disks.holds("os.img") && disks.holds("GONE.IMG") && !disks.holds("DATA.IMG"));
+    uint8_t bytes[configSize];
+    assert(disks.configure(0x140, bytes) == Ok && !disks.holds("GONE.IMG"));
+    assert(disks.configure(0x111, bytes) == Ok && disks.holds("DATA.IMG") && disks.holds("OS.IMG"));
+    strcpy(store.settings[0].name, "../OS.IMG");
+    Drives<MemoryStore> damaged(store);
+    assert(damaged.holds("DATA.IMG") && damaged.holds("OTHER.IMG"));
+
+    HardStore hard;
+    HardDrive<HardStore> empty(hard);
+    assert(!empty.holds("C.IMG"));
+    hard.saved = {ReadWrite, "C.IMG"};
+    HardDrive<HardStore> disk(hard);
+    assert(disk.holds("c.img") && !disk.holds("WORK.IMG") && !hard.opens);
+    assert(disk.configure(Select, bytes) == Ok && disk.holds("WORK.IMG") && !disk.holds("C.IMG"));
+    hard.saved.access = 9;
+    HardDrive<HardStore> unknown(hard);
+    assert(unknown.holds("OTHER.IMG"));
+}
+
 static void hardDrive() {
     constexpr unsigned second = 1 + nameSize;
     HardStore store;
@@ -148,6 +174,7 @@ static Drives<MemoryStore> restarted(MemoryStore &store) {
 
 int main() {
     hardDrive();
+    heldImages();
     assert(!hardDiskImage(2880 * blockSize) && hardDiskImage(2881 * blockSize));
     for (unsigned count : {720u, 1440u, 2880u}) {
         const unsigned bytes = count * blockSize;

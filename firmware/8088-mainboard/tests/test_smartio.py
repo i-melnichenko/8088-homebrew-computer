@@ -9,6 +9,8 @@ from test_sd_boot import KeyboardIRQ, UTC_CLOCK, pc
 from test_smart_keyboard import key_record
 
 ENTER, ESC, UP, DOWN = 13, 27, 5, 6
+LIST_HOME, PAGE_UP, LIST_END, PAGE_DOWN = map(key_record, (0x4700, 0x4900, 0x4f00, 0x5100))
+DELETE, EJECT, NEW, RENAME = range(0x11, 0x15)   # Del, F1 to F3
 HOME = status(3, b'Home Wi-Fi', b'192.168.4.20', b'-50 dBm')
 PROMPT = b'\r\nA>'
 
@@ -28,6 +30,8 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
         self.levels = []             # of a new image, as requested
         self.level = 0
         self.new_statuses = {}       # level -> statuses before it succeeds
+        self.changes = []            # deleted and renamed images
+        self.change_statuses = []    # to report before the next one succeeds
         super().__init__(**options)
 
     @property
@@ -39,8 +43,11 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
         self.lasting = value
 
     def submit(self, record):
+        if record[0] in (8, 9):
+            return self.change(record)
         if record[0] != 7:
             return super().submit(record)
+        self.listed = []             # a selection needs a new list
         level, kb, name = record[1], int.from_bytes(record[2:6], 'little'), record[6:23].rstrip(b'\0')
         self.levels.append(level)
         assert not any(record[23:])
@@ -59,6 +66,34 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
             else:
                 self.names.insert(1, name)       # the card is not sorted
                 self.disks[name] = double_density(kb)
+        return 0
+
+    def change(self, record):
+        """Delete or rename an image. The case of its name does not matter."""
+        code, name, target = record[0], record[6:23].rstrip(b'\0'), record[23:40].rstrip(b'\0')
+        assert not any(record[1:6]) and not any(record[40:]) and (code == 9 or not target)
+        self.changes.append((code, name, target))
+        if b':' in name + target:
+            return 6
+        if name.upper() in [held.upper() for held in (self.hard_name, *(n for _, n in self.saved))]:
+            return 13
+        cards = {n.upper(): (images, n) for images in (self.names, self.hard_disks) for n in images}
+        if name.upper() not in cards:
+            return 4
+        if target.upper() in cards and target.upper() != name.upper():
+            return 10
+        if self.change_statuses:
+            return self.change_statuses.pop(0)
+        self.listed = []
+        images, old = cards[name.upper()]
+        if images is self.names:
+            at = images.index(old)
+            images[at:at+1] = [target] if target else []
+            self.disks[target] = self.disks.pop(old, None)
+        else:
+            data = images.pop(old)
+            if target:
+                images[target] = data
         return 0
 
     def configure(self):
@@ -83,6 +118,8 @@ class ModuleBoard(KeyboardIRQ, NetworkBoard):
 
 @unittest.skipUnless(IMAGE.exists(), 'build MS-DOS 3.31 with make msdos3')
 class SmartIOUtilityTest(unittest.TestCase):
+    KEYS = ' EnterMount F1Eject F2New F3Ren Del Esc'
+
     def boot(self, b=(2, b'TEST.IMG'), **options):
         system = IMAGE.read_bytes()
         board = ModuleBoard(image=system, saved=[(1, b'OLD.IMG'), b], **options)
@@ -123,6 +160,12 @@ class SmartIOUtilityTest(unittest.TestCase):
 
     def right(self, page, rows):
         return [page[r][21:].strip() for r in rows]
+
+    def open_images(self, board, *keys):
+        self.menu(board)
+        page = self.press(board, ENTER, *keys, wait=1500000)
+        self.assertEqual((page[0], page[24]), (' IMAGES', self.KEYS))
+        return page
 
     def test_set_dos_clock_after_late_sync(self):
         b = self.boot()
@@ -254,53 +297,134 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.assertIn(b'ABC.IMG\r\n', b.command('TYPE B:ABC.TXT', PROMPT))
         self.assertIn(b'1 File(s) copied', b.command('COPY HELLO.TXT B:', PROMPT))
 
-    def test_menu_changes_drive_b(self):
+    def test_menu_mounts_and_ejects(self):
         b = self.boot()
         page = self.menu(b)
         self.assertEqual(page[0], ' SMART IO')
-        self.assertEqual([page[r][:19].rstrip() for r in range(2, 12, 2)],
-                         [' ► Drive A', '   Drive B', '   New image', '   Wi-Fi',
-                          '   OTA update'])
-        self.assertEqual(self.right(page, (2, 3, 5, 6)),
-                         ['Image', 'OLD.IMG', 'Access', 'Read only'])
+        self.assertEqual([page[r][:19].rstrip() for r in range(2, 10, 2)],
+                         [' ► Images', '   Wi-Fi', '   OTA update', ''])
+        self.assertEqual(self.right(page, range(2, 13)),
+                         ['Drive A', 'OLD.IMG', 'Read only', '', 'Drive B', 'TEST.IMG', 'Read / write', '',
+                          'Drive C', '-', ''])
         self.assertEqual(page[24], ' Enter Open' + ' '*20 + 'Esc Exit')
-        page = self.press(b, DOWN)
-        self.assertEqual(self.right(page, (2, 3, 5, 6)),
-                         ['Image', 'TEST.IMG', 'Access', 'Read / write'])
-        self.press(b, ENTER)
         page = self.press(b, ENTER)
-        self.assertEqual(page[0], ' DRIVE B: SELECT IMAGE')
-        self.assertEqual(page[2], '   OLD.IMG' + ' '*22 + 'drive A')
-        self.assertEqual(page[3], ' ► TEST.IMG' + ' '*21 + 'drive B')
-        self.assertEqual(b.colors[3*40:4*40], b'\x1f'*40)
-        page = self.press(b, UP, ENTER)      # the image in A stays there
-        self.assertEqual(page[0], ' DRIVE B' + ' '*26 + 'ERROR')
-        self.assertEqual(self.right(page, (2, 4, 5)),
-                         ['Image is in use', 'What to do:', 'Other drive has it'])
-        self.assertEqual(b.colors[2*40+21], 0x74)
-        self.press(b, ENTER)
+        self.assertEqual((page[0], page[24]), (' IMAGES', self.KEYS))
+        self.assertEqual(page[2:7], [' ► OLD.IMG          drive A, read only', '   TEST.IMG' + ' '*20 + 'drive B',
+                                     '   ABC.IMG', '   HOME8088.IMG', ''])
+        self.assertEqual(b.colors[2*40:3*40], b'\x1f'*40)
+        self.assertEqual([i for i, color in enumerate(b.colors[24*40:]) if color == 0x1e],
+                         [1, 2, 3, 4, 5, 12, 13, 20, 21, 26, 27, 32, 33, 34, 36, 37, 38])   # the keys
+        page = self.press(b, ENTER)          # starts on what the image has now
+        self.assertEqual((page[0], page[24]), (' MOUNT IMAGE', ' Enter Mount' + ' '*17 + 'Esc Cancel'))
+        self.assertEqual([page[r][:19].rstrip() for r in range(2, 10, 2)],
+                         ['   A: Read / write', ' ► A: Read only', '   B: Read / write', '   B: Read only'])
+        self.assertEqual(self.right(page, (2, 3, 5, 6, 7)),
+                         ['Image', 'OLD.IMG', 'Now in drive A', 'OLD.IMG', 'Read only'])
+        page = self.press(b, DOWN)
+        self.assertEqual(self.right(page, (3, 5, 6, 7)), ['OLD.IMG', 'Now in drive B', 'TEST.IMG', 'Read / write'])
+        page = self.press(b, ENTER)          # the image in A stays there
+        self.assertEqual((page[0], page[23]), (' IMAGES' + ' '*27 + 'ERROR', ' Image is in use. Other drive has it'))
+        self.assertEqual((b.colors[23*40+1], b.colors[23*40+19]), (0x74, 0x70))
+        self.assertEqual(b.saved, [(1, b'OLD.IMG'), (2, b'TEST.IMG')])
+        page = self.press(b, DOWN, DOWN)
+        self.assertEqual((page[0], page[23]), (' IMAGES', ''))
+        page = self.press(b, ENTER)          # B is the default
+        self.assertTrue(page[6].startswith(' ► B: Read / write'))
         page = self.press(b, DOWN, ENTER)
-        self.assertEqual(self.right(page, (3, 6)), ['ABC.IMG', 'Read / write'])
-        page = self.press(b, DOWN, ENTER)
-        self.assertEqual(self.right(page, (6,)), ['Read only'])
-        page = self.press(b, DOWN, ENTER)
-        self.assertEqual(self.right(page, (3, 6)), ['-', '-'])
-        self.assertIn('No disk inserted', self.press(b, ENTER)[2])
-        page = self.press(b, UP)
-        self.assertNotIn('ERROR', page[0])
+        self.assertEqual(page[3:5], ['   TEST.IMG', ' ► ABC.IMG          drive B, read only'])
+        self.assertEqual(b.saved[1], (1, b'ABC.IMG'))
+        page = self.press(b, ENTER, UP, ENTER)   # another mode for the same image
+        self.assertEqual(page[4], ' ► ABC.IMG' + ' '*21 + 'drive B')
+        self.assertEqual(b.saved[1], (2, b'ABC.IMG'))
+        page = self.press(b, EJECT)
+        self.assertEqual((page[0], page[4]), (' IMAGES', ' ► ABC.IMG'))
+        self.assertEqual(b.saved, [(1, b'OLD.IMG'), (0, b'')])
+        page = self.press(b, EJECT)
+        self.assertEqual((page[0], page[23]), (' IMAGES' + ' '*27 + 'ERROR', ' Not in a drive'))
+        page = self.press(b, *b'mend1', 0x15)    # other keys do nothing
+        self.assertEqual((page[0], page[23]), (' IMAGES', ''))
+        self.press(b, ENTER, UP, UP, ENTER)
+        self.assertEqual(b.saved, [(2, b'ABC.IMG'), (0, b'')])
+        page = self.press(b, ESC)
+        self.assertEqual(self.right(page, range(2, 9)),
+                         ['Drive A', 'ABC.IMG', 'Read / write', '', 'Drive B', '-', ''])
         b.tx.clear()
-        b.type_keys([ESC, ESC])
+        b.type_keys([ESC])
         b.run_until(b'A>')
         self.assertEqual(b.cpu.mem_read(0x449, 2), b'\x03\x50')  # 80x25 again
-        self.assertIn(VERSION, b.command('VER', PROMPT))
+        self.assertIn(b'ABC      TXT', b.command('DIR A:', PROMPT))
+
+    def test_menu_scrolls_all_images(self):
+        b = self.boot(hard=bytes(5 << 20))
+        b.names += [b'%d.IMG' % n for n in range(36)]
+        b.hard_disks[b'WORK.IMG'] = bytearray(5 << 20)
+        names = [n.decode() for n in (*b.names, *b.hard_disks)]       # 42
+        page = self.open_images(b)
+
+        def check(page, top, selected):
+            self.assertEqual([row[3:19].strip() for row in page[2:22]], names[top:top+20])
+            self.assertEqual([r + top - 2 for r in range(2, 22) if page[r][1] == '►'], [selected])
+            self.assertEqual([r for r in range(2, 22) if b.colors[r*40] == 0x1f], [selected - top + 2])
+            bar = [row[39] for row in page[2:22]]
+            self.assertEqual((bar[0], bar[-1], bar.count('█')), ('▲', '▼', 1))
+            return bar.index('█')
+
+        self.assertEqual(check(page, 0, 0), 1)
+        self.assertEqual(check(self.press(b, *[DOWN]*19, wait=2500000), 0, 19), 8)
+        words = len(b.words)
+        check(self.press(b, DOWN), 1, 20)
+        self.assertLess(len(b.words) - words, 400)   # the display moves the rows
+        check(self.press(b, UP), 1, 19)
+        check(self.press(b, *PAGE_DOWN, wait=1500000), 20, 39)
+        self.assertEqual(check(self.press(b, *PAGE_DOWN, wait=1500000), 22, 41), 18)
+        check(self.press(b, DOWN, wait=1500000), 0, 0)
+        check(self.press(b, UP, wait=1500000), 22, 41)
+        check(self.press(b, *[UP]*19, wait=2500000), 22, 22)
+        words = len(b.words)
+        page = self.press(b, UP)
+        check(page, 21, 21)
+        self.assertLess(len(b.words) - words, 400)
+        colors = b.colors
+        self.assertEqual(self.press(b, ESC)[0], ' SMART IO')
+        self.assertEqual((self.press(b, ENTER, wait=1500000), b.colors), (page, colors))
+        check(self.press(b, *PAGE_UP, wait=1500000), 1, 1)
+        page = self.press(b, *LIST_END, wait=1500000)
+        check(page, 22, 41)
+        self.assertEqual((page[20][31:38], page[21][29:38]), ('drive C', 'hard disk'))
+        check(self.press(b, *LIST_HOME, wait=1500000), 0, 0)
+
+        page = self.press(b, *[DOWN]*37, ENTER, ENTER, wait=3500000)  # from the third page of the module
+        self.assertEqual((names[37], b.saved[1]), ('33.IMG', (2, b'33.IMG')))
+        self.assertTrue(page[21].startswith(' ► 33.IMG' + ' '*22 + 'drive B'))
+        b.requests.clear()
+        page = self.press(b, *LIST_END, ENTER, wait=1500000)   # only BIOS Setup changes C
+        self.assertEqual((page[0], page[23]), (' IMAGES', ' Select it in BIOS Setup under Drive C.'))
+        page = self.press(b, EJECT)
+        self.assertEqual(page[23], ' Not in a drive')
+        page = self.press(b, UP, EJECT)
+        self.assertEqual(page[23], ' Image is in use. Eject it in Setup')
+        self.assertFalse([op for op, _ in b.requests if op != 8])
+
+    def test_menu_without_images(self):
+        b = self.boot(b=(0, b''))
+        b.names.clear()
+        page = self.open_images(b)
+        self.assertEqual(page[2], ' No images in the card root. Press F2.')
+        page = self.press(b, EJECT, RENAME, DELETE, ENTER, UP, DOWN, *LIST_END)
+        self.assertEqual((page[0], page[2][:10]), (' IMAGES', ' No images'))
+        page = self.press(b, NEW)
+        self.assertEqual(page[0], ' NEW IMAGE')
+        page = self.press(b, *LIST_HOME, ENTER, *b'first', ENTER, wait=9000000)
+        self.assertEqual((page[0], page[2]), (' IMAGES', ' ► FIRST.IMG'))
+        b.error = 1
+        page = self.press(b, ESC, ENTER)
+        self.assertEqual(page[0], ' SMART IO' + ' '*25 + 'ERROR')
+        self.assertEqual(self.right(page, (2,)), ['SD card not ready'])
 
     def test_menu_creates_a_floppy(self):
         b = self.boot()
-        self.menu(b)
-        page = self.press(b, DOWN, DOWN)
-        self.assertTrue(page[6].startswith(' ► New image'))
-        self.assertEqual(self.right(page, (2,)), ['Empty disk images'])
-        page = self.press(b, ENTER)
+        self.open_images(b)
+        page = self.press(b, NEW)
         self.assertEqual(page[0], ' NEW IMAGE')
         self.assertEqual([page[r][3:19].rstrip() for r in range(2, 20, 2)],
                          ['Floppy 360 KB', 'Floppy 720 KB', 'Floppy 1.44 MB', 'Hard disk 10 MB',
@@ -319,10 +443,10 @@ class SmartIOUtilityTest(unittest.TestCase):
         page = self.press(b, ENTER, wait=9000000)
         self.assertEqual(b.levels, [*range(1, 8), 7, *range(7, 34)])
         self.assertEqual(b.new, (720, b'NEW DISK.IMG'))
-        self.assertEqual(page[0], ' DRIVE B: SELECT IMAGE')
+        self.assertEqual(page[0], ' IMAGES')
         self.assertEqual(page[3], ' ► NEW DISK.IMG')
-        page = self.press(b, ENTER)
-        self.assertEqual(self.right(page, (3, 6)), ['NEW DISK.IMG', 'Read / write'])
+        page = self.press(b, ENTER, ENTER)   # B is the default
+        self.assertEqual(page[3], ' ► NEW DISK.IMG' + ' '*16 + 'drive B')
         self.press(b, ESC)
         b.type_keys([ESC])
         b.run_until(b'A>')
@@ -332,22 +456,21 @@ class SmartIOUtilityTest(unittest.TestCase):
     def test_menu_creates_a_hard_disk(self):
         b = self.boot()
         queries = b.hard_queries
-        self.menu(b)
-        self.press(b, DOWN, DOWN, ENTER)
+        self.open_images(b)
+        self.press(b, NEW)
         page = self.press(b, UP)
         self.assertEqual(self.right(page, (2, 3)), ['Formatted disk', 'For drive C.'])
         page = self.press(b, ENTER, *b'games')
         self.assertEqual((page[0], page[3]), (' NEW IMAGE: NAME', ' Hard disk 256 MB'))
         page = self.press(b, ENTER, wait=9000000)
         self.assertEqual((b.levels, b.new), ([*range(1, 34)], (262144, b'GAMES.IMG')))
-        self.assertEqual(page[0], ' HARD DISK CREATED')
-        self.assertEqual(page[6], ' GAMES.IMG')
-        self.assertEqual(page[9], ' Select it in BIOS Setup under Drive C.')
-        self.assertEqual(page[24], ' Enter Back' + ' '*20 + 'Esc Back')
+        self.assertEqual((page[0], page[24]), (' IMAGES', self.KEYS))
+        self.assertEqual(page[6], ' ► GAMES.IMG' + ' '*17 + 'hard disk')
+        self.assertEqual(page[23], ' Select it in BIOS Setup under Drive C.')
         self.assertEqual((b.hard_mode, b.hard_queries), (0, queries))
-        self.assertFalse(any(op == 5 and arg >= 0x200 for op, arg in b.requests))
-        self.assertEqual(self.press(b, ENTER)[0], ' SMART IO')
-        self.press(b, ENTER, ENTER, *b'games')
+        self.assertFalse(any(op == 5 and arg > 0x200 for op, arg in b.requests))
+        self.assertEqual(self.press(b, UP)[23], '')
+        self.press(b, NEW, ENTER, *b'games')
         page = self.press(b, ENTER, wait=2000000)
         self.assertEqual(page[0], ' NEW IMAGE' + ' '*24 + 'ERROR')
         self.assertEqual(self.right(page, (2, 5)), ['Name is taken', 'Use another name'])
@@ -378,12 +501,12 @@ class SmartIOUtilityTest(unittest.TestCase):
 
     def test_menu_cancels_a_new_image(self):
         b = self.boot()
-        self.menu(b)
-        self.press(b, DOWN, DOWN, ENTER, DOWN, DOWN, ENTER, *b'work', wait=2000000)
+        self.open_images(b)
+        self.press(b, NEW, DOWN, DOWN, ENTER, *b'work', wait=2000000)
         b.type_keys([ENTER])
         for _ in range(100):
-            b.advance(50000)
-            if b.levels[-1:] == [9]:
+            b.advance(20000)
+            if b.levels and b.levels[-1] >= 8:
                 break
         page = b.tft()
         self.assertEqual(page[0], ' NEW IMAGE' + ' '*25 + 'BUSY')
@@ -401,17 +524,17 @@ class SmartIOUtilityTest(unittest.TestCase):
         b.new_statuses = {3: [11]}
         page = self.press(b, ENTER, *b'work', ENTER, wait=3000000)
         self.assertEqual(b.levels, [1, 2, 3, 2, 1, 0])
-        self.assertEqual(self.right(page, (2, 5)), ['Card is full', 'Delete some files'])
-        b.names = [b'%d.IMG' % n for n in range(16)]
-        page = self.press(b, ENTER, *b'work', ENTER, wait=3000000)
-        self.assertEqual(self.right(page, (2, 5)), ['Too many images', 'The list holds 16'])
+        self.assertEqual(self.right(page, (2, 5)), ['Card is full', 'Delete some images'])
+        b.hard_disks = {b'%d.IMG' % n: bytearray(5 << 20) for n in range(16)}
+        page = self.press(b, DOWN, ENTER, *b'work', ENTER, wait=3000000)  # BIOS Setup shows no more
+        self.assertEqual(self.right(page, (2, 5)), ['Too many images', 'Delete one of 16'])
         self.assertEqual(len(b.levels), 6)
-        b.names = [b'MSDOS331.IMG']
+        b.hard_disks.clear()
         page = self.press(b, ENTER, *b'a:b', ENTER, wait=3000000)
         self.assertEqual(self.right(page, (2, 5)), ['Invalid name', 'Use A-Z and 0-9'])
         # Nothing of the name may reach the next network command.
         b.network = status(1)
-        self.press(b, ESC, DOWN, ENTER, ENTER, wait=2000000)
+        self.press(b, ESC, ESC, DOWN, ENTER, ENTER, wait=2000000)
         self.assertEqual(b.actions, [action(1)])
 
     def test_new_image_commands(self):
@@ -448,11 +571,136 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.assertLess(max(b.levels), 33)
         self.assertIn(VERSION, b.command('VER', PROMPT))
 
+    def test_menu_renames_an_image(self):
+        b = self.boot(hard=bytes(5 << 20))
+        b.names[2] = b'Abc.img'
+        b.hard_disks[b'WORK.IMG'] = bytearray(5 << 20)
+        self.open_images(b)
+        page = self.press(b, DOWN, DOWN, RENAME)
+        self.assertEqual((page[0], page[24]), (' RENAME IMAGE', ' Enter Rename' + ' '*16 + 'Esc Cancel'))
+        self.assertEqual((page[3], page[6]), (' Abc.img', '  Abc_'))
+        page = self.press(b, 8, 8, 8, ENTER)     # it needs a name
+        self.assertEqual(page[6], '  _')
+        page = self.press(b, *b'test', ENTER)
+        self.assertEqual(page[0], ' IMAGES' + ' '*27 + 'ERROR')
+        self.assertEqual((page[4], page[23]), (' ► Abc.img', ' Name is taken. Use another name'))
+        page = self.press(b, RENAME, *b' 2', ENTER)
+        self.assertEqual((page[0], page[4], page[23]), (' IMAGES', ' ► Abc 2.IMG', ''))
+        page = self.press(b, *LIST_END, RENAME, *[8]*4, *b'games', ENTER)
+        self.assertEqual(page[7], ' ► GAMES.IMG' + ' '*17 + 'hard disk')
+        self.assertEqual(b.changes, [(9, b'Abc.img', b'TEST.IMG'), (9, b'Abc.img', b'Abc 2.IMG'),
+                                     (9, b'WORK.IMG', b'GAMES.IMG')])
+        for keys, advice in (((UP, RENAME), 'Eject it in Setup'),    # C belongs to BIOS Setup
+                             ((*LIST_HOME, RENAME), 'Eject it first'), ((DOWN, DELETE), 'Eject it first')):
+            page = self.press(b, *keys)
+            self.assertEqual((page[0], page[23]), (' IMAGES' + ' '*27 + 'ERROR', ' Image is in use. ' + advice))
+        page = self.press(b, DOWN, RENAME, *b'x', ESC, wait=1500000)
+        self.assertEqual((page[0], page[4]), (' IMAGES', ' ► Abc 2.IMG'))
+        self.assertEqual(self.press(b, ESC)[0], ' SMART IO')
+        self.assertEqual(len(b.changes), 3)
+        self.assertEqual(list(b.hard_disks), [b'C.IMG', b'GAMES.IMG'])
+        self.assertFalse(any(op == 5 and arg & 0xff for op, arg in b.requests))
+
+    def test_menu_deletes_images(self):
+        b = self.boot()
+        b.names += [b'%d.IMG' % n for n in range(12)]
+        b.hard_disks = {b'DISK%d.IMG' % n: bytearray(5 << 20) for n in range(16)}
+        self.open_images(b)
+        page = self.press(b, UP, DELETE, wait=1500000)
+        self.assertEqual(page[0], ' DELETE IMAGE?')
+        self.assertEqual(b.colors[:40], b'\x4f'*40)
+        self.assertTrue(page[2].startswith(' ► Cancel'))
+        self.assertEqual(self.right(page, (2, 3, 5)), ['Image', 'DISK15.IMG', 'Cannot be undone'])
+        page = self.press(b, ENTER, wait=1500000)      # nothing happens without a choice
+        self.assertEqual((page[0], page[21][:13]), (' IMAGES', ' ► DISK15.IMG'))
+        self.assertFalse(b.changes)
+        b.change_statuses = [15] * 60            # a large disk takes several requests
+        self.press(b, DELETE, DOWN)
+        b.type_keys([ENTER])
+        for _ in range(100):
+            b.advance(20000)
+            if b.changes:
+                break
+        page = b.tft()
+        self.assertEqual(page[0], ' DELETE IMAGE' + ' '*22 + 'BUSY')
+        self.assertEqual((page[3], page[5]), (' DISK15.IMG', ' A large disk can take a minute.'))
+        self.assertEqual(page[24], '')
+        page = self.press(b, wait=9000000)
+        self.assertEqual(b.changes, [(8, b'DISK15.IMG', b'')] * 61)
+        self.assertEqual((page[2][:19].rstrip(), page[21]),       # the list stays full
+                         ('   7.IMG', ' ► DISK14.IMG' + ' '*16 + 'hard disk ▼'))
+        page = self.press(b, *LIST_HOME, DOWN, DOWN, DELETE, DOWN, ENTER, wait=2500000)
+        self.assertEqual([row[:15].rstrip() for row in page[2:6]],
+                         ['   OLD.IMG', '   TEST.IMG', ' ► HOME8088.IMG', '   0.IMG'])
+        self.assertNotIn(b'ABC.IMG', b.names)
+        b.change_statuses = [7]                  # the attribute of the file
+        page = self.press(b, DELETE, DOWN, ENTER, wait=1500000)
+        self.assertEqual(page[0], ' IMAGES' + ' '*27 + 'ERROR')
+        self.assertTrue(page[23].startswith(' Image is read only'))
+        self.assertTrue(page[4].startswith(' ► HOME8088.IMG'))
+
+    def test_delete_and_rename_commands(self):
+        b = self.boot(hard=bytes(5 << 20))
+        b.names += [b'%d.IMG' % n for n in range(12)]
+        b.hard_disks[b'Work.img'] = bytearray(5 << 20)
+
+        def delete(name, answer=b'y', code=0):
+            b.tx.clear()
+            b.type_keys(b'SMARTIO DEL ' + name + b'\r')
+            b.run_until(b' and all files in it (Y/N)? ', 220)
+            self.assertFalse(b.changes)
+            b.type_keys(answer)
+            b.run_until(PROMPT, 220)
+            output = bytes(b.tx)
+            self.assertEqual(b'ERR=1\r\n' in b.command('IF ERRORLEVEL 1 ECHO ERR=1', PROMPT), bool(code))
+            return output
+
+        self.assertNotIn(b'Deleting', delete(b'work', b'n', 1))
+        self.assertIn(b'Work.img', self.run_command(b, 'SMARTIO LIST'))
+        b.change_statuses = [15, 15]
+        out = delete(b'work')
+        self.assertIn(b'Delete WORK.IMG and all files in it (Y/N)? y\r\nDeleting...\r\nImage deleted.\r\n', out)
+        self.assertEqual(b.changes, [(8, b'WORK.IMG', b'')] * 3)
+        self.assertEqual(list(b.hard_disks), [b'C.IMG'])
+        b.changes.clear()
+        self.assertIn(b'No such image on the card', delete(b'WORK.IMG', code=1))
+        b.changes.clear()
+        b.names.append(b'LAST.IMG')              # on the second page of the list
+        out = self.run_command(b, 'SMARTIO LIST')
+        self.assertEqual(out.count(b'.IMG'), 18)
+        self.assertIn(b'LAST.IMG          \r\nC.IMG             drive C\r\n', out)
+        self.assertIn(b'B: LAST.IMG', self.run_command(b, 'SMARTIO B LAST.IMG'))
+        self.assertIn(b'B: TEST.IMG', self.run_command(b, 'SMARTIO B TEST.IMG'))
+        self.assertIn(b'Image deleted.', delete(b'last.img'))
+        self.assertNotIn(b'LAST.IMG', b.names)
+        b.changes.clear()
+
+        self.assertIn(b'Image renamed.', self.run_command(b, 'SMARTIO REN abc NEW.IMG'))
+        self.assertEqual((b.changes, b.names[2]), ([(9, b'ABC.IMG', b'NEW.IMG')], b'NEW.IMG'))
+        self.assertIn(b'NEW.IMG\r\n', self.run_command(b, 'SMARTIO B NEW.IMG').replace(b' ', b'')
+                      .replace(b'Read/write', b''))
+        self.assertIn(b'Name is taken\r\nUse another name\r\n',
+                      self.run_command(b, 'SMARTIO REN 1.IMG OLD.IMG', code=1))
+        self.assertIn(b'Invalid name\r\n', self.run_command(b, 'SMARTIO REN 1.IMG A:B', code=1))
+        self.assertIn(b'No such image', self.run_command(b, 'SMARTIO REN NONE.IMG X.IMG', code=1))
+        b.changes.clear()
+        for name, advice in (('new', b'Eject it first'), ('OLD.IMG', b'Eject it first'),
+                             ('C.IMG', b'Eject it in Setup')):
+            for args in ('DEL ' + name, 'REN ' + name + ' X'):
+                with self.subTest(command=args):
+                    self.assertIn(b'Image is in use\r\n' + advice,
+                                  self.run_command(b, 'SMARTIO ' + args, code=1))
+        for bad in ('DEL', 'DEL 1.IMG 2.IMG', 'DEL ABCDEFGHIJKLM', 'REN', 'REN 1.IMG',
+                    'REN 1.IMG ABCDEFGHIJKLM', 'REN 1.IMG 2.IMG 3.IMG'):
+            with self.subTest(command=bad):
+                self.assertIn(b'SMARTIO STATUS', self.run_command(b, 'SMARTIO ' + bad, code=1))
+        self.assertFalse(b.changes)
+
     def test_menu_scans_and_joins(self):
         b = self.boot()
         self.menu(b)
         b.network = HOME
-        page = self.press(b, *[DOWN]*3, wait=1500000)
+        page = self.press(b, DOWN, wait=1500000)
         self.assertEqual(self.right(page, (3, 6, 10, 13)),
                          ['Connected', 'Home Wi-Fi', '192.168.4.20', '-50 dBm'])
         b.networks = [(b'Guest', 0), (b'Z'*32, 1), (b'Bad\x07\xc3', 1)]

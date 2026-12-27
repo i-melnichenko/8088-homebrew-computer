@@ -184,29 +184,36 @@ def smartio():
     dos = SmartIOUtilityTest()
     b = dos.boot()
     b.saved = [(1, b'MSDOS331.IMG'), (2, b'DATA.IMG')]
-    b.names = [b'HOME8088.IMG', b'MSDOS331.IMG', b'QB45.IMG', b'DATA.IMG', b'GAMES.IMG']
+    b.names = [b'HOME8088.IMG', b'MSDOS331.IMG', b'QB45.IMG', b'DATA.IMG', b'GAMES.IMG',
+               *(b'DISK%02d.IMG' % n for n in range(1, 21))]
+    b.hard_disks = {b'DOS.IMG': bytearray(5 << 20)}
+    b.hard_name, b.hard_mode = b'DOS.IMG', 2
     b.network = HOME
     dos.menu(b)
+
+    F2, DEL = 0x13, 0x11
 
     def capture(expected, *keys, wait=1500000):
         page = dos.press(b, *keys, wait=wait)
         assert expected in '\n'.join(page), page
         return encode(b.words)
 
-    main = capture('► Drive B', DOWN)
-    images = capture('DRIVE B: SELECT IMAGE', ENTER, ENTER)
-    new = capture('► Hard disk 32 MB', ESC, ESC, DOWN, ENTER, *[DOWN]*5, wait=3000000)
-    name = capture('WORK_', ENTER, *b'work')
+    main = capture('► Images')
+    images = capture('► QB45.IMG', ENTER, DOWN, DOWN)
+    mount = capture('Now in drive B', ENTER)
+    new = capture('► Hard disk 32 MB', ESC, F2, *[DOWN]*5, wait=3000000)
+    capture('WORK_', ENTER, *b'work')
     b.type_keys([ENTER])
     for _ in range(300):
         b.advance(10000)
         if b.level >= 22:
             break
     progress = capture('BUSY', wait=1)
-    created = capture('HARD DISK CREATED', wait=3000000)
-    wifi = capture('► Scan networks', ESC, DOWN, ENTER)
+    capture('► WORK.IMG', wait=3000000)
+    delete = capture('DELETE IMAGE?', DEL)
+    wifi = capture('► Scan networks', ESC, ESC, DOWN, ENTER)
     ota = capture('OTA UPDATE?', ESC, DOWN, ENTER)
-    sheet(main, images, new, name, progress, created, wifi, ota)
+    sheet(main, images, mount, new, progress, delete, wifi, ota)
 
 
 if __name__ == '__main__':

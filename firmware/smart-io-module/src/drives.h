@@ -41,6 +41,12 @@ struct Selection {
         return true;
     }
 };
+
+inline bool validName(const char (&name)[nameSize]) {
+    Selection s = {ReadWrite, {}};
+    memcpy(s.name, name, nameSize);
+    return s.valid();
+}
 static_assert(sizeof(Selection) * 2 == configSize, "disk settings must have no padding");
 
 // Store identifies files by name, never by a directory position. The live
@@ -71,17 +77,29 @@ class Drives {
         open(d, s, true);
     }
 
+    bool load() {
+        if (!store.load(saved)) return false;
+        for (auto &s : saved) if (!s.valid()) return false;
+        if (saved[0].access && !strcasecmp(saved[0].name, saved[1].name)) return false;
+        for (unsigned d=0; d<2; ++d) restore(d);
+        return loaded = true;
+    }
+
 public:
     explicit Drives(Store &storage) : store(storage) {}
+
+    // An open file must not be deleted or renamed. Without readable settings
+    // any file could be the one.
+    bool holds(const char *name) {
+        if (!loaded && !load()) return true;
+        for (auto &s : saved) if (!strcasecmp(s.name, name)) return true;
+        return false;
+    }
 
     Result configure(uint16_t arg, uint8_t *dst) {
         if (arg > 0x1ff) return Invalid;
         if (!loaded) {
-            if (!store.load(saved)) return SaveError;
-            for (auto &s : saved) if (!s.valid()) return SaveError;
-            if (saved[0].access && !strcasecmp(saved[0].name, saved[1].name)) return SaveError;
-            for (unsigned d=0; d<2; ++d) restore(d);
-            loaded = true;
+            if (!load()) return SaveError;
         } else if (!arg) {
             for (unsigned d=0; d<2; ++d)
                 if (live[d] == Missing) restore(d);
@@ -148,6 +166,7 @@ public:
 
     bool ready() const { return live == ReadOnly || live == ReadWrite; }
     bool writable() const { return live == ReadWrite; }
+    bool holds(const char *name) { return !load() || !strcasecmp(saved.name, name); }
 
     uint8_t start(char *name) {
         resume();
