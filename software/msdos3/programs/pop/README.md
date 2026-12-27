@@ -2,7 +2,8 @@
 
 Place `PRINCE.EXE` and the `.DAT` files of the DOS 1.3 release in
 `private/originals/pop/`, then
-[build and mount](../../README.md#programs-on-b) `pop.img`. It needs the Smart IO TFT and a
+build the [system HDD](../../README.md#programs-on-c) or the
+[program floppy](../../README.md#programs-on-b) `pop.img`. It needs the Smart IO TFT and a
 BLE keyboard for held keys.
 
 | Command | Mode |
@@ -20,7 +21,8 @@ switches start VGA mode.
 | Shift or F1 | Careful step, grab a ledge, pick up |
 | F10 | Quit to DOS |
 
-There is no sound. Keep the system disk in A, DOS reloads COMMAND.COM on exit.
+There is no sound. DOS reloads COMMAND.COM from its boot drive on exit.
+When booting from C, both floppy drives can stay empty.
 
 ## Adaptation
 

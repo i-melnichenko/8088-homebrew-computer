@@ -1,7 +1,7 @@
 QuickBASIC 4.5 for Smart IO / MS-DOS 3.31
 
-Boot from A and switch to B with write access enabled.
-Compile and run the two examples from the B prompt.
+Use a writable disk. Switch to B for the QuickBASIC floppy, or
+enter CD \QB45 on the hard disk. Compile and run the examples here.
 
   BUILD BUBBLE
   BUBBLE

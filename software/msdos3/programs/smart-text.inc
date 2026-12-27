@@ -77,7 +77,8 @@ old_mouse dd 0
 dirty     db 0
 painting  db 0
 program   db PROGRAM,0
-load_error db 'Cannot load ', PROGRAM,13,10,'$'
+load_error db 'Cannot load '
+load_name db PROGRAM,13,10,'$'
 video_error db APP_NAME, ' requires Smart IO text video.',13,10,'$'
 params    dw 0, 80h
 tail_seg  dw 0, 5Ch

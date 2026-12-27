@@ -748,7 +748,7 @@ class SDTest(unittest.TestCase):
                 self.assertTrue(any(op == 4 for op, _ in b.requests))
                 image = bytes(b.image)
             else:
-                self.assertIn(b'FAT12 through Microsoft MS-DOS', b.tx)
+                self.assertIn(b'Reading a file through Microsoft MS-DOS', b.tx)
 
     @unittest.skipUnless(IMAGE.exists(), 'requires local MS-DOS image')
     def test_msdos_empty_lines_irq6(self):

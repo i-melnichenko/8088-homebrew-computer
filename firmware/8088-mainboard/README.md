@@ -12,7 +12,10 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | --- | --- |
 | `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
 | `make os` | `home8088.img` |
-| `make msdos3`, `quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS](../../software/msdos3/README.md) and [QNX](../../software/qnx/README.md) images |
+| `make msdos3-hdd` | `hdd-331-all.img`, [MS-DOS 3.31 and all programs on C](../../software/msdos3/README.md#hard-disk-c), 32 MB by default (`HARD_DISK_MB=5` to `256`) |
+| `make msdos3-floppy` | `msdos331.img`, [MS-DOS 3.31 on A](../../software/msdos3/README.md#boot) |
+| `make msdos3` | Both system images |
+| `make quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS programs for B](../../software/msdos3/README.md#programs-on-b) and [QNX](../../software/qnx/README.md) images |
 | `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
@@ -146,7 +149,7 @@ The tests run the assembled ROM in an emulator. They do not check wiring or timi
 
 | Command | Scope |
 | --- | --- |
-| `make test` | BIOS, HOME8088, QNX adapter, in Docker |
+| `make test` | BIOS, HOME8088, DOS boot sectors and QNX adapter in Docker |
 | `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
 | `make test-qnx` | QNX boot, needs the local image |
 | `go -C ../../tools/boardctl test ./...` | Host tool |

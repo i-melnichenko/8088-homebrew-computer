@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an MS-DOS 3.31 system floppy or a FAT12 data disk for B:."""
+"""Build MS-DOS 3.31 system disks for A: and C: or a FAT12 data disk for B:."""
 import argparse
 import hashlib
 import importlib.util
@@ -19,30 +19,35 @@ def load_module(name, path):
     return module
 
 
-fat12 = load_module('fat12_image', ROOT/'scripts/make-os-image.py')
+images = load_module('fat_image', ROOT/'scripts/make-os-image.py')
 
 
 def zork_files(build_dir, _source):
     return load_module('msdos_zork', PROGRAMS/'zork/build.py').build_files(build_dir)
 
 
-def quickbasic_files(build_dir, source):
+def quickbasic_files(build_dir, source, home='B:'):
     module = load_module('msdos_quickbasic', PROGRAMS/'quickbasic/build.py')
-    return module.build_files(build_dir, source)
+    return module.build_files(build_dir, source, home)
 
 
 def commander_files(build_dir, binary):
     source = PROGRAMS/'nc'
     if not binary.exists():
-        return []
+        return [], []
     original = binary.read_bytes()
     if hashlib.sha256(original).hexdigest() != 'bb1ee65815eb5c4cd425267c657e94963834c5f87558e6c48b3ae8412edb954e':
         raise ValueError(f'{binary}: expected Norton Commander 2.00 (English)')
     target = build_dir/'nc.com'
     subprocess.run(['nasm', '-f', 'bin', '-I', str(source.parent) + '/',
                     '-o', target, source/'smart.asm'], check=True)
-    return [('NC.COM', target.read_bytes()), ('NC.EXE', original),
-            ('NC.INI', (source/'NC.INI').read_bytes())]
+    programs = [('NC.COM', target.read_bytes()), ('NC.EXE', original)]
+    setup = (source/'NC.INI').read_bytes()
+    # NC 2.00 saves a zero-based drive for each panel. Changing both A to C
+    # leaves the final XOR byte intact and avoids asking for a floppy at startup.
+    hard_setup = bytearray(setup)
+    hard_setup[0x48] = hard_setup[0xf4] = 2
+    return [*programs, ('NC.INI', setup)], [*programs, ('NC.INI', hard_setup)]
 
 
 def assemble_game(binary, target):
@@ -128,30 +133,34 @@ def fat12_files(image):
         yield f'{name[:8].rstrip()}.{name[8:].rstrip()}', bytes(data[:size])
 
 
-def build_msdos3(boot, disk, hello, smartio, utilities=()):
+def msdos3_files(disk):
     image = disk.read_bytes()
     if disk.suffix.lower() == '.json':
         image = pcjs_image(image)
     if hashlib.sha256(image).hexdigest() != MSDOS331_SHA256:
         raise ValueError(f'{disk}: expected the MS-DOS 3.31 disk from PCjs')
     # IO.SYS and MSDOS.SYS come first and stay unfragmented, as the loader needs.
-    files = [
-        *((name, data) for name, data in fat12_files(image) if name not in FOREIGN_FILES),
+    return [(name, data) for name, data in fat12_files(image) if name not in FOREIGN_FILES]
+
+
+def system_files(dos, hello, smartio, drive):
+    autoexec = b'@ECHO OFF\r\n'
+    if drive == 'C':
+        autoexec += b'PATH C:\\\r\n'
+    return dos + [
         ('CONFIG.SYS', b'STACKS=0,0\r\n'),
-        ('AUTOEXEC.BAT', b'@ECHO OFF\r\nVER\r\n'),
+        ('AUTOEXEC.BAT', autoexec + b'VER\r\n'),
         ('HELLO.COM', hello),
-        ('HELLO.TXT', b'Reading FAT12 through Microsoft MS-DOS 3.31.\r\n'),
+        ('HELLO.TXT', b'Reading a file through Microsoft MS-DOS 3.31.\r\n'),
         ('SMARTIO.COM', smartio),
-        *utilities,
     ]
-    return fat12.build_fat12(boot, files, system_count=2)
 
 
 def data_image(boot, serial, label, files):
-    # Reuse the system disk's BPB. Only A: contains the DOS system files.
+    # Reuse the floppy BPB without the DOS system files.
     sector = bytearray(boot)
     struct.pack_into('<I11s', sector, 39, serial, label.ljust(11, b' '))
-    return fat12.build_fat12(sector, files)
+    return images.build_fat12(sector, files)
 
 
 GAMES = {
@@ -159,6 +168,28 @@ GAMES = {
     'pop': (0x80880004, b'PRINCE', prince_files),
     'zork': (0x80880005, b'ZORK I', zork_files),
 }
+
+
+def hard_disk_programs(build_dir, originals):
+    # Keep the B: launchers and disk images untouched when building C:.
+    work = build_dir/'hdd'
+    work.mkdir(exist_ok=True)
+    directories = [
+        ('QB45', quickbasic_files(work, originals/'quickbasic', r'C:\QB45')),
+        ('DIGGER', digger_files(work, originals/'digger')),
+        ('PRINCE', prince_files(work, originals/'pop')),
+        ('ZORK1', zork_files(build_dir, originals/'zork')),
+    ]
+    # CD only changes the directory on the selected drive. Qualify the
+    # executable too so a missing file cannot lead PATH back to this batch.
+    launchers = []
+    for directory, files in directories:
+        executable = files[0][0]
+        command = executable.split('.')[0]
+        batch = (f'@ECHO OFF\r\nC:\r\nCD \\{directory}\r\n'
+                 f'C:\\{directory}\\{executable} %1 %2 %3 %4 %5 %6 %7 %8 %9\r\nCD \\\r\n')
+        launchers.append((command + '.BAT', batch.encode('ascii')))
+    return launchers, directories
 
 
 def main():
@@ -169,7 +200,11 @@ def main():
     mode.add_argument('--quickbasic', action='store_true', help='build the QuickBASIC disk for B:')
     parser.add_argument('--originals-dir', type=Path, default=ROOT.parents[1]/'private/originals')
     parser.add_argument('--build-dir', type=Path, default=ROOT/'build')
+    parser.add_argument('--hard-disk-mb', type=int, default=32, help='size of the C: system disk (5..256 MB)')
+    parser.add_argument('--drive', choices=('A', 'C'), help='build only this MS-DOS system disk (default: both)')
     args = parser.parse_args()
+    if args.drive and not args.msdos3:
+        parser.error('--drive requires --msdos3')
     build_dir = args.build_dir
     boot = (build_dir/'msdos3-boot.bin').read_bytes()
     if args.game or args.quickbasic:
@@ -188,28 +223,33 @@ def main():
         print(f'{target}: FAT12 data disk for B:, {len(files)} files')
         return
 
-    target = build_dir/'msdos331.img'
+    floppy = build_dir/'msdos331.img'
+    hard = build_dir/'hdd-331-all.img'
     nc_exe = args.originals_dir/'nc/NC.EXE'
     try:
+        dos = msdos3_files(args.msdos3)
         hello = (build_dir/'doshello3.com').read_bytes()
-        utilities = commander_files(build_dir, nc_exe)
         smartio = (build_dir/'smartio.com').read_bytes()
-        image = build_msdos3(boot, args.msdos3, hello, smartio, utilities)
+        floppy_nc, hard_nc = commander_files(build_dir, nc_exe)
+        if args.drive != 'C':
+            files = system_files(dos, hello, smartio, 'A')
+            image = images.build_fat12(boot, files + floppy_nc, system_count=2)
+        if args.drive != 'A':
+            if not hard_nc:
+                raise ValueError(f'{hard}: missing {nc_exe} (use make msdos3-floppy for A: alone)')
+            files = system_files(dos, hello, smartio, 'C')
+            launchers, directories = hard_disk_programs(build_dir, args.originals_dir)
+            images.write_hard_disk(hard, boot, files + hard_nc + launchers, args.hard_disk_mb,
+                                   system_count=2, directories=directories)
+            print(f'{hard}: {args.hard_disk_mb} MB MS-DOS 3.31 system disk for C: with QB, DIGGER, PRINCE, ZORK1')
     except FileNotFoundError as error:
         parser.error(f'missing {error.filename}')
     except ValueError as error:
         parser.error(str(error))
-    target.write_bytes(image)
-    # Provide a separate formatted B disk without replacing existing user data.
-    data_disk = build_dir/'data.img'
-    try:
-        with data_disk.open('xb') as out:
-            out.write(data_image(boot, 0x80880002, b'NO NAME', []))
-        print(f'{data_disk}: blank FAT12 data disk')
-    except FileExistsError:
-        pass
-    print(f'{target}: Microsoft MS-DOS 3.31, FAT12 system disk for A:')
-    if utilities:
+    if args.drive != 'C':
+        floppy.write_bytes(image)
+        print(f'{floppy}: Microsoft MS-DOS 3.31, FAT12 system disk for A:')
+    if floppy_nc:
         print('Included Norton Commander 2.00 for Smart IO (run NC)')
     else:
         print(f'Skipping Norton Commander: no {nc_exe}')

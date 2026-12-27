@@ -166,7 +166,7 @@ class DOSDrivesTest(unittest.TestCase):
             self.assertEqual(disk[512:10*512], disk[10*512:19*512])
 
         reboot = self.boot(b.image, saved_b)
-        self.assertIn(b'FAT12 through Microsoft MS-DOS', self.command(reboot, 'TYPE B:HELLO.TXT'))
+        self.assertIn(file_bytes(self.system, b'HELLO   TXT').strip(), self.command(reboot, 'TYPE B:HELLO.TXT'))
         self.assertIn(b'BACK', self.command(reboot, 'DIR A:BACK.COM'))
         self.assertIn(b'1 File(s) copied', self.command(reboot, 'COPY B:HELLO.TXT A:BACK.TXT'))
         self.assertEqual(file_bytes(reboot.image, b'BACK    TXT'), file_bytes(self.system, b'HELLO   TXT'))

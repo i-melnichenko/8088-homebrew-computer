@@ -1,7 +1,8 @@
 # Zork I
 
-[Build and mount](../../README.md#programs-on-b) `zork.img`, then start `ZORK1`. The build
-needs a host C compiler (`CC`) and downloads its inputs once.
+Start `ZORK1` from the [system HDD](../../README.md#programs-on-c) or from the
+[program floppy](../../README.md#programs-on-b) `zork.img`. The build needs a host
+C compiler (`CC`) and downloads its inputs once.
 
 ```text
 open mailbox
@@ -11,7 +12,8 @@ restore
 quit
 ```
 
-Press Enter at the filename prompt to use `B:\ZORK1.SAV`. Saving needs read/write access.
+Press Enter at the filename prompt to use `C:\ZORK1\ZORK1.SAV` on the HDD or
+`B:\ZORK1.SAV` on the floppy. Saving needs read/write access.
 
 ## Build inputs
 

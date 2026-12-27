@@ -84,7 +84,9 @@ root of the card. The BIOS boots from C only when A is empty.
   the current disk with `SMARTIO STATUS`.
 - Any size up to 504 MB. Of a larger file the first 504 MB are used. The list shows 16 files
   larger than a floppy image.
-- SMARTIO creates a formatted one of up to 256 MB. `make -C firmware/8088-mainboard hard-disk`
+- `make -C firmware/8088-mainboard msdos3-hdd` builds a [bootable DOS hard disk](../../software/msdos3/README.md#hard-disk-c)
+  named `hdd-331-all.img` (32 MB by default). All DOS programs run with A and B empty.
+- SMARTIO creates a formatted disk of up to 256 MB. `make -C firmware/8088-mainboard hard-disk`
   creates an empty file on the host for `FDISK` and `FORMAT`.
 - Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
   shows **Unavailable**. Copy the file again to an empty card.
