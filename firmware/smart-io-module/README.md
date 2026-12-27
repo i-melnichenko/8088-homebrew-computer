@@ -1,7 +1,7 @@
 # Smart IO firmware
 
 ESP32-S3 firmware for the [Smart I/O Module](../../docs/smart-io-module.md): BLE keyboard,
-40×25 and 80×25 text, 320×200 graphics, two floppy images on microSD, Wi-Fi updates.
+40×25 and 80×25 text, 320×200 graphics, two floppy images on microSD, UTC clock and Wi-Fi updates.
 Set the [jumpers and wiring](../../docs/smart-io-module.md#jumpers) first.
 
 ## Flash over USB
@@ -31,7 +31,11 @@ Requires a BLE HID keyboard with passkey entry and eight-byte reports or Boot mo
 The saved keyboard reconnects at any time. To pair again, power-cycle the board.
 
 - US layout. **Alt** with keypad digits enters a CP437 code, **Ctrl+Pause** or
-  **Ctrl+Scroll Lock** is Ctrl+Break. Held keys do not repeat.
+  **Ctrl+Scroll Lock** is Ctrl+Break.
+- **Ctrl+Alt+Del** [reboots from drive A](../8088-mainboard/docs/bios-api.md#warm-boot)
+  after OS boot. Either Delete key works, including keypad Del with Num Lock on.
+- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs,
+  not in the BIOS menu and not in games that read held keys.
 - **F11** toggles the [frame counter](#frame-counter), **F12** opens the
   [debugger](../8088-mainboard/README.md#f12-debugger). With Ctrl or Alt they go to the
   program.
@@ -51,12 +55,15 @@ programs can show zero.
 
 ## microSD
 
-1. Copy 1,474,560-byte floppy images to the root of a FAT32 card. Names have up to 16
+1. Copy raw 360 KB, 720 KB or 1.44 MB floppy images to the root of a FAT32 card. Names have up to 16
    ASCII characters including `.img`, the list shows 16 images.
 2. Insert the card with power off.
 3. In the BIOS menu open **Drive A → Select image**, for a second disk also **Drive B**.
    A file can be in only one drive.
 4. Press Esc and choose **Boot**.
+
+A and B can hold different sizes. The drive page shows the [capacity](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
+Keep original images at their exact size and use a copy or select **Read only**.
 
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:
@@ -66,8 +73,14 @@ keep a backup and let them finish before power-off.
 
 Use [SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS or
 [INT 60h](../8088-mainboard/docs/bios-api.md#smart-io-requests). The module saves one network
-after a successful connection. It overrides the build default. The module connects only
-on request.
+after a successful connection. On power-up it automatically tries that network, or
+the build default if no profile has been stored. `SMARTIO WIFI OFF` disconnects for
+this session. `SMARTIO WIFI FORGET` also disables automatic connection, including
+the build default, until another network is saved.
+
+After obtaining an IP address the ESP32 synchronizes its clock over SNTP in the
+background. The clock reports **UTC** and keeps running if Wi-Fi disconnects.
+After a module restart the first successful synchronization is required again.
 
 ## Update over Wi-Fi
 

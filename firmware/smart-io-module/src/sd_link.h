@@ -2,16 +2,18 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "network.h"
+#include "rtc.h"
 
 namespace floppy {
 constexpr unsigned blockSize = 512, sectors = 2880, maxImages = 16, nameSize = 17;
 constexpr unsigned listSize = 1 + maxImages * nameSize;
 enum Result : uint8_t { Ok, NoCard, NoVolume, Empty, BadImage, ReadError, Invalid,
-                        Protected, WriteError, BadCRC, InUse, SaveError, NoDisk };
+                        Protected, WriteError, BadCRC, InUse, SaveError, NoDisk,
+                        ClockPending, NoClock };
 enum Operation : uint8_t { List = 1, Mount = 2, Read = 3, Write = 4,
                            Configure = 5, ReadB = 6, WriteB = 7, PackedReadB = 8,
                            MountRW = 10, PackedRead = 11,
-                           NetStatus = 12, NetCommand = 13, NetCatalog = 14 };
+                           NetStatus = 12, NetCommand = 13, NetCatalog = 14, Clock = 15 };
 constexpr unsigned configSize = 2 * (1 + nameSize);
 constexpr uint16_t driveBTag = 0x1000; // part of the write CRC, outside the 12-bit LBA
 void begin();
@@ -40,7 +42,7 @@ class Link {
     bool packing() const { return op == PackedRead || op == PackedReadB; }
 
     Result start(const network::Status *updater) {
-        if (op >= NetStatus && op <= NetCatalog) {
+        if (op >= NetStatus && op <= Clock) {
             if (arg != network::marker) return Invalid;
             if (op == NetStatus) {
                 if (!updater) return network::readStatus(bytes) ? Ok : SaveError;
@@ -48,6 +50,11 @@ class Link {
                 return Ok;
             }
             if (updater) return Invalid;
+            if (op == Clock) {
+                const auto state = rtc::read(bytes);
+                if (state == rtc::Ready) return Ok;
+                return state == rtc::Pending ? ClockPending : NoClock;
+            }
             if (op == NetCatalog) return network::readCatalog(bytes) ? Ok : Invalid;
             return Ok; // command payload and CRC follow
         }
@@ -112,6 +119,7 @@ public:
                     unsigned length = op == List ? listSize : op == Configure ? configSize : blockSize;
                     if (op == NetStatus) length = sizeof(network::Status);
                     if (op == NetCatalog) length = sizeof(network::Catalog);
+                    if (op == Clock) length = rtc::size;
                     uint16_t sum = crc(bytes, length, 0xffff);
                     bytes[length++] = uint8_t(sum);
                     bytes[length++] = uint8_t(sum >> 8);

@@ -5,13 +5,20 @@ import test_pc as pc
 from dos_session import IMAGE, VERSION
 from test_smart_keyboard import KeyboardIRQ, VideoBoard, fw
 
+# 2024-02-29 12:34:00 UTC, including BIOS ticks since midnight.
+UTC_CLOCK = bytes.fromhex('12 34 00 00 20 24 02 29 6d 91 0c 00')
+
 
 class CardBoard(VideoBoard):
-    def __init__(self, image=None, packed=True, protected=False, saved=None, **options):
+    def __init__(self, image=None, packed=True, protected=False, saved=None,
+                 clock=None, clock_pending=0, image_b=None, **options):
+        self.clock = clock
+        self.clock_reads = 0
+        self.clock_pending = clock_pending
         self.packed = packed
         self.protected = protected
         self.saved = saved if saved is not None else [(0, b''), (0, b'')]
-        self.image_b = bytearray(1474560)
+        self.image_b = bytearray(image_b if image_b is not None else 1474560)
         self.write_error = 0
         self.packed_requests = 0
         self.packed_words = 0
@@ -94,29 +101,46 @@ class CardBoard(VideoBoard):
             self.stage += 1
             if self.stage == 5:
                 op = self.op
-                self.requests.append((op, self.arg))
+                if op != 15:
+                    self.requests.append((op, self.arg))
                 if op in (8, 11):
                     self.packed_requests += 1
                     if not self.packed:
                         self.previous, self.reply, self.stale = self.reply, 0x56, 1
                         return
                 if op in (4, 7):
-                    assert self.saved[int(op == 7)][0] == 2 and self.arg < 2880
+                    target = self.image_b if op == 7 else self.image
+                    assert self.saved[int(op == 7)][0] == 2 and self.arg < len(target) // 512
                     self.stream, self.index = bytearray(), 0
                     self.previous, self.reply, self.stale = self.reply, 0x50, 1
                     return
-                if op == 5:
+                if op == 15:
+                    assert self.arg == 0xf57
+                    self.clock_reads += 1
+                    pending = self.clock_reads <= self.clock_pending
+                    if pending or self.clock is None:
+                        self.stage, self.next_cmd = 0, 0x60
+                        self.previous, self.reply, self.stale = self.reply, 0x5d if pending else 0x5e, 1
+                        return
+                    data = self.clock
+                    assert len(data) == 12
+                elif op == 5:
                     status, data = self.configure()
                     if status:
                         self.previous, self.reply, self.stale = self.reply, 0x50 | status, 1
                         return
+                    # Measure the image after a selection has replaced it.
+                    data = bytearray(data)
+                    for offset, image in ((0, self.image), (18, self.image_b)):
+                        if data[offset] in (1, 2):
+                            data[offset] |= {368640: 0x10, 737280: 0x20, 1474560: 0}[len(image)]
                 elif self.op == 1:
                     data = bytes([len(self.names)]) + b''.join(n.ljust(17,b'\0') for n in self.names)
                     data = data.ljust(273, b'\0')
                 else:
-                    assert op in (11,8) and self.arg < 2880
                     offset = self.arg*512
                     target = self.image_b if op == 8 else self.image
+                    assert op in (11,8) and self.arg < len(target) // 512
                     data = target[offset:offset+512]
                 crc = binascii.crc_hqx(data,0xffff) ^ (self.corrupt == op)
                 self.index = 0
@@ -551,7 +575,7 @@ class SDTest(unittest.TestCase):
             times 510 - ($ - $$) db 0
             dw 0aa55h
         ''')
-        b = LostLink(image=sector + bytes(512))
+        b = LostLink(image=sector.ljust(1474560, b'\0'))
         b.choose()
         b.keys.append(13)
         b.run_until(b'V', limit=10)
@@ -609,7 +633,7 @@ class SDTest(unittest.TestCase):
 
     def test_missing_and_corrupt(self):
         for error, corrupt, title in [(1,0,'SD card not ready'),(2,0,'Cannot mount FAT'),
-                                     (3,0,'No 1.44 MB images'),(0,1,'Smart IO not ready')]:
+                                     (3,0,'No floppy images'),(0,1,'Smart IO not ready')]:
             b = CardBoard()
             b.error, b.corrupt = error, corrupt
             b.open_catalog()

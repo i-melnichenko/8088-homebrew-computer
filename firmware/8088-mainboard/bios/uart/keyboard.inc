@@ -25,8 +25,11 @@ monitor_keyboard_event:
     mov ax, [es:DECODE_BUFFER + 5]
     test ax, ax
     jz keyboard_request_error
+    cmp ax, WARM_BOOT_KEY
+    je .check_retry
     test al, 80h
     jnz keyboard_request_error
+.check_retry:
     mov dl, [es:DECODE_BUFFER + 2]
     cmp byte [es:API_HOST_VALID], 0
     je .new
@@ -40,7 +43,7 @@ monitor_keyboard_event:
     jnz .enqueue
     call api_key_scan
 .enqueue:
-    call keyboard_enqueue
+    call keyboard_event
     pop ax
     jc .full
     mov [es:API_HOST_KEY], ax

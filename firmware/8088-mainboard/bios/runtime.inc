@@ -15,19 +15,9 @@ RT_UART equ 2
 RT_HZ equ 18                    ; integer hint; exact period is 65536 PIT clocks
 RT_DIVISOR equ 0                  ; PIT encodes divisor 65536 as zero
 
-; All routines below preserve registers unless explicitly documented.
-runtime_initialize:
-    RUNTIME_ENTER
-    push ax
-    push cx
-    push di
-    mov di, RT_FLAGS
-    xor ax, ax
-    mov cx, (RT_END - RT_FLAGS) / 2
-    rep stosw
-    mov byte [es:RT_PAUSED], 1
-    cmp byte [es:BIOS_STATE_BASE + PIC_PRESENT], 1
-    jne .done
+; Restore the BIOS IRQ handlers without touching disk or UART state. IF=0.
+; Clobbers AX. All other routines preserve registers unless documented.
+runtime_vectors:
     push es
     xor ax, ax
     mov es, ax
@@ -45,6 +35,21 @@ runtime_initialize:
     mov [es:(PIC_VECTOR_BASE + 6) * 4 + 2], ax
     mov [es:(PIC_VECTOR_BASE + 7) * 4 + 2], ax
     pop es
+    ret
+
+runtime_initialize:
+    RUNTIME_ENTER
+    push ax
+    push cx
+    push di
+    mov di, RT_FLAGS
+    xor ax, ax
+    mov cx, (RT_END - RT_FLAGS) / 2
+    rep stosw
+    mov byte [es:RT_PAUSED], 1
+    cmp byte [es:BIOS_STATE_BASE + PIC_PRESENT], 1
+    jne .done
+    call runtime_vectors
     cmp byte [es:BIOS_STATE_BASE + PIT_PRESENT], 1
     jne .uart
     cmp byte [es:BIOS_STATE_BASE + PIT_RUNNING], 1
@@ -147,7 +152,7 @@ runtime_uart_probe:
     mov al, 0FFh
     out PIC_MASK, al
     mov dx, UART_MCR
-    mov al, 0Bh                   ; external UART, OUT2, RTS, DTR
+    mov al, UART_MCR_IRQ
     out dx, al
     mov dx, UART_FCR
     mov al, UART_FCR_ENABLE
@@ -210,7 +215,7 @@ runtime_resume:
     jz .mask
     and bl, 0EFh
     mov dx, UART_MCR
-    mov al, 0Bh                   ; UART initialization clears OUT2; restore IRQ mode
+    mov al, UART_MCR_IRQ
     out dx, al
     mov dx, UART_IER
     mov al, 1
@@ -227,6 +232,12 @@ runtime_resume:
     RUNTIME_LEAVE
     jmp runtime_enable
 
+; Check once on BIOS entry with IF clear, before IRQ4 or any host traffic.
+; AX is disposable here. Internal polling loops use runtime_enable directly.
+runtime_api_enable:
+    push dx
+    call runtime_uart_check
+    pop dx
 runtime_enable:
     RUNTIME_ENTER
     cmp byte [es:RT_PAUSED], 0
@@ -307,6 +318,43 @@ runtime_smart_handler:
     pop ax
     iret
 
+; Rev. 2 mirrors COM1 at 2F0h. MS-DOS 3.31 IO.SYS writes FFh to 2F2h..2F7h,
+; leaving DLAB, break and loopback set. Only repair that combination. The
+; divisor and IER are intact. Keep queued data and restore the RX trigger.
+; IF=0. Clobbers AL, DX. CF=1 if RBR is still hidden by DLAB.
+runtime_uart_check:
+    mov dx, UART_LCR
+    in al, dx
+    test al, UART_LCR_DLAB
+    jz .done                       ; TEST cleared CF
+    cmp al, 0FFh
+    jne .busy
+    mov dx, UART_MCR
+    in al, dx
+    and al, UART_MCR_MASK
+    cmp al, UART_MCR_MASK
+    jne .busy                      ; IRQ4 between the two OUTs
+    mov dx, UART_LCR
+    mov al, UART_LCR_8N1
+    out dx, al
+    mov dx, UART_FCR
+    mov al, UART_FCR_FIFO
+    out dx, al
+    mov dx, UART_IER
+    in al, dx
+    test al, 1
+    mov al, UART_MCR_DTR_RTS
+    jz .external
+    mov al, UART_MCR_IRQ
+.external:
+    mov dx, UART_MCR
+    out dx, al
+.done:
+    ret
+.busy:
+    stc
+    ret
+
 runtime_uart_handler:
     RUNTIME_ENTER
     push ax
@@ -314,6 +362,8 @@ runtime_uart_handler:
     push cx
     push dx
     inc word [es:RT_UART_IRQS]
+    call runtime_uart_check
+    jc .done                       ; never enqueue a divisor byte as input
     mov cx, 32                    ; bounded FIFO drain; RX/timeout IRQs only
 .read:
     mov dx, UART_LSR

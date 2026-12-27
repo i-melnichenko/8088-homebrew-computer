@@ -342,11 +342,16 @@ void setup() {
     esp_log_level_set("*", ESP_LOG_NONE);
     ota::bootIfRequested(otaStatus);
     keyboard::begin();
+    network::begin();
 }
 
 void loop() {
     pollMailbox();
     if (!disk.active()) network::poll();
+    // The BIOS enables the debugger once an OS runs.
+    static uint32_t repeated = 0;
+    if (const uint32_t now = millis(); now != repeated)
+        keyboard::repeat(repeated = now, debugger.enabled, tft::graphics.active);
     if (keyboard::takeFpsToggle() && armed && !debugger.active && tft::graphics.active)
         tft::graphics.toggleFps();
     if (keyboard::takeBreak() && armed && debugger.enabled && !debugger.active)

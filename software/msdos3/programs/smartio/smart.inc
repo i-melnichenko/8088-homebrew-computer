@@ -240,12 +240,12 @@ error_texts:
     dw err_link, 0, err_card, 0, err_fat, 0, err_empty, fix_empty
     dw err_image, 0, err_transfer, 0, err_command, 0, err_locked, 0
     dw err_transfer, 0, err_link, 0, err_used, fix_used, err_settings, 0
-    dw err_none, fix_none
+    dw err_none, fix_none, err_sync, 0, err_clock, 0
 .end:
 err_link:     db 'Smart IO not ready',0
 err_card:     db 'SD card not ready',0
 err_fat:      db 'Cannot mount FAT',0
-err_empty:    db 'No 1.44 MB images',0
+err_empty:    db 'No floppy images',0
 fix_empty:    db 'Put .IMG in root',0
 err_image:    db 'Image unavailable',0
 err_transfer: db 'SD transfer failed',0
@@ -256,6 +256,8 @@ fix_used:     db 'Drive A holds it',0
 err_settings: db 'Settings error',0
 err_none:     db 'No disk inserted',0
 fix_none:     db 'Select an image',0
+err_sync:     db 'Waiting for NTP. Try again shortly.',0
+err_clock:    db 'Clock unavailable. Connect to Wi-Fi first.',0
 
 states:
     dw state_offline, scanning, connecting, state_connected, scanning

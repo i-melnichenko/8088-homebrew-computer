@@ -469,7 +469,11 @@ ui_slot:
     mov si, ui_capacity_label
     cmp dl, 6
     je .label
-    mov si, ui_capacity
+    xor bx, bx
+    mov bl, [es:SD_DRIVE]
+    mov bl, [ss:SD_MEDIA+bx]
+    shl bx, 1
+    mov si, [ui_capacities+bx]
     jmp short .text
 .filename:
     mov si, ui_none
@@ -627,7 +631,6 @@ ui_test_ram: db 'Test RAM',0
 ui_image_label: db 'Image',0
 ui_access_label: db 'Access',0
 ui_capacity_label: db 'Capacity',0
-ui_capacity: db '1.44 MB',0
 ui_none: db 'Empty',0
 ui_modes: dw ui_unset, ui_readonly, ui_writable, ui_missing_image
 ui_unset: db '-',0

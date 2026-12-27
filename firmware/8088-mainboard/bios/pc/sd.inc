@@ -11,14 +11,17 @@ SD_RW         equ 2
 SD_MISSING    equ 3
 SD_PACKED     equ 11
 SD_PROTECTED  equ 7
-; Wi-Fi and OTA records for INT 60h. Their argument lies outside both images.
+; Smart IO service records. Their argument lies outside both images.
 NET_STATUS    equ 12
 NET_COMMAND   equ 13
 NET_CATALOG   equ 14
+NET_CLOCK     equ 15
+NET_CLOCK_PENDING equ 13
 NET_MARKER    equ 0F57h
 NET_STATUS_SIZE  equ 64
 NET_COMMAND_SIZE equ 98
 NET_CATALOG_SIZE equ 1 + 12 * 34
+NET_CLOCK_SIZE equ 12
 SD_WRITE_ERR  equ 8
 SD_MAX        equ 16
 SD_NAME       equ 17
@@ -286,6 +289,9 @@ sd_record_size:
     mov cx, NET_CATALOG_SIZE
     cmp al, NET_CATALOG
     je .found
+    mov cx, NET_CLOCK_SIZE
+    cmp al, NET_CLOCK
+    je .found
     stc
 .found:                              ; equal operands clear CF
     ret
@@ -319,13 +325,28 @@ sd_exchange:
     call sd_request
     mov byte [es:BIOS_STATE_BASE + SMART_SETTLE], 0
     mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_IDLE
-    jc .done
+    jc .failed
     cmp byte [es:BIOS_STATE_BASE + SMART_SESSION], SMART_DISPLAY
     jne .ok
     mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_READY
 .ok:
     clc
-.done:
+    ret
+.failed:
+    ; An offline or older module has no clock. Keep its video session and
+    ; replace the 5xh status in U8 before 60h can mistake it for a key.
+    cmp byte [es:SD_OPERATION], NET_CLOCK
+    jne .error
+    cmp byte [es:BIOS_STATE_BASE + SMART_SESSION], SMART_DISPLAY
+    jne .error
+    push ax
+    mov bx, (SMART_CONTROL << 8) | SMART_PARK
+    call smart_word
+    pop ax
+    jc .error
+    mov byte [es:BIOS_STATE_BASE + SMART_PHASE], SMART_READY
+.error:
+    stc
     ret
 
 ; ES=bank. Check both records of an SD_CONFIG reply before publishing either.
@@ -346,13 +367,23 @@ sd_publish:
     xor bx, bx
 .record:
     lodsb
+    ; Separate the wire format from access before publishing the legacy
+    ; INT 60h records. A different capacity also signals a disk change.
+    mov ah, al
+    and al, 0Fh
+    mov [si-1], al
+    mov cl, 4
+    shr ah, cl
+    mov cx, SD_NAME
+    inc di
+    cmp ah, [SD_MEDIA+bx]
+    mov [SD_MEDIA+bx], ah
+    jne .changed
     call .ready
     mov ah, al
-    mov al, [di]
-    inc di
+    mov al, [di-1]
     call .ready
     cmp al, ah
-    mov cx, SD_NAME
     jne .changed
     repe cmpsb
     je .same
@@ -378,8 +409,16 @@ sd_publish:
     sbb al, al
     ret
 .validate:
-    cmp byte [es:si], SD_MISSING
+    mov al, [es:si]
+    cmp al, SD_MISSING
+    jbe .mode
+    cmp al, 22h                      ; 11h/12h (360 KB), 21h/22h (720 KB)
     ja .invalid
+    and al, 0Fh
+    dec al
+    cmp al, SD_RW
+    jae .invalid
+.mode:
     cmp byte [es:si+SD_NAME], 0
     jne .invalid
     cmp byte [es:si], 0

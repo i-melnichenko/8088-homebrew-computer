@@ -7,6 +7,9 @@ namespace keyboard {
 // expands. Any other key and the modifiers take a record: its type, then
 // 16 bits in three payloads of 20h..5Fh, high bits first.
 constexpr uint8_t flagsRecord = 0x1A, keyRecord = 0x1C;
+// Bit 4 of the first of the three. The BIOS drops a marked key while the
+// program still has an unread one.
+constexpr uint32_t repeatMark = 0x10000;
 
 inline uint8_t shortPayload(uint16_t key) {
     static const struct { uint16_t key; uint8_t payload; } special[] = {
@@ -31,10 +34,12 @@ class Input {
     struct Queue {
         uint16_t items[64];
         uint8_t head = 0, count = 0;
-        bool push(uint16_t key) {
+        bool repeated = false; // the first key, a repeat needs an empty queue
+        bool push(uint16_t key, bool repeat = false) {
             if (count == sizeof items / sizeof items[0]) return false;
             items[(head + count) % (sizeof items / sizeof items[0])] = key;
             ++count;
+            repeated |= repeat;
             return true;
         }
         uint16_t peek() const { return count ? items[head] : 0; }
@@ -42,13 +47,14 @@ class Input {
             if (!count) return;
             head = (head + 1) % (sizeof items / sizeof items[0]);
             --count;
+            repeated = false;
         }
     } keys{}, debugKeys{};
     struct Output {
         uint8_t bytes[4], position = 0, count = 0;
         bool pending() const { return position < count; }
         void single(uint8_t payload) { bytes[0] = payload; position = 0; count = 1; }
-        void record(uint8_t type, uint16_t value) {
+        void record(uint8_t type, uint32_t value) {
             bytes[0] = type;
             bytes[1] = 0x20 + (value >> 12);
             bytes[2] = 0x20 + (value >> 6 & 63);
@@ -60,9 +66,24 @@ class Input {
     HidKeys decoder;
     uint16_t sentFlags = 0; // the BIOS starts each session with zero
     bool active = false, debugging = false, overflow = false;
+    bool heldRead = false; // the program reads held keys itself
+    uint32_t repeatAt = 0;
     Status status = Disconnected;
 
+    void accept(uint16_t key, bool repeated) {
+        if (!active) return;
+        // F11 and F12 stay on the ESP32 unless Ctrl or Alt is held.
+        const bool fps = key == 0x8500 || key == 0x8700, stop = key == 0x8600 || key == 0x8800;
+        if (fps || stop) {
+            if (!repeated) (fps ? fpsPending : breakPending) = !debugging;
+        } else if (debugging) {
+            if (const uint8_t payload = shortPayload(key)) debugKeys.push(payload);
+        } else if (!keys.push(key, repeated)) overflow = true;
+    }
+
 public:
+    // The times of the IBM keyboard, in milliseconds.
+    static constexpr uint32_t repeatDelay = 500, repeatPeriod = 100;
     bool breakPending = false, fpsPending = false;
 
     void reset(Status state) {
@@ -77,6 +98,7 @@ public:
         if (active == on) return;
         active = on;
         debugInput(false);
+        decoder.stopRepeat();
         keys = {};
         output = {};
         sentFlags = 0;
@@ -87,27 +109,35 @@ public:
         breakPending = fpsPending = false;
         if (debugging == on) return;
         debugKeys = {};
+        decoder.stopRepeat();
         debugging = on;
     }
 
-    bool report(const uint8_t *data, size_t length) {
-        if (!decoder.report(data, length, [this](uint16_t key) {
-            if (!active) return;
-            // F11 and F12 stay on the ESP32 unless Ctrl or Alt is held.
-            if (key == 0x8500 || key == 0x8700) fpsPending = !debugging;
-            else if (key == 0x8600 || key == 0x8800) breakPending = !debugging;
-            else if (debugging) {
-                if (const uint8_t payload = shortPayload(key)) debugKeys.push(payload);
-            } else if (!keys.push(key)) overflow = true;
-        })) {
+    bool report(const uint8_t *data, size_t length, uint32_t now) {
+        const uint8_t repeating = decoder.repeating();
+        if (!decoder.report(data, length, [this](uint16_t key) { accept(key, false); })) {
             reset(Unsupported);
             return false;
         }
+        if (decoder.repeating() != repeating) repeatAt = now + repeatDelay;
         status = Ready;
         return true;
     }
 
-    uint8_t controls(bool shiftAction) const {
+    // Call often. A repeat waits until the BIOS has taken the last key. The
+    // BIOS menu gets no repeats, nor does a program that asked for held keys
+    // in a graphics mode.
+    void repeat(uint32_t now, bool osRunning, bool graphics) {
+        if (!graphics) heldRead = false;
+        if (!osRunning || (heldRead && !debugging)) decoder.stopRepeat();
+        if (!decoder.repeating() || int32_t(now - repeatAt) < 0) return;
+        repeatAt = now + repeatPeriod;
+        if (debugging ? debugKeys.count : keys.count || output.pending()) return;
+        decoder.repeat([this](uint16_t key) { accept(key, true); });
+    }
+
+    uint8_t controls(bool shiftAction) {
+        heldRead = true;
         if (status || !active || debugging) return 0;
         const uint8_t held = decoder.controls();
         return (held & 31) | (shiftAction && (held & 32) ? 16 : 0);
@@ -126,8 +156,10 @@ public:
         if (overflow) return Overflow;
         if (!keys.count) return 0;
         const uint16_t key = keys.peek();
+        const bool repeated = keys.repeated;
         keys.pop();
-        if (const uint8_t payload = shortPayload(key)) output.single(payload);
+        if (repeated) output.record(keyRecord, repeatMark | key);
+        else if (const uint8_t payload = shortPayload(key)) output.single(payload);
         else output.record(keyRecord, key);
         return output.bytes[0];
     }

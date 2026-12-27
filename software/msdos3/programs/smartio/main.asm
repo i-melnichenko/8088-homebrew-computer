@@ -1,4 +1,4 @@
-; SMARTIO.COM for MS-DOS 3: drive B, Wi-Fi and updates of the Smart IO
+; SMARTIO.COM for MS-DOS 3: drive B, Wi-Fi, UTC clock and updates of the Smart IO
 ; module while DOS is running. No arguments open the menu, usage is below.
 ; Every request goes through INT 60h, port C0h belongs to the BIOS.
 BITS 16
@@ -147,6 +147,57 @@ cmd_status:
     jc smart_fail
     call print_net
     jmp done
+
+; DOS caches its date. Set it and the time through DOS from a single
+; snapshot, even if the module synchronized after IO.SYS started.
+cmd_time:
+    call no_more
+    mov di, clock
+    mov al, BIOS_SMART_CLOCK
+    call request
+    jc smart_fail
+    mov si, clock + 4
+    call .pair
+    mov al, 100
+    mul dh
+    xor dh, dh
+    add ax, dx
+    mov cx, ax                       ; full binary year
+    call .pair                       ; DH=month, DL=day
+    mov ah, 2Bh
+    int 21h
+    or al, al
+    jnz .invalid
+    mov si, clock
+    call .pair
+    mov cx, dx                       ; CH=hour, CL=minute
+    call .pair                       ; DH=second, DL=0 hundredths
+    mov ah, 2Dh
+    int 21h
+    or al, al
+    jnz .invalid
+    mov si, clock_set
+    call puts_line
+    jmp done
+.invalid:
+    mov si, clock_error
+    jmp fail
+.pair:                               ; two packed BCD bytes at DS:SI -> DH, DL
+    call .binary
+    mov dh, al
+    call .binary
+    mov dl, al
+    ret
+.binary:
+    lodsb
+    mov ah, al
+    and al, 0Fh
+    shr ah, 1
+    shr ah, 1
+    shr ah, 1
+    shr ah, 1
+    aad
+    ret
 
 cmd_list:
     call no_more
@@ -628,12 +679,14 @@ print_net:
 
 commands:
     dw name_status, cmd_status, name_list, cmd_list
+    dw name_time, cmd_time
     dw name_b, cmd_drive, name_b_colon, cmd_drive
     dw name_wifi, cmd_wifi, name_ota, cmd_ota, name_help, cmd_help, 0
 wifi_commands:
     dw name_scan, wifi_scan, name_on, wifi_on, name_off, wifi_off
     dw name_join, wifi_join, name_forget, wifi_forget, 0
 name_status:  db 'STATUS',0
+name_time:    db 'TIME',0
 name_list:    db 'LIST',0
 name_b:       db 'B',0
 name_b_colon: db 'B:',0
@@ -650,6 +703,7 @@ usage:
     db 'Drive B, Wi-Fi and updates of the Smart IO module.',13,10,13,10
     db 'SMARTIO                     Open the menu',13,10
     db 'SMARTIO STATUS              Show drives and Wi-Fi',13,10
+    db 'SMARTIO TIME                Set DOS date and time from Smart IO (UTC)',13,10
     db 'SMARTIO LIST                List images on the microSD card',13,10
     db 'SMARTIO B name.IMG [/R]     Put an image in drive B, /R read only',13,10
     db 'SMARTIO B /R | /W | /E      Read only, read/write or eject',13,10
@@ -659,6 +713,8 @@ usage:
     db 'SMARTIO WIFI FORGET         Erase the saved network',13,10
     db 'SMARTIO OTA                 Update the module over Wi-Fi',13,10,0
 need_dos:       db 'SMARTIO requires MS-DOS 3.',0
+clock_set:      db 'DOS date and time set to UTC.',0
+clock_error:    db 'DOS rejected the date or time.',0
 need_bios:      db 'SMARTIO requires a BIOS with Smart IO requests.',0
 need_video:     db 'The menu requires Smart IO text video. Run SMARTIO /? for commands.',0
 not_found:      db 'No such image on the card. Run SMARTIO LIST.',0
@@ -683,6 +739,7 @@ tries:     resb 1
 images:    resb 1 + 16 * NAME_SIZE
 drives:    resb 2 * DRIVE_SIZE
 net:       resb 64
+clock:     resb 12
 command:   resb COMMAND_SIZE
 networks:  resb 1 + 12 * NETWORK_SIZE
 page:      resw CELLS

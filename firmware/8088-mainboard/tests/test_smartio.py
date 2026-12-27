@@ -2,10 +2,10 @@
 from collections import deque
 import unittest
 
-from test_dos_drives import file_bytes
+from test_dos_drives import double_density, file_bytes
 from test_msdos3 import IMAGE, VERSION
 from test_network import NetworkBoard, status
-from test_sd_boot import KeyboardIRQ, pc
+from test_sd_boot import KeyboardIRQ, UTC_CLOCK, pc
 
 ENTER, ESC, UP, DOWN = 13, 27, 5, 6
 HOME = status(3, b'Home Wi-Fi', b'192.168.4.20', b'-50 dBm')
@@ -97,6 +97,14 @@ class SmartIOUtilityTest(unittest.TestCase):
     def right(self, page, rows):
         return [page[r][21:].strip() for r in rows]
 
+    def test_set_dos_clock_after_late_sync(self):
+        b = self.boot()
+        self.assertIn(b'Clock unavailable', self.run_command(b, 'SMARTIO TIME', 1))
+        b.clock = UTC_CLOCK
+        self.assertIn(b'set to UTC', self.run_command(b, 'SMARTIO TIME'))
+        self.assertIn(b'Thu  2-29-2024', self.run_command(b, 'DATE\r'))
+        self.assertIn(b'Current time is 12:34:', self.run_command(b, 'TIME\r'))
+
     def test_status_list_and_usage(self):
         b = self.boot()
         b.network = HOME
@@ -151,6 +159,19 @@ class SmartIOUtilityTest(unittest.TestCase):
         self.run_command(b, 'SMARTIO B TEST.IMG')
         self.assertIn(b'TEST.IMG\r\n', b.command('TYPE B:TEST.TXT', PROMPT))
         self.assertNotIn(b'HELLO    COM', b.command('DIR B:', PROMPT))
+        self.assertEqual(b.image_b, old)
+
+    def test_change_geometry_in_dos(self):
+        b = self.boot()
+        self.assertIn(b'TEST     TXT', b.command('DIR B:', PROMPT))
+        old = bytes(b.image_b)
+        b.disks[b'ABC.IMG'] = double_density(360)
+        self.run_command(b, 'SMARTIO B ABC.IMG')
+        self.assertIn(b'1 File(s) copied', b.command('COPY HELLO.TXT B:', PROMPT))
+        self.assertEqual(len(b.image_b), 368640)
+        self.assertEqual(b.image_b[5*512:5*512+11], b'HELLO   TXT')
+        self.run_command(b, 'SMARTIO B TEST.IMG')
+        self.assertIn(b'TEST.IMG\r\n', b.command('TYPE B:TEST.TXT', PROMPT))
         self.assertEqual(b.image_b, old)
 
     def test_insert_into_a_drive_that_was_empty_at_boot(self):

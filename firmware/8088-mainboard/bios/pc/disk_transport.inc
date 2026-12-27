@@ -1,9 +1,15 @@
 monitor_disk_mount:
     xor bx, bx
-    cmp word [es:DECODE_BUFFER + 3], 0
-    je .validated
-    cmp word [es:DECODE_BUFFER + 3], 1
+    mov cx, [es:DECODE_BUFFER + 3]
+    jcxz .validated
+    cmp cx, 1
+    je .access
+    cmp cx, 2
     jne keyboard_request_error
+    mov bh, [es:DECODE_BUFFER + 6]
+    cmp bh, 2
+    ja keyboard_request_error
+.access:
     mov bl, [es:DECODE_BUFFER + 5]
     cmp bl, 1
     ja keyboard_request_error
@@ -16,6 +22,7 @@ monitor_disk_mount:
     LOAD_BANK ax
     mov es, ax
     mov [es:PC_WRITABLE], bl
+    mov [es:PC_UART_MEDIA], bh
     mov byte [es:PC_CACHE_VALID], 0
     mov byte [es:PC_MOUNTED], 1
     mov byte [es:PC_PENDING], 0

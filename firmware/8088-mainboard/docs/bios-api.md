@@ -30,6 +30,8 @@ physical 04F0, zero before boot, with signature B105h at 04F2.
 | F800..FBFF | Monitor scratch, debugger frame and private stack after OS boot |
 | FC00..FFFF | BIOS stack reservation |
 
+F000:FFFE holds the model byte FEh of the PC/XT, F000:FFF5 the BIOS date as MM/DD/YY.
+
 ## PC/XT interrupts
 
 | INT | Function |
@@ -40,18 +42,60 @@ physical 04F0, zero before boot, with signature B105h at 04F2.
 | 0Ch | IRQ4 UART receive |
 | 0Fh | Spurious IRQ7 |
 | [10h](#int-10h--text-console) | Text and graphics |
-| 11h | Equipment word, after boot 0041h with Smart IO or 0001h with UART |
+| 11h | Equipment word, after boot 0261h with Smart IO or 0221h with UART: drives, 80×25 color text, COM1. INT 12h reports the RAM |
 | 12h | AX=conventional RAM in KiB |
 | [13h](#int-13h--virtual-floppy) | Virtual floppy |
 | [14h](#int-14h--serialterminal) | UART |
+| [15h](#int-15h--system-configuration) | AH=C0h returns the ROM configuration table |
 | [16h](#int-16h--keyboard) | Keyboard |
+| 17h | There is no printer port. Returns AH=01h, timeout |
 | 19h | Boot drive A at 0000:7C00 with DL=0, DS=ES=SS=0, SP=7C00, IF=1 |
-| 1Ah | AH=00h reads CX:DX ticks since midnight and AL rollovers, then clears the rollovers. AH=01h sets CX:DX below 1800B0h |
+| [1Ah](#int-1ah--clock) | BIOS ticks and Smart IO UTC clock |
 | 1Bh, 1Ch | Ctrl+Break and timer hooks |
+| 1Eh | Pointer to the diskette parameters of drive A, set by INT 19h |
 | [60h](#int-60h--board-services) | Board services |
 
-There is no RTC. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz, BIOS
-timeouts follow it.
+## INT 1Ah — Clock
+
+| AH | Operation |
+| --- | --- |
+| 00h | Read CX:DX ticks since midnight and AL rollovers, then clear the rollovers |
+| 01h | Set CX:DX below 1800B0h and clear the rollovers |
+| 02h | Read UTC time in packed BCD. CH hours, CL minutes, DH seconds, DL zero |
+| 04h | Read UTC date in packed BCD. CH century, CL year, DH month, DL day |
+
+CF is clear on success. RTC reads return AH=0 on success and CF=1, AH=86h
+without a synchronized Smart IO clock, during INT 1Ch or on a transfer error.
+AH=03h and 05h are unsupported. The ESP32 owns the UTC clock.
+
+Before entering the boot sector the BIOS initializes the tick counter from the
+same UTC snapshot. Only a pending synchronization triggers retries, up to ten
+requests about 250 ms apart. If no time was available, the first successful RTC
+read can still initialize the ticks. Setting the ticks explicitly prevents this
+until the next boot. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz,
+and BIOS timeouts follow it.
+
+## Warm boot
+
+After disk boot, **Ctrl+Alt+Del** reloads sector zero of drive A without the
+RAM test or setup prompt. Both microSD selections, access modes, the UART disk
+session and the BIOS ticks survive. A synchronized RTC refreshes the ticks at
+boot. The BIOS rebuilds the interrupt vectors,
+clears the keyboard queue and resets the PIC, PIT and text display. Unsaved
+work is lost.
+
+The BIOS must poll the keyboard or the framed UART to receive the request.
+INT 16h/AH=01h and 11h keep polling Smart IO even when the program leaves a
+key unread or the keyboard queue is full. The BIOS finishes the current call,
+including any disk transfer, or restarts while waiting in INT 16h. At
+`BOOT FAILED`, **Ctrl+Alt+Del** retries drive A. A program that never returns
+to these services can still require the physical Reset button.
+
+Software can set the [BIOS warm boot flag](https://stanislavs.org/helppc/bios_data_area.html)
+by writing 1234h to 0040:0072 and then jump to FFFF:0000. The ROM checks
+for a relocated BIOS with a mounted boot drive and consumes the flag. Without
+a valid session the reset vector runs POST. INT 19h still reloads drive A
+without rebuilding the interrupt vectors.
 
 ## INT 10h — text console
 
@@ -121,8 +165,18 @@ cursor, graphics return to the last text mode. Missing output is not repeated.
 
 ## INT 13h — virtual floppy
 
-Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cylinders,
-2 heads, 18 sectors per track, 512 bytes.
+Smart IO provides drives A (`DL=0`) and B (`DL=1`), UART provides A only. Each
+drive uses the exact raw file length to select its geometry, even on disks
+without a DOS BPB. Both heads use 512-byte sectors.
+
+| Image | Bytes | Cylinders | Sectors per track | AH=08h CX | BL |
+| --- | ---: | ---: | ---: | --- | --- |
+| 360 KB | 368,640 | 40 | 9 | 2709h | 1 |
+| 720 KB | 737,280 | 80 | 9 | 4F09h | 3 |
+| 1.44 MB | 1,474,560 | 80 | 18 | 4F12h | 4 |
+
+The [drive type codes](https://fd.lod.bz/rbil/interrup/bios/1308.html) follow
+the selected medium. An empty Smart IO slot reports the 1.44 MB drive parameters.
 
 | AH | Inputs | Result |
 | --- | --- | --- |
@@ -130,7 +184,8 @@ Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cyl
 | 01h | DL=drive | Last status for this drive |
 | 02h | DL=drive, AL=1..18, CH=cylinder, CL=sector, DH=head, ES:BX=buffer | Read sectors, AL=count on success |
 | 03h | Same inputs as read | Write sectors, CF=1 and AH=03h on a protected image |
-| 08h | DL=drive | CH=79, CL=18, DH=1, DL=installed drive count, BL=4 |
+| 04h | Inputs as for 02h without ES:BX | Verify that the sectors can be read, AL=count on success. Sectors in the BIOS cache are not read again |
+| 08h | DL=drive | CH=last cylinder, CL=sectors per track, DH=1, DL=installed drive count, BL=type, ES:DI=diskette parameters |
 | 15h | DL=drive | AH=2 floppy with a change line on Smart IO, AH=1 without one on UART |
 | 16h | DL=drive | Change line status |
 
@@ -144,7 +199,9 @@ Drives A (`DL=0`) and B (`DL=1`) on Smart IO, A only on UART. Geometry is 80 cyl
 | 20h | Write failure |
 | 80h | Drive missing, empty or unavailable, timeout |
 
-Transfers work only after OS boot. There is no disk-parameter table at ES:DI.
+Transfers work only after OS boot and may cross tracks. The BIOS checks the
+whole range before transferring any sectors. INT 19h sets INT 1Eh from A.
+Replacing that vector in DOS leaves the BIOS geometry of each drive intact.
 
 AH=16h follows the PC/AT:
 
@@ -188,6 +245,30 @@ AH bit 7 reports a timeout. In terminal mode output goes through a 64-byte queue
 AH is 60h on success, 80h on timeout. Raw receive is unavailable in framed modes. In
 keyboard-only mode boardctl does not show output.
 
+On Rev. 2, U7 decodes A7..A5 and the UART uses A2..A0. Ports 2F0h..2F7h therefore
+mirror COM1. During boot, MS-DOS 3.31 IO.SYS writes FFh to 2F2h..2F7h. On entry
+to a BIOS service or IRQ4, the ROM checks for LCR=FFh and all five MCR bits set.
+It restores 8N1, external I/O and the one-byte receive trigger without changing
+the divisor or interrupt enables. The original write to 2F2h can clear bytes
+already in the hardware FIFOs. If a request is lost, `boardctl` retries with
+the same sequence number. Other direct UART programming remains unsupported.
+
+## INT 15h — system configuration
+
+AH=C0h returns CF=0, AH=00h and ES:BX=F000:E6F5. AL is preserved. The table
+stays at this address across disk boots. All other functions return CF=1 and
+AH=86h with ES:BX unchanged.
+
+| Offset | Value | Meaning |
+| --- | --- | --- |
+| 00h | 0008h (word) | Number of bytes after this word |
+| 02h | FEh | PC/XT model, also at F000:FFFE |
+| 03h | 00h | Submodel |
+| 04h | 00h | Initial BIOS revision for this interface |
+| 05h..09h | All zero | No optional features advertised |
+
+Use INT 11h and INT 12h for installed equipment and conventional memory.
+
 ## INT 16h — keyboard
 
 | AH | Result |
@@ -199,7 +280,7 @@ keyboard-only mode boardctl does not show output.
 | 10h | As 00h with all codes of an enhanced keyboard |
 | 11h | As 01h with all codes of an enhanced keyboard |
 | 12h | AL as in 02h, AH=left and right Ctrl/Alt and held toggle keys |
-| 80h | Graphics only. AX bits 0..4 report Right, Left, Down, Up and F1 held on the BLE keyboard. In mode 13h either Shift key also sets bit 4. CF=0 on success. Leaves queued presses intact |
+| 80h | Graphics only. AX bits 0..4 report Right, Left, Down, Up and F1 held on the BLE keyboard. In mode 13h either Shift key also sets bit 4. CF=0 on success. Leaves queued presses intact. Held keys then stop repeating until the mode changes to text |
 
 - Only AH=01h and 11h change ZF.
 - AH=00h and 01h return the codes of an 83-key keyboard. They skip other keys, such as
@@ -222,7 +303,12 @@ have no modifiers.
 
 - **Ctrl+Break** empties the queue, sets bit 7 of BDA 0471h, calls INT 1Bh and stores a
   zero word, at the next keyboard call.
-- **Not supported:** key repeat, Pause, Print Screen, SysRq, Ctrl+Alt+Del, INT 15h/AH=4Fh,
+- **Key repeat:** after OS boot, a held key repeats after 500 ms, up to ten times
+  a second. The BIOS drops a repeat while the queue holds an unread key, so a slow
+  program stops soon after the release. UART keys repeat as on the host.
+- **Ctrl+Alt+Del** requests a [warm boot](#warm-boot). The chord is ignored in
+  setup. INT 16h/AH=05h can only enqueue a key.
+- **Not supported:** Pause, Print Screen, SysRq, INT 15h/AH=4Fh,
   scan codes at port 60h, setting the lock state through 0417h.
 - **Queue:** the BDA ring holds fifteen keys from UART and Smart IO. 0480h and 0482h give
   its limits.
@@ -246,7 +332,9 @@ one payload. 00h..04h are statuses.
 | 1Fh | F12 |
 
 A 16-bit value takes three payloads: 20h plus bits 15..12, 11..6 and 5..0. Any payload
-outside 20h..5Fh ends an incomplete record. Key 0000h is Ctrl+Break. The modifier value
+outside 20h..5Fh ends an incomplete record. A repeat of a held key is always a 1Ch
+record with bit 4 set in the first of the three. Key 0000h is Ctrl+Break. Key 53FFh
+is Ctrl+Alt+Del, captured at key press and never repeated. The modifier value
 is BDA 0417h in the low byte and 0418h in the high byte, with right Ctrl and right Alt
 in bits 2 and 3. A session starts with all modifiers off. Modifier changes go ahead of
 waiting keys.
@@ -332,6 +420,7 @@ access port C0h themselves.
 | 0Ch | Read 64 bytes | Wi-Fi and OTA status |
 | 0Dh | Write 98 bytes | Wi-Fi or OTA command |
 | 0Eh | Read 409 bytes | Networks found by the last scan, consumed by reading |
+| 0Fh | Read 12 bytes | UTC time, date and ticks from one sample. Leaves BIOS ticks unchanged |
 
 - **AL=05h:** a nonzero BX changes drive B: 0110h..011Fh selects an image from the last
   list, 0120h read-only, 0130h read/write, 0140h ejects. Flush buffers and close files
@@ -339,7 +428,7 @@ access port C0h themselves.
 - **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
   [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols. Erase the
   password in your buffer after the call.
-- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Ch, 80h for
+- **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Eh, 80h for
   no valid answer or 86h for an invalid call. After 80h read the state again, the change
   may have been applied.
 

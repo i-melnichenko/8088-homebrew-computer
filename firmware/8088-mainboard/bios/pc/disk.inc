@@ -1,5 +1,5 @@
-; Floppy INT 13h subset: reset, status, CHS read/write, parameters, type and
-; change line.
+; Floppy INT 13h subset: reset, status, CHS read/write/verify, parameters, type
+; and change line.
 pc_disk:
     API_ENTER
     test dl, dl
@@ -18,6 +18,8 @@ pc_disk:
     cmp ah, 2
     je .transfer
     cmp ah, 3
+    je .transfer
+    cmp ah, 4
     je .transfer
     cmp ah, 8
     je .parameters
@@ -49,11 +51,17 @@ pc_disk:
     cmp byte [es:PC_MOUNTED], 1
     RUNTIME_LEAVE
     jne .not_ready
-    mov word [ss:bp - 6], 4F12h ; cylinder 79, 18 sectors
+    call pc_geometry
+    mov cx, [di]                 ; last cylinder, sectors per track
+    mov [ss:bp - 6], cx
     inc al
     mov ah, 1
     mov [ss:bp - 8], ax
-    mov byte [ss:bp - 4], 4     ; 1.44-MiB floppy
+    mov cl, [di+PC_TYPE]
+    mov [ss:bp - 4], cl
+    add di, PC_DPT
+    mov [ss:bp - 12], di
+    mov [ss:bp - 16], cs
     xor ax, ax
     jmp .save_status
 .type:
@@ -110,35 +118,33 @@ pc_disk:
     cmp al, 18
     ja .invalid
     mov si, ax                ; sectors remaining
-    cmp ch, 80
-    jae .invalid
-    test cl, 0C0h
-    jnz .invalid
+    call pc_geometry
+    cmp ch, [di+1]
+    ja .invalid
     cmp dh, 1
     ja .invalid
-    mov al, ch
-    xor ah, ah
-    shl ax, 1
-    xor ch, ch
-    mov dl, dh
-    xor dh, dh
-    add ax, dx
-    mov dx, 18
-    mul dx
     cmp cl, 1
     jb .invalid
-    cmp cl, 18
+    cmp cl, [di]              ; also rejects cylinder bits 8 and 9
     ja .invalid
+    mov al, ch
+    shl al, 1
+    add al, dh
+    mul byte [di]             ; (cylinder * 2 + head) * sectors per track
+    xor ch, ch
     dec cx
     add ax, cx
-    mov di, ax                ; first LBA
+    mov dx, ax                ; first LBA
     add ax, si
-    cmp ax, 2880
+    cmp ax, [di+PC_COUNT]     ; check the whole span before the first transfer
     ja .invalid
+    mov di, dx
     cmp byte [ss:bp - 8], 0
     je .buffer
     or di, SD_B_TAG            ; remains disjoint across the validated span
 .buffer:
+    cmp byte [ss:bp - 1], 4
+    je .check_change            ; verify has no buffer
     mov ax, si
     mov dx, 512
     mul dx
@@ -186,6 +192,7 @@ pc_disk:
     ja .bad_dest
 .valid_dest:
     pop bx
+.check_change:
     ; As on the AT, the first transfer after a change fails once. DOS then
     ; checks the disk before it writes buffers that belong to the old one.
     mov dl, [ss:bp - 8]
@@ -197,6 +204,8 @@ pc_disk:
     je .write_sector
     call pc_read_sector
     jc .transfer_error
+    cmp byte [ss:bp - 1], 4
+    je .sector_done
     push ds
     push es
     push si

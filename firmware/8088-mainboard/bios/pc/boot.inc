@@ -1,3 +1,91 @@
+PC_WARM_FLAG equ 1234h
+
+; Ctrl+Alt+Del may arrive while pumping a disk transfer or sending video.
+; Finish the BIOS call (or reach an idle INT 16h wait) before abandoning
+; the guest stack. Never restart inside a timer callback or a nested ROM call.
+pc_warm_check:
+    cmp byte [es:DBG_TIMER], 0
+    jne .later
+    cmp word [ss:bp + 4], ROM_SEGMENT
+    jne pc_warm_restart
+.later:
+    ret
+
+pc_warm_restart:
+    cli
+    xor ax, ax
+    mov es, ax
+    mov word [es:0472h], PC_WARM_FLAG
+    jmp 0FFFFh:0000h
+
+; Reset vector, IF=DF=0, DS=ROM, ES=0. Only trust a warm flag left by a
+; booted machine. Until the relocated BIOS bank is checked there is no stack.
+pc_warm_start:
+    cmp word [es:BIOS_BANK_SIGNATURE], 0B105h
+    jne ram_detect
+    mov bx, [es:BIOS_BANK_POINTER]
+    mov ax, bx
+    and ax, 1FFFh
+    cmp ax, 1000h                    ; 1000h, 3000h, ... 9000h
+    jne ram_detect
+    cmp bx, (RAM_END >> 4) - 1000h
+    ja ram_detect
+    mov es, bx
+    cmp word [es:PC_MOUNTED], 0101h  ; mounted and PC_MODE
+    jne ram_detect
+    cmp byte [es:BIOS_STATE_BASE + OS_RUNNING], 1
+    jne ram_detect
+    xor ax, ax
+    mov ss, ax
+    mov sp, 7C00h
+    ; Rebuild the IVT and BDA, consuming the flag. Keep the clock and the
+    ; existing 32 KiB reservation, even if a guest reduced INT 12h memory.
+    push word [ss:046Ch]
+    push word [ss:046Eh]
+    mov dl, [ss:0470h]
+    call api_vectors
+    mov [es:0470h], dl
+    pop word [es:046Eh]
+    pop word [es:046Ch]
+    mov [es:BIOS_BANK_POINTER], bx
+    mov ax, bx
+    mov cl, 6
+    shr ax, cl
+    add ax, 32
+    mov [es:0413h], ax
+    call runtime_vectors
+    mov es, bx
+    xor ax, ax
+    mov [es:PC_PENDING], al
+    mov [es:PC_SD_BOOT], al
+    mov [es:PC_LAST], ax
+    mov [es:PC_CACHE_VALID], al
+    mov [es:PC_BOOT_VALID], al
+    ; Keep framed RX and the last keyboard ACK for boardctl retries.
+    cmp [es:BIOS_STATE_BASE + API_HOST_MODE], al
+    jne .framed
+    mov [es:RT_HEAD], ax             ; head and tail
+    mov [es:RT_LOST], al
+    call monitor_wait_tx_empty
+    call uart_initialize
+.framed:
+    LOAD_STATE ax
+    mov es, ax
+    xor ax, ax
+    mov [es:WARM_PENDING], al
+    mov [es:DBG_PENDING], al
+    mov [es:DBG_BUSY], ax            ; busy and stepping
+    mov [es:DBG_TIMER], al
+    mov [es:TERMINAL_COUNT], al
+    mov [es:TERMINAL_VALID], al
+    mov [es:SMART_PHASE], al         ; video_boot opens a new session
+    mov [es:SMART_SESSION], al
+    mov [es:SMART_RECORD], al
+    call smart_irq_reset
+    call api_console_reset
+    call runtime_resume              ; restore PIC and PIT before reading A:0
+    jmp pc_boot
+
 pc_boot_interrupt:
     cli
     xor ax, ax
@@ -39,7 +127,7 @@ pc_boot:
     call pc_text_clear
     RUNTIME_ENTER
     mov byte [es:PC_MODE], 1
-    mov bx, 0001h                  ; UART A only
+    mov bx, 0221h                  ; COM1, 80x25 color text, UART A only
     cmp byte [es:PC_SD], 0
     je .disk_ready
     or bl, 40h                     ; two microSD drives, even if B is empty
@@ -47,12 +135,17 @@ pc_boot:
 .disk_ready:
     mov word [es:PC_CHANGED], 0    ; the OS has not seen any disk yet
     RUNTIME_LEAVE
+    xor dl, dl
+    call pc_geometry
+    add di, PC_DPT
     xor ax, ax
     mov ds, ax
     mov [0410h], bx
+    mov [1Eh * 4], di               ; drive A, DOS leaves its own copy here
+    mov [1Eh * 4 + 2], cs
     mov ax, cs
     mov ds, ax
-    call runtime_enable
+    call runtime_api_enable
     ; Publish the first disk request before pumping frames for video.
     xor ax, ax
     call pc_read_sector
@@ -71,6 +164,23 @@ pc_boot:
     pop ds
     cmp word [es:7DFEh], 0AA55h
     jne .failed
+    ; PC_SECTOR is free now. Allow a short grace period for DHCP/SNTP
+    ; only when the module explicitly reports a pending synchronization.
+    RUNTIME_ENTER
+    mov byte [es:PC_CLOCK_SET], 0
+    mov bp, 10
+.clock:
+    call pc_read_clock
+    jnc .ready
+    cmp al, NET_CLOCK_PENDING
+    jne .ready
+    dec bp
+    jz .ready
+    mov cx, 250
+    call runtime_delay
+    jmp short .clock
+.ready:
+    RUNTIME_LEAVE
     cli
     xor ax, ax
     mov ds, ax
@@ -91,6 +201,11 @@ pc_boot:
     call pc_print_rom
 .failure_wait:
     call runtime_pump
-    jmp .failure_wait
-pc_boot_error: db 13, 10, 'BOOT FAILED - check disk image; press Reset', 13, 10, 0
+    call smart_keyboard_step
+    call keyboard_take               ; no guest to drain ordinary keys
+    cmp byte [es:WARM_PENDING], 0
+    je .failure_wait
+    jmp pc_warm_restart              ; no interrupt frame at this idle point
+pc_boot_error: db 13, 10, 'BOOT FAILED - check disk image', 13, 10
+               db 'Ctrl+Alt+Del to retry', 13, 10, 0
 

@@ -131,6 +131,21 @@ func TestKeyboardExchangeNoScreenRequests(t *testing.T) {
 	}
 }
 
+func TestWarmBootKeyRequiresExplicitScan(t *testing.T) {
+	s := &keyboardTransport{data: []byte{0, 1}}
+	inputs := make(chan terminalInput, 3)
+	inputs <- terminalInput{char: 0xff}
+	inputs <- warmBootKey
+	inputs <- terminalInput{char: 3}
+	if err := keyboardLoop(t.Context(), client.New(s, nil), inputs, make(chan struct{})); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.requests) != 1 || s.requests[0].Command != protocol.KeyboardEvent ||
+		!bytes.Equal(s.requests[0].Data, []byte{0xff, 0x53}) {
+		t.Fatalf("unexpected requests: %+v", s.requests)
+	}
+}
+
 func TestTerminalKeys(t *testing.T) {
 	for _, test := range []struct {
 		input string
@@ -143,6 +158,11 @@ func TestTerminalKeys(t *testing.T) {
 		{"\x1bOA", terminalInput{scan: 0x48}},
 		{"\x1b[1;5B", terminalInput{scan: 0x50}},
 		{"\x1b[3~", terminalInput{scan: 0x53}},
+		{"\x1b[3;3~", terminalInput{scan: 0x53}},
+		{"\x1b[3;5~", terminalInput{scan: 0x53}},
+		{"\x1b[3;7~", terminalInput{char: 0xff, scan: 0x53}},
+		{"\x1b[3;8~", terminalInput{char: 0xff, scan: 0x53}},
+		{"\x1bO3;7~", terminalInput{scan: 0x53}},
 		{"\x1bOP", terminalInput{scan: 0x3b}},
 		{"\r", terminalInput{char: 13, scan: 0x1c}},
 		{"\n", terminalInput{char: 13, scan: 0x1c}},

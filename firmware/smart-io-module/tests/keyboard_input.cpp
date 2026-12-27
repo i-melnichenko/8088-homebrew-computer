@@ -4,10 +4,11 @@
 
 int main() {
     keyboard::Input input;
+    uint32_t now = 0xFFFFFF00; // the clock wraps during the test
     using Payloads = std::vector<uint8_t>;
     auto report = [&](uint8_t mods, uint8_t a, uint8_t b = 0, uint8_t c = 0) {
         uint8_t data[] = {mods,0,a,b,c,0,0,0};
-        input.report(data, sizeof data);
+        input.report(data, sizeof data, now);
     };
     // Every payload is stable until the mailbox has latched it.
     auto drain = [&]() {
@@ -76,7 +77,7 @@ int main() {
     report(0,82);
     assert(input.controls(false) == 8);
     uint8_t shortPacket[3]{};
-    input.report(shortPacket, sizeof shortPacket);
+    input.report(shortPacket, sizeof shortPacket, now);
     assert(input.peek() == 3 && !input.controls(false));
     report(0,82);
     assert(input.peek() == 5);
@@ -89,6 +90,23 @@ int main() {
     assert(drain() == join({0x1A,0x20,0x24,0x24}, {0x1C,0x22,0x58,0x23}));
     report(1,72);
     assert(drain() == (Payloads{0x1C,0x20,0x20,0x20}));
+    report(0,0);
+    assert(drain() == noFlags);
+
+    // Both Delete keys, either side of Ctrl/Alt, even if released before
+    // the next poll. Holding the chord must never repeat the reset.
+    for (uint8_t del : {76, 99}) {
+        for (uint8_t mods : {5, 65, 20, 80}) {
+            report(mods, del);
+            report(mods, del);
+            report(0, 0);
+            assert(drain() == (Payloads{0x1C,0x25,0x2F,0x5F}));
+        }
+    }
+    report(5,76);
+    assert(drain() == (Payloads{0x1A,0x20,0x2C,0x2C,0x1C,0x25,0x2F,0x5F}));
+    input.repeat(now + 1000, true, false);
+    assert(!input.peek());
     report(0,0);
     assert(drain() == noFlags);
 
@@ -119,4 +137,74 @@ int main() {
     input.capture(false);
     input.capture(true);
     assert(!input.peek());
+
+    // Held keys repeat after 500 ms, ten times a second.
+    bool osRunning = true, graphics = false;
+    auto wait = [&](unsigned ms, bool read = true) {
+        unsigned count = 0;
+        while (ms--) {
+            input.repeat(++now, osRunning, graphics);
+            if (read) count += drain().size();
+        }
+        return count;
+    };
+    // A repeat is a marked record, also of a key with a short payload.
+    const Payloads right = {0x1C,0x34,0x57,0x40};
+    report(0,79);
+    assert(wait(499) == 1 && wait(1) == 4 && wait(99) == 0 && wait(1) == 4);
+    assert(wait(1000) == 40);
+    // A busy program finds one repeat, not a queue of them.
+    assert(wait(1000, false) == 0);
+    report(0,0);
+    assert(drain() == right && wait(1000) == 0);
+
+    // The next key has no mark, neither behind a waiting repeat nor after a
+    // new session has discarded one.
+    report(0,79);
+    assert(wait(499) == 1 && wait(1, false) == 0);
+    report(0,80);
+    report(0,0);
+    report(0,79);
+    assert(drain() == join(right, {7,10}));
+    assert(wait(499) == 0 && wait(1, false) == 0);
+    input.capture(false);
+    input.capture(true);
+    report(0,80);
+    assert(drain() == Payloads{7});
+    report(0,0);
+
+    // F11 and F12 act once.
+    report(0,68);
+    report(0,68,69);
+    input.fpsPending = input.breakPending = false;
+    assert(wait(1000) == 0 && !input.fpsPending && !input.breakPending);
+
+    // Keys pressed in the BIOS menu do not repeat, not even after the boot.
+    osRunning = false;
+    report(0,40);
+    assert(wait(1000) == 1);
+    osRunning = true;
+    assert(wait(1000) == 0);
+
+    // The same holds once a program reads held keys in a graphics mode.
+    report(0,0);
+    graphics = true;
+    report(0,79);
+    assert(wait(1000) == 1 + 6*4);
+    assert(input.controls(false) == 1);
+    assert(wait(1000) == 0);
+    report(0,80);
+    assert(wait(1000) == 1);
+    input.debugInput(true); // the debugger scrolls with held keys
+    report(0,81);
+    assert(wait(1000) == 1 + 6);
+    input.debugInput(false);
+    assert(wait(1000) == 0);
+    report(0,0);
+    graphics = false;
+    report(0,82);
+    assert(wait(1000) == 1 + 6*4);
+    input.reset(keyboard::Disconnected); // link loss while held
+    input.reset(keyboard::Ready);
+    assert(wait(1000) == 0);
 }

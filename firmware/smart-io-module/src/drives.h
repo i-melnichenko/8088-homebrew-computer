@@ -7,6 +7,23 @@ namespace floppy {
 enum Mode : uint8_t { EmptyDrive, ReadOnly, ReadWrite, Missing };
 enum Action : uint8_t { Select = 0x10, SetRO = 0x20, SetRW = 0x30, Eject = 0x40 };
 
+// Only the live configuration reply carries the capacity. Keep the saved
+// access byte unchanged so replacing a file under the same name is safe.
+enum Format : uint8_t { Floppy1440 = 0, Floppy360 = 0x10, Floppy720 = 0x20, Unsupported = 0xff };
+
+inline Format imageFormat(uint64_t bytes) {
+    switch (bytes) {
+    case 720 * blockSize: return Floppy360;
+    case 1440 * blockSize: return Floppy720;
+    case 2880 * blockSize: return Floppy1440;
+    default: return Unsupported;
+    }
+}
+
+inline bool sectorFits(uint16_t lba, uint64_t bytes) {
+    return (uint32_t(lba) + 1) * blockSize <= bytes;
+}
+
 struct Selection {
     uint8_t access;
     char name[nameSize];
@@ -101,7 +118,9 @@ public:
             saved[d] = next;
         }
         for (unsigned d=0; d<2; ++d) {
-            *dst++ = live[d];
+            uint8_t mode = live[d];
+            if (mode == ReadOnly || mode == ReadWrite) mode |= store.format(d);
+            *dst++ = mode;
             memcpy(dst, saved[d].name, nameSize);
             dst += nameSize;
         }

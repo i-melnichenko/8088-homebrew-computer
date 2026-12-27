@@ -22,9 +22,13 @@ type terminalInput struct {
 	scan byte // PC-style scan code; BIOS translates ASCII when zero
 }
 
+// Reserved KEYBOARD_EVENT outside the ASCII range. Raw input cannot set scan.
+var warmBootKey = terminalInput{char: 0xff, scan: 0x53}
+
 // Decode terminal sequences on the PC. The BIOS sees AX-style keys, not ANSI.
 type terminalDecoder struct {
 	escape  byte
+	csi     bool
 	params  string
 	pending *terminalInput
 }
@@ -33,6 +37,7 @@ func (d *terminalDecoder) feed(b byte) (terminalInput, bool) {
 	if d.escape == 1 {
 		if b == '[' || b == 'O' {
 			d.escape, d.params = 2, ""
+			d.csi = b == '['
 			return terminalInput{}, false
 		}
 		d.escape = 0
@@ -72,6 +77,9 @@ func (d *terminalDecoder) feed(b byte) (terminalInput, bool) {
 		case 'S':
 			scan = 0x3e
 		case '~':
+			if d.csi && (d.params == "3;7" || d.params == "3;8") {
+				return warmBootKey, true // Ctrl+Alt+Delete, with or without Shift
+			}
 			switch strings.Split(d.params, ";")[0] {
 			case "1", "7":
 				scan = 0x47
@@ -252,9 +260,9 @@ func interactive(c *client.Client, terminalMode bool, startup terminalOptions) e
 	}()
 	defer func() { close(stop); <-done }()
 	if startup.diskImage != nil && !running {
-		var mount []byte
-		if !startup.diskReadonly {
-			mount = []byte{1}
+		mount, err := diskMountPayload(len(startup.diskImage), startup.diskReadonly)
+		if err != nil {
+			return err
 		}
 		if err := checkStatusReply(c.TransactAttemptsContext(ctx, protocol.Frame{Command: protocol.DiskMount, Data: mount}, 3)); err != nil {
 			return fmt.Errorf("mount disk: %w", err)
@@ -334,7 +342,7 @@ func interactiveLoop(ctx context.Context, c *client.Client, inputs <-chan termin
 			if input.char == 3 {
 				return nil
 			}
-			if input.char >= 128 || input == (terminalInput{}) {
+			if (input.char >= 128 && input != warmBootKey) || input == (terminalInput{}) {
 				continue
 			}
 			pending = &input

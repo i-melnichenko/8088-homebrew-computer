@@ -387,7 +387,7 @@ sd_errors: dw sd_link, sd_none, sd_fat, sd_empty, sd_image, sd_io, sd_update, sd
 sd_link: db 'Smart IO not ready',0
 sd_none: db 'SD card not ready',0
 sd_fat: db 'Cannot mount FAT',0
-sd_empty: db 'No 1.44 MB images',0
+sd_empty: db 'No floppy images',0
 sd_hint: db 'Put .IMG in root',0
 sd_image: db 'Image unavailable',0
 sd_io: db 'SD transfer failed',0

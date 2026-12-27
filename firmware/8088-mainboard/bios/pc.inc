@@ -1,5 +1,5 @@
 ; PC/XT boot services. All persistent fields are in the reserved BIOS bank,
-; never relative to a caller's stack. UART disk is a 1.44-MiB floppy with explicit host write permission.
+; never relative to a caller's stack. UART write permission is explicit.
 PC_MOUNTED equ 800Fh
 PC_MODE equ 8010h
 PC_PENDING equ 8011h
@@ -16,10 +16,13 @@ PC_CACHE_VALID equ 8020h
 PC_CACHE_LENGTH equ 8021h
 PC_BOOT_SEQUENCE equ 8023h
 PC_BOOT_VALID equ 8024h
+PC_CLOCK_SET equ 8025h        ; BDA initialized from RTC or explicitly set
 SD_START equ 8026h
 SD_OPERATION equ 8028h
 SD_WAIT equ 8029h
 SD_VICTIM equ 802Ah
+SD_MEDIA equ 802Ch             ; two format indices, independent of UART A
+PC_UART_MEDIA equ 802Eh
 SD_TAGS equ 8030h
 SD_DRIVES equ 80A0h            ; two verified mode/name records after cache tags
 PC_CACHE_DATA equ 8200h             ; exact last DISK_DATA payload, <=125 bytes
@@ -32,4 +35,6 @@ PC_SECTOR equ 8300h
 %include "pc/sd.inc"
 %include "pc/disk.inc"
 %include "pc/disk_transport.inc"
+%include "pc/system.inc"
+%include "pc/geometry.inc"
 %include "pc/boot.inc"

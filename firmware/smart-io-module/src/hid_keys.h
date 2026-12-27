@@ -16,6 +16,7 @@ class HidKeys {
     static constexpr int none = -1;
 
     uint8_t held[6] = {}, modifiers = 0, toggles = 0, toggleKeys = 0, altCode = 0;
+    uint8_t lastKey = 0; // repeats while it is held and no other key goes down
 
     // PC scan code of a HID usage. Bit 7 marks the gray keys with an E0 prefix.
     static uint8_t scanCode(uint8_t usage) {
@@ -72,7 +73,7 @@ class HidKeys {
         if (gray) {
             if (scan == 0x1C) return 0xA600;
             if (scan == 0x35) return 0xA400;
-            return scan == 0x53 && !(modifiers & Ctrl) ? 0xA300 : none;
+            return scan == 0x53 ? 0xA300 : none;
         }
         if (scan < 0x3A) return key(scan, 0xF0);
         return scan >= 0x3B && scan <= 0x44 ? key(scan + 0x2D, 0) : none;
@@ -128,6 +129,12 @@ class HidKeys {
         const uint8_t code = scanCode(usage), scan = code & 0x7F;
         const bool gray = code & 0x80;
         if (!code || (modifiers & Gui)) return none;
+        // Modifier updates can overtake queued keys. Send the chord as one
+        // record, once per press, for both Delete and keypad Del.
+        if (scan == 0x53 && (modifiers & Ctrl) && (modifiers & Alt)) {
+            altCode = lastKey = 0;
+            return warmBoot;
+        }
         // Keypad 0 is only Insert while it does not type a digit.
         const uint8_t toggle = toggleOf(code);
         const bool insert = !(modifiers & Alt) && (gray || !!(modifiers & Shift) == !!(toggles & Num));
@@ -145,6 +152,8 @@ class HidKeys {
     }
 
 public:
+    static constexpr uint16_t warmBoot = 0x53FF;
+
     // Low byte as in 0040:0017. High byte: left Ctrl, left Alt, right Ctrl,
     // right Alt, then Scroll Lock, Num Lock, Caps Lock and Insert held down.
     uint16_t flags() const {
@@ -169,7 +178,17 @@ public:
     // Lost connection. The lock states belong to the PC and stay.
     void release() {
         memset(held, 0, sizeof held);
-        modifiers = toggleKeys = altCode = 0;
+        modifiers = toggleKeys = altCode = lastKey = 0;
+    }
+
+    // HID usage of the key that repeats, or zero.
+    uint8_t repeating() const { return lastKey; }
+    void stopRepeat() { lastKey = 0; }
+
+    template<typename Emit>
+    void repeat(Emit emit) {
+        const int result = press(lastKey);
+        if (result > 0) emit(uint16_t(result)); // zero is Ctrl+Break
     }
 
     template<typename Emit>
@@ -180,6 +199,7 @@ public:
         for (auto usage : held)
             if (usage && !memchr(data + 2, usage, 6)) toggleKeys &= ~toggleOf(scanCode(usage));
         const uint8_t released = modifiers & ~data[0];
+        if ((data[0] & ~modifiers) || !memchr(data + 2, lastKey, 6)) lastKey = 0;
         modifiers = data[0];
         if ((released & Alt) && altCode) {
             emit(altCode);
@@ -188,6 +208,7 @@ public:
         for (int i = 2; i < 8; ++i) {
             const uint8_t usage = data[i];
             if (!usage || memchr(held, usage, sizeof held) || memchr(data+2, usage, i-2)) continue;
+            lastKey = usage;
             const int result = press(usage);
             if (result != none) emit(uint16_t(result));
         }

@@ -50,10 +50,30 @@ class LoaderTest(unittest.TestCase):
 
 @unittest.skipUnless(IMAGE.exists(), 'build MS-DOS 3.31 with make msdos3')
 class MSDOS3Test(unittest.TestCase):
+    def test_ctrl_alt_del_reloads_dos_and_keeps_drive_b(self):
+        board = CardBoard(image=IMAGE.read_bytes(), saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')])
+        board.image_b[:] = pc.image_builder.build_fat12(board.image[:512], [])
+        board.keys.append(13)
+        board.run_until(b'\r\nA>', 220)
+        board.command('ECHO KEEP>B:KEEP.TXT', b'\r\nA>')
+        board.command('B:')
+        board.tx.clear()
+        board.keys.extend(key_record(0x53ff))
+        board.run_until(b'\r\nA>', 220)
+        self.assertIn(VERSION, board.tx)
+        self.assertNotIn(b'RAM POST', board.tx)
+        self.assertIn(b'KEEP\r\n', board.command('TYPE B:KEEP.TXT', b'\r\nA>'))
+        self.assertEqual(board.image, IMAGE.read_bytes())
+
     def test_uart_boot_and_program(self):
         session = DOSSession(IMAGE.read_bytes())
         session.boot()
         self.assertIn(VERSION, session.wait_output(b'A>'))
+        board = session.board
+        self.assertIn((0x2f3, 0xff), board.io_writes)
+        self.assertIn((0x2f4, 0xff), board.io_writes)
+        self.assertEqual((board.lcr, board.mcr, board.fcr, board.ier), (3, 0x0b, 1, 1))
+        self.assertEqual(board.uart_divisor, [12, 0])
         self.assertIn(b'Hello from Microsoft MS-DOS!', session.command('HELLO'))
         self.assertIn(VERSION, session.command('VER'))
         self.assertFalse(session.board.absent_accesses)
@@ -109,6 +129,21 @@ class MSDOS3Test(unittest.TestCase):
         self.assertIn(b'SUBDIRECTORY', reboot.command('TYPE TESTDIR\\INNER.TXT'))
         self.assertIn(VERSION, reboot.command('VER'))
 
+    def test_verified_writes_and_missing_printer(self):
+        session = DOSSession(IMAGE.read_bytes(), writable=True)
+        session.boot()
+        session.wait_output(b'\r\nA>')
+        self.assertIn(b'1 File(s) copied', session.command('COPY HELLO.TXT ONE.TXT /V'))
+        session.command('VERIFY ON')
+        self.assertNotIn(b'error', session.command('ECHO CHECKED>TWO.TXT'))
+        self.assertIn(b'CHECKED', session.command('TYPE TWO.TXT'))
+        self.assertEqual(file_bytes(session.image, b'ONE     TXT'),
+                         file_bytes(session.image, b'HELLO   TXT'))
+        failure = session.command('COPY HELLO.TXT PRN', marker=b'Fail?')
+        self.assertIn(b'Not ready error writing device PRN', failure)
+        self.assertNotIn(b'copied', session.command('A'))
+        self.assertFalse(session.board.absent_accesses)
+
     def test_smart_io_memory_and_copy_to_b(self):
         class IRQCard(KeyboardIRQ, CardBoard):
             pass
@@ -119,6 +154,11 @@ class MSDOS3Test(unittest.TestCase):
         board.image_b[:] = pc.image_builder.build_fat12(system[:512], [])
         board.type_keys(b'\r')
         board.run_until(b'A>', 220)
+        self.assertIn(VERSION, board.tx)
+        # With the disk on microSD, COM1 also has to receive raw console input.
+        board.tx.clear()
+        board.rx.extend(b'VER\r')
+        board.run_until(b'\r\nA>')
         self.assertIn(VERSION, board.tx)
         board.tx.clear()
         board.type_keys(b'CHKDSK\r')

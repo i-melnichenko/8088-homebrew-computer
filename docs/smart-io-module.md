@@ -195,6 +195,7 @@ Wait for each tagged reply before advancing.
 | 4, 5, 6 | Invalid image, read failure, invalid request |
 | 7, 8, 9 | Write protected, write failure, CRC mismatch |
 | A, B, C | Image used by the other drive, settings failure, empty drive |
+| D, E | Clock synchronization pending, clock unavailable |
 
 **List (11)** returns a count byte and 16 NUL-padded ASCII names of 17 bytes.
 
@@ -208,12 +209,19 @@ B (1), bits 9–11 are zero and the low byte is the action:
 | 30 | Set read/write |
 | 40 | Eject |
 
-It returns 36 bytes, A then B: a mode byte (0 empty, 1 read-only, 2 read/write,
-3 unavailable) and a 17-byte name. The module saves name and access in NVS under
-`smart-floppy`, keys `a` and `b`.
+It returns 36 bytes, A then B. Each drive has a mode byte and a 17-byte name.
+The low nibble is 0 for empty, 1 for read-only, 2 for read/write or 3 for
+unavailable. The high nibble is 0 for 1.44 MB, 1 for 360 KB or 2 for 720 KB.
+Empty and unavailable drives always have a zero high nibble. A read-only
+360 KB disk therefore returns 11h. The BIOS strips the high nibble for INT 60h
+and reports the geometry through [INT 13h](../firmware/8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
 
-**Mount (12, 1A)** closes both images, requires a boot signature and returns sector
-zero. The BIOS uses 15 instead.
+The module saves only name and access in NVS under `smart-floppy`, keys `a` and
+`b`. It determines capacity from the file length on every open and checks the
+LBA against the selected file before seeking.
+
+**Mount (12, 1A)** closes both images, requires a 1.44 MB image with a boot
+signature and returns sector zero. The BIOS uses 15 for all three formats.
 
 **Read** returns 512 bytes as nibbles or in the
 [packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads), which the BIOS
@@ -238,6 +246,14 @@ nor a video session. Sizes and states are decimal, strings are NUL-padded.
 | 1Ch | Read | 64 bytes. State, SSID[33], IPv4 text[16], signal text[14] |
 | 1Dh | Write | 98 bytes. Action, SSID[33], password[64] |
 | 1Eh | Read | 409 bytes. Count followed by 12 records of SSID[33] and a locked flag (0 or 1) |
+| 1Fh | Read | 12 bytes. UTC time, date and BIOS ticks at the same instant |
+
+The clock reply uses packed BCD in bytes 0–7. The fields are hour (00–23),
+minute, second, zero, century, two-digit year, month and day. Bytes 8–11 hold
+the little-endian count of BIOS ticks since UTC midnight, scaled to 1,573,040
+ticks per day. The usual CRC covers all 12 bytes. Until the first SNTP sync
+the module returns 5Dh while connecting or waiting for time online, or 5Eh
+when offline. Both statuses end the request without a data phase.
 
 - Write CRCs start with the bytes 57 0F. Commit with 51 after all 200 echoes match.
   The BIOS never repeats a command after a lost reply.

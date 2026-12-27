@@ -63,8 +63,9 @@ A question opens with **Cancel** selected.
 | **Diagnostics** | **Memory test**, **IRQ test** |
 | **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |
 
-On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) changes drive B,
-Wi-Fi and the module firmware.
+With a saved network the ESP32 provides [UTC date and time](docs/bios-api.md#int-1ah--clock)
+at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) manages
+drive B, Wi-Fi, the clock and module updates.
 
 ### Diagnostics
 

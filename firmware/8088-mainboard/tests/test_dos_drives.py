@@ -3,7 +3,18 @@ import struct
 import unittest
 
 from dos_session import IMAGE, VERSION
-from test_sd_boot import CardBoard, pc
+from test_sd_boot import CardBoard, UTC_CLOCK, pc
+
+
+def double_density(kb):
+    """Blank DOS FAT12 data disk with two sectors per cluster and 112 root entries."""
+    media, fat_size = {360: (0xfd, 2), 720: (0xf9, 3)}[kb]
+    disk = bytearray(kb * 1024)
+    disk[:11] = b'\xeb\x3c\x90MSDOS3.3'
+    struct.pack_into('<HBHBHHBHHH', disk, 11, 512, 2, 1, 2, 112, kb*2, media, fat_size, 9, 2)
+    for first in (1, 1 + fat_size):
+        disk[first*512:first*512+3] = bytes([media, 255, 255])
+    return disk
 
 
 def file_bytes(image, name):
@@ -30,8 +41,8 @@ class DOSDrivesTest(unittest.TestCase):
         self.system = IMAGE.read_bytes()
         self.data = pc.image_builder.build_fat12(self.system[:512], [])
 
-    def boot(self, a, b, access_a=2, access_b=2):
-        board = CardBoard(image=a, saved=[(access_a, b'OLD.IMG'),
+    def boot(self, a, b, access_a=2, access_b=2, clock=None):
+        board = CardBoard(image=a, clock=clock, saved=[(access_a, b'OLD.IMG'),
                                           (access_b, b'TEST.IMG' if access_b else b'')])
         board.image_b[:] = b
         board.keys.append(13)
@@ -44,6 +55,31 @@ class DOSDrivesTest(unittest.TestCase):
         board.keys.extend(text.encode() + b'\r')
         board.run_until(prompt, 150)
         return bytes(board.tx)
+
+    def test_double_density_data_disks(self):
+        for kb, first_root in [(360, 5), (720, 7)]:
+            with self.subTest(kb=kb):
+                disk = double_density(kb)
+                b = self.boot(self.system, disk)
+                self.assertIn(b'1 File(s) copied', self.command(b, 'COPY HELLO.TXT B:'))
+                self.assertEqual(len(b.image_b), len(disk))
+                self.assertEqual(b.image_b[:512], disk[:512])
+                root = first_root * 512
+                self.assertEqual(b.image_b[root:root+11], b'HELLO   TXT')
+                data = root + 7 * 512
+                text = file_bytes(self.system, b'HELLO   TXT')
+                self.assertEqual(b.image_b[data:data+len(text)], text)
+                self.assertIn(text.strip(), self.command(b, 'TYPE B:HELLO.TXT'))
+
+    def test_dos_utc_clock_and_fat_timestamp(self):
+        b = self.boot(self.system, self.data, clock=UTC_CLOCK)
+        self.assertIn(b'Thu  2-29-2024', self.command(b, 'DATE\r'))
+        self.assertIn(b'Current time is 12:34:', self.command(b, 'TIME\r'))
+        self.command(b, 'ECHO TEST>B:STAMP.TXT')
+        entry = pc.root_entry(b.image_b, b'STAMP   TXT')
+        time, date = struct.unpack_from('<HH', b.image_b, entry + 22)
+        self.assertEqual((date >> 9, date >> 5 & 15, date & 31), (44, 2, 29))
+        self.assertEqual((time >> 11, time >> 5 & 63), (12, 34))
 
     def test_system_file_table_has_room_for_five_files(self):
         program = pc.com("""

@@ -27,6 +27,11 @@ present, [Norton Commander](programs/nc/README.md).
 
 ## Boot
 
+You can also mount existing raw 360 KB and 720 KB images directly. Keep the
+original size. Smart IO allows different formats in A and B, including a
+1.44 MB system disk in A and a 360 KB data disk in B. For booting, the sector
+at offset zero must end in `55 AA`. Data disks do not need that signature.
+
 **microSD:** copy both images to the [card](../../firmware/smart-io-module/README.md#microsd),
 select `MSDOS331.IMG` for **Drive A** (read only is enough) and `DATA.IMG` for **Drive B**,
 then choose **Boot**.
@@ -57,7 +62,7 @@ Before replacing a writable image, [back it up](../README.md#private-files).
 
 ## Smart IO utility
 
-`SMARTIO` changes drive B, sets up Wi-Fi and updates the module. Without arguments it
+`SMARTIO` changes drive B, sets up Wi-Fi, sets the DOS clock and updates the module. Without arguments it
 opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 
 ![SMARTIO on the emulated Smart IO TFT: main menu, image list, Wi-Fi and the OTA question](../../docs/renders/msdos-smartio.png)
@@ -65,6 +70,7 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 | Command | Action |
 | --- | --- |
 | `SMARTIO STATUS` | Show drives and Wi-Fi |
+| `SMARTIO TIME` | Set the DOS date and time from the ESP32 in UTC |
 | `SMARTIO LIST` | List images on the card |
 | `SMARTIO B DATA.IMG` | Put an image in B, `/R` for read only |
 | `SMARTIO B /R`, `/W`, `/E` | Read only, read/write, eject |
@@ -77,6 +83,17 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 - Change drive A in the BIOS menu.
 - Select names with a space in the menu.
 
+### Date and time
+
+Save a network once with `SMARTIO WIFI JOIN network`. On power-up the module
+connects and requests UTC over NTP. DOS picks up the date and time at boot.
+File timestamps also use UTC.
+
+DOS still boots without a network. If the clock becomes available later,
+run `SMARTIO TIME` to apply it without restarting DOS. Check with `DATE` and
+`TIME`, pressing Enter at each prompt to keep the value. Manual changes apply
+to the running system and leave the ESP32 clock intact.
+
 ## Limits
 
 | Program | Limit |
@@ -84,6 +101,7 @@ opens a menu, which needs the TFT. A failed command sets ERRORLEVEL 1.
 | `FORMAT` | Not supported by the BIOS. Copy `data.img` instead |
 | `FDISK` | No hard disk |
 | `MODE` | Writes to PC video RAM |
+| `PRINT`, `PRN` | No printer port, DOS reports `Not ready` |
 | `GWBASIC` | Text only. Ctrl+Break works at `INPUT`, not in a running program. For graphics use [QuickBASIC](programs/quickbasic/README.md) |
 
 Other programs that write to PC video RAM need an adapter. DOS leaves 556.8 KiB for

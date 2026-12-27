@@ -201,7 +201,7 @@ Result catalog(uint8_t *dst) {
         size_t len = strlen(name);
         if ((info.fattrib & (AM_DIR|AM_HID|AM_SYS)) || name[0] == '.' ||
             len < 5 || len >= nameSize || strcasecmp(name+len-4, ".img") ||
-            info.fsize != sectors*blockSize) continue;
+            imageFormat(info.fsize) == Unsupported) continue;
         bool printable = true;
         for (size_t j=0; j<len; ++j)
             if (name[j] < 32 || name[j] > 126) printable = false;
@@ -216,6 +216,10 @@ Result catalog(uint8_t *dst) {
 }
 
 struct CardStore {
+    Format format(unsigned d) const {
+        return imageFormat(f_size(&slots[d].file));
+    }
+
     const char *lookup(unsigned i) const {
         return i < count ? names[i] : nullptr;
     }
@@ -266,7 +270,7 @@ struct CardStore {
         if (result != FR_OK) return BadImage;
         image.opened = true;
         image.writable = rw;
-        if (f_size(&image.file) != sectors * blockSize) {
+        if (format(d) == Unsupported) {
             close(d);
             return BadImage;
         }
@@ -295,12 +299,19 @@ Result request(uint8_t op, uint16_t arg, uint8_t *dst) {
         memcpy(s.name, names[arg], nameSize);
         Result result = store.open(0, s);
         if (result != Ok) return result;
+        // Legacy mount has no way to tell its caller the track geometry.
+        if (store.format(0) != Floppy1440) {
+            store.close(0);
+            return BadImage;
+        }
         arg = 0;
     } else if ((op != Read && op != Write && op != ReadB && op != WriteB) || arg >= sectors)
         return Invalid;
     Image &slot = slots[op == ReadB || op == WriteB];
     if (!slot.opened) return NoDisk;
     FIL &image = slot.file;
+    // FatFs can extend writable files on seek, including during a read.
+    if (!sectorFits(arg, f_size(&image))) return Invalid;
     UINT n = 0;
     DWORD offset = DWORD(arg) * blockSize;
     if (op == Write || op == WriteB) {

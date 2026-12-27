@@ -7,6 +7,14 @@ static uint8_t operation;
 static uint16_t argument;
 static uint8_t saved[floppy::blockSize];
 static floppy::Result writeResult;
+namespace rtc {
+State state = Unavailable;
+time_t now = 1709210040; // 2024-02-29 12:34:00 UTC
+State read(uint8_t *dst) {
+    if (state == Ready) assert(encode(dst, now, 0));
+    return state;
+}
+}
 namespace network {
 unsigned submitted;
 Command lastCommand;
@@ -193,6 +201,25 @@ int main() {
 
     before = requests;
     using namespace network;
+    assert(!rtc::encode(bytes, 0, 0));
+    assert(!rtc::encode(bytes, rtc::now, 1000000));
+    assert(rtc::encode(bytes, 1709251199, 999999));
+    const uint8_t last[] = {0x23,0x59,0x59,0, 0x20,0x24,0x02,0x29, 0xaf,0,0x18,0};
+    assert(!memcmp(bytes, last, sizeof last));
+    assert(rtc::encode(bytes, 1709251200, 0));
+    const uint8_t midnight[] = {0,0,0,0, 0x20,0x24,0x03,0x01, 0,0,0,0};
+    assert(!memcmp(bytes, midnight, sizeof midnight));
+    assert(start(Clock, 0) == (0x50 | Invalid));
+    assert(start(Clock, marker) == (0x50 | NoClock) && !link.active());
+    rtc::state = rtc::Pending;
+    assert(start(Clock, marker) == (0x50 | ClockPending) && !link.active());
+    rtc::state = rtc::Ready;
+    assert(start(Clock, marker) == 0x50);
+    ++rtc::now;                     // time advancing must not tear a reply
+    receive(rtc::size);
+    const uint8_t snapshot[] = {0x12,0x34,0,0, 0x20,0x24,0x02,0x29, 0x6d,0x91,0x0c,0};
+    assert(!memcmp(bytes, snapshot, sizeof snapshot));
+    assert(!link.active() && requests == before);
     current.state = Connected;
     strcpy(current.address, "192.168.10.2");
     assert(start(NetStatus, marker) == 0x50);
@@ -241,6 +268,7 @@ int main() {
     window.state = OtaLan;
     strcpy(window.address, "10.0.0.42");
     updater = &window;
+    assert(start(Clock, marker) == (0x50 | Invalid));
     assert(start(Read, 0) == (0x50 | Invalid));
     assert(start(NetCommand, marker) == (0x50 | Invalid));
     assert(start(NetStatus, 0) == (0x50 | Invalid));
