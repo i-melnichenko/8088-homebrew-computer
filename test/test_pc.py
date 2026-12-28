@@ -1,5 +1,5 @@
 """PC BIOS boot path and native OS tests, executing the real ROM and FAT12 image."""
-import importlib.util
+from importlib import import_module
 import struct
 import subprocess
 import tempfile
@@ -7,10 +7,9 @@ import unittest
 from pathlib import Path
 import test_bios as fw
 from unicorn.x86_const import UC_X86_REG_CS, UC_X86_REG_IP
+import fat
 
-spec = importlib.util.spec_from_file_location('os_image', fw.BIOS.parent.parent/'scripts/make-os-image.py')
-image_builder = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(image_builder)
+image_builder = import_module('make-home8088-image')
 
 # Standard 1.44 MB FAT12 layout. Keep test expectations independent of the builder.
 ROOT = slice(19*512, 33*512)

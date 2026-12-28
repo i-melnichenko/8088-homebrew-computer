@@ -6,29 +6,28 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
-import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
-PROGRAMS = ROOT.parents[1] / 'software/msdos3/programs'
+import fat
 
-
-def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-images = load_module('fat_image', ROOT/'scripts/make-os-image.py')
+# Relative to the repository, the working directory of the tool.
+PROGRAMS = Path('software/msdos3/programs')
 
 
 def zork_files(build_dir, _source):
-    return load_module('msdos_zork', PROGRAMS/'zork/build.py').build_files(build_dir)
+    upstream = build_dir/'zork-upstream'
+    # SETUP.INF: 25 rows, 80 columns, plain ASCII (no ANSI status-line redraw).
+    # Encoding is defined by SSVER="A"-10 and SSHOR=-6 in Infocom's source.
+    return [('ZORK1.EXE', (upstream/'ZORK1.EXE').read_bytes()),
+            ('ZORK1.DAT', (upstream/'zork1.z3').read_bytes()),
+            ('SETUP.INF', b'PJN'),
+            ('ZORKLIC.TXT', (upstream/'LICENSE.txt').read_bytes())]
 
 
-def quickbasic_files(build_dir, source, home='B:'):
-    module = load_module('msdos_quickbasic', PROGRAMS/'quickbasic/build.py')
-    return module.build_files(build_dir, source, home)
+def quickbasic_files(build_dir, source, launcher='qb.com'):
+    spec = importlib.util.spec_from_file_location('msdos_quickbasic', PROGRAMS/'quickbasic/build.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.build_files(build_dir/launcher, source)
 
 
 def commander_files(build_dir, binary):
@@ -39,8 +38,6 @@ def commander_files(build_dir, binary):
     if hashlib.sha256(original).hexdigest() != 'bb1ee65815eb5c4cd425267c657e94963834c5f87558e6c48b3ae8412edb954e':
         raise ValueError(f'{binary}: expected Norton Commander 2.00 (English)')
     target = build_dir/'nc.com'
-    subprocess.run(['nasm', '-f', 'bin', '-I', str(source.parent) + '/',
-                    '-o', target, source/'smart.asm'], check=True)
     programs = [('NC.COM', target.read_bytes()), ('NC.EXE', original)]
     setup = (source/'NC.INI').read_bytes()
     # NC 2.00 saves a zero-based drive for each panel. Changing both A to C
@@ -50,23 +47,15 @@ def commander_files(build_dir, binary):
     return [*programs, ('NC.INI', setup)], [*programs, ('NC.INI', hard_setup)]
 
 
-def assemble_game(binary, target):
-    # INCBIN searches the working directory before -I. Pin it to the file we checked.
-    adapter = PROGRAMS/binary.parent.name
-    subprocess.run(['nasm', '-f', 'bin', '-D', f'ORIGINAL="{binary.resolve()}"',
-                    '-o', target.resolve(), 'smart.asm'], cwd=adapter, check=True)
-
-
 def digger_files(build_dir, source):
     binary = source/'DIGGER.COM'
-    # smart.asm replaces hardware entry points at fixed offsets. Never
+    # The adapter replaces hardware entry points at fixed offsets. Never
     # run a different edition's raw-sector routines on the DOS floppy.
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     if digest != 'f3b0dd041b737b4f19ad789b7c680a9881b94d3a273c7eeac4aafb0dc812de84':
-        raise ValueError('unsupported DIGGER.COM revision for Smart IO')
-    target = build_dir/'digger.com'
-    assemble_game(binary, target)
-    return [('DIGGER.COM', target.read_bytes()), ('DIGGER.TXT', (source/'DIGGER.TXT').read_bytes())]
+        raise ValueError('unsupported DIGGER.COM revision')
+    return [('DIGGER.COM', (build_dir/'digger.com').read_bytes()),
+            ('DIGGER.TXT', (source/'DIGGER.TXT').read_bytes())]
 
 
 def prince_files(build_dir, source):
@@ -74,10 +63,8 @@ def prince_files(build_dir, source):
     original = binary.read_bytes()
     digest = hashlib.sha256(original).hexdigest()
     if digest != '1315bbf282c85a5d014ff4ef24b3a015f639a503044b43abe17fe0a33e55341d':
-        raise ValueError('unsupported PRINCE.EXE revision for Smart IO (expected DOS 1.3)')
-    target = build_dir/'prince.exe'
-    assemble_game(binary, target)
-    patched = target.read_bytes()
+        raise ValueError('unsupported PRINCE.EXE revision (expected DOS 1.3)')
+    patched = (build_dir/'prince.exe').read_bytes()
     # DOS adds the load segment to each of these words at EXEC time.
     count, paragraphs = struct.unpack_from('<HH', original, 6)
     table = struct.unpack_from('<H', original, 24)[0]
@@ -87,7 +74,7 @@ def prince_files(build_dir, source):
     for offset, segment in struct.iter_unpack('<HH', original[table:table+4*count]):
         pos = header + segment * 16 + offset
         if original[pos:pos+2] != patched[pos:pos+2]:
-            raise ValueError('Smart IO code overlaps a PRINCE.EXE relocation')
+            raise ValueError('the adapter overlaps a PRINCE.EXE relocation')
     # DOS 1.3 reads a 27-byte CONFIG.DAT. Video driver 5 is VGA, sound is off.
     resources = ('CDUNGEON CPALACE FAT GUARD GUARD1 GUARD2 IBM_SND1 IBM_SND2 KID LEVELS '
                  'PRINCE PV SHADOW SKEL TITLE VDUNGEON VIZIER VPALACE').split()
@@ -160,7 +147,7 @@ def data_image(boot, serial, label, files):
     # Reuse the floppy BPB without the DOS system files.
     sector = bytearray(boot)
     struct.pack_into('<I11s', sector, 39, serial, label.ljust(11, b' '))
-    return images.build_fat12(sector, files)
+    return fat.build_fat12(sector, files)
 
 
 GAMES = {
@@ -171,13 +158,10 @@ GAMES = {
 
 
 def hard_disk_programs(build_dir, originals):
-    # Keep the B: launchers and disk images untouched when building C:.
-    work = build_dir/'hdd'
-    work.mkdir(exist_ok=True)
     directories = [
-        ('QB45', quickbasic_files(work, originals/'quickbasic', r'C:\QB45')),
-        ('DIGGER', digger_files(work, originals/'digger')),
-        ('PRINCE', prince_files(work, originals/'pop')),
+        ('QB45', quickbasic_files(build_dir, originals/'quickbasic', 'qb-hdd.com')),
+        ('DIGGER', digger_files(build_dir, originals/'digger')),
+        ('PRINCE', prince_files(build_dir, originals/'pop')),
         ('ZORK1', zork_files(build_dir, originals/'zork')),
     ]
     # CD only changes the directory on the selected drive. Qualify the
@@ -198,8 +182,8 @@ def main():
     mode.add_argument('--msdos3', type=Path, metavar='DISK', help='MS-DOS 3.31 disk, raw or in PCjs JSON')
     mode.add_argument('--game', choices=GAMES, help='build only this game disk for B:')
     mode.add_argument('--quickbasic', action='store_true', help='build the QuickBASIC disk for B:')
-    parser.add_argument('--originals-dir', type=Path, default=ROOT.parents[1]/'private/originals')
-    parser.add_argument('--build-dir', type=Path, default=ROOT/'build')
+    parser.add_argument('--originals-dir', type=Path, default=Path('private/originals'))
+    parser.add_argument('--build-dir', type=Path, default=Path('private/build'))
     parser.add_argument('--hard-disk-mb', type=int, default=32, help='size of the C: system disk (5..256 MB)')
     parser.add_argument('--drive', choices=('A', 'C'), help='build only this MS-DOS system disk (default: both)')
     args = parser.parse_args()
@@ -214,7 +198,8 @@ def main():
             serial, label, get_files = GAMES[args.game]
         target = build_dir/((args.game or 'qb45') + '.img')
         try:
-            files = get_files(build_dir, args.originals_dir/(args.game or 'quickbasic'))
+            source = args.originals_dir/(args.game or 'quickbasic')
+            files = get_files(build_dir, source)
         except FileNotFoundError as error:
             parser.error(f'{target}: missing {error.filename}')
         except ValueError as error:
@@ -233,13 +218,13 @@ def main():
         floppy_nc, hard_nc = commander_files(build_dir, nc_exe)
         if args.drive != 'C':
             files = system_files(dos, hello, smartio, 'A')
-            image = images.build_fat12(boot, files + floppy_nc, system_count=2)
+            image = fat.build_fat12(boot, files + floppy_nc, system_count=2)
         if args.drive != 'A':
             if not hard_nc:
                 raise ValueError(f'{hard}: missing {nc_exe} (use make msdos3-floppy for A: alone)')
             files = system_files(dos, hello, smartio, 'C')
             launchers, directories = hard_disk_programs(build_dir, args.originals_dir)
-            images.write_hard_disk(hard, boot, files + hard_nc + launchers, args.hard_disk_mb,
+            fat.write_hard_disk(hard, boot, files + hard_nc + launchers, args.hard_disk_mb,
                                    system_count=2, directories=directories)
             print(f'{hard}: {args.hard_disk_mb} MB MS-DOS 3.31 system disk for C: with QB, DIGGER, PRINCE, ZORK1')
     except FileNotFoundError as error:
@@ -250,7 +235,7 @@ def main():
         floppy.write_bytes(image)
         print(f'{floppy}: Microsoft MS-DOS 3.31, FAT12 system disk for A:')
     if floppy_nc:
-        print('Included Norton Commander 2.00 for Smart IO (run NC)')
+        print('Included Norton Commander 2.00 (run NC)')
     else:
         print(f'Skipping Norton Commander: no {nc_exe}')
 

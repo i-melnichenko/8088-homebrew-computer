@@ -5,12 +5,11 @@
 */**/*.kicad_prl
 */**/*_drc_violations.json
 firmware/*/*.bin
-firmware/8088-mainboard/build/
 /tools/boardctl/boardctl
 
 # Python emulator and disk-image builder caches
 __pycache__/
 *.pyc
 
-# Original media, writable disks and backups
+# Build output, original media, writable disks and backups
 /private/

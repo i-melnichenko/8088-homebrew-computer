@@ -1,5 +1,5 @@
 """QNX adapter checks. Only the integration tests need the local OS disk."""
-import importlib.util
+from importlib import import_module
 import unittest
 
 import test_bios as fw
@@ -9,10 +9,7 @@ from test_smart_keyboard import KeyboardIRQ
 
 IMAGE = fw.BIOS.with_name('qnx221.img')
 ADAPTER = fw.BIOS.with_name('qnx-io.bin')
-spec = importlib.util.spec_from_file_location(
-    'qnx_image', fw.BIOS.parents[1] / 'scripts/make-qnx-image.py')
-builder = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(builder)
+builder = import_module('make-qnx-image')
 
 
 class AdapterTest(unittest.TestCase):

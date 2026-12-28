@@ -39,7 +39,7 @@ def file_bytes(image, name):
 class DOSDrivesTest(unittest.TestCase):
     def setUp(self):
         self.system = IMAGE.read_bytes()
-        self.data = pc.image_builder.build_fat12(self.system[:512], [])
+        self.data = pc.fat.build_fat12(self.system[:512], [])
 
     def boot(self, a, b, access_a=2, access_b=2, clock=None):
         board = CardBoard(image=a, clock=clock, saved=[(access_a, b'OLD.IMG'),
@@ -112,7 +112,7 @@ class DOSDrivesTest(unittest.TestCase):
         filename: db 'A:HELLO.TXT',0
         message: db 'FIVE OPEN',13,10,'$'
         """)
-        disk = pc.image_builder.build_fat12(self.system[:512], [('FILES.COM', program)])
+        disk = pc.fat.build_fat12(self.system[:512], [('FILES.COM', program)])
         board = CardBoard.boot_game(disk)
         for _ in range(2):  # DOS should release every handle at process exit.
             self.assertIn(b'FIVE OPEN', board.command('FILES'))
@@ -136,7 +136,7 @@ class DOSDrivesTest(unittest.TestCase):
             int 21h
         message: db 'PROGRAM DONE',13,10,'$'
         """)
-        disk = pc.image_builder.build_fat12(self.system[:512], [('LARGE.COM', program)])
+        disk = pc.fat.build_fat12(self.system[:512], [('LARGE.COM', program)])
         board = CardBoard.boot_game(disk)
         self.assertIn(b'PROGRAM DONE', board.command('LARGE'))
         self.assertIn(VERSION, board.command('VER'))

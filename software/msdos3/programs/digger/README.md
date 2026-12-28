@@ -30,5 +30,5 @@ The game moves by a fixed distance per step. `FRAME` sets eight steps per second
 125 ms. A cycle model at 4.77 MHz gives 29 ms of work per step on average and 52 ms at
 most. The game runs on the board, its frame rate there has not been measured.
 
-[Emulator tests](../../../../firmware/8088-mainboard/tests/test_digger.py) cover play, a
+[Emulator tests](../../../../test/test_digger.py) cover play, a
 lost link, scores and the sprite routines.

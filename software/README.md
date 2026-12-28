@@ -1,12 +1,12 @@
 # Operating systems
 
-Requires NASM, make and Python 3. Run the targets in `firmware/8088-mainboard`, images go
-to its `build/` directory.
+Requires make and Docker. Run the targets from the repository root, images go to
+`private/build/`.
 
 | System | Build | Image | Needs |
 | --- | --- | --- | --- |
 | [HOME8088](home8088/README.md) | `make os` | `home8088.img` | 128 KiB |
-| [MS-DOS 3.31 on C](msdos3/README.md#hard-disk-c) | `make msdos3-hdd` | `hdd-331-all.img` | 640 KiB, DOS, program originals and a host C compiler |
+| [MS-DOS 3.31 on C](msdos3/README.md#hard-disk-c) | `make msdos3-hdd` | `hdd-331-all.img` | 640 KiB, DOS and program originals |
 | [MS-DOS 3.31 on A](msdos3/README.md#system-floppy) | `make msdos3-floppy` | `msdos331.img` | 640 KiB, local DOS disk |
 | [QNX 2.21](qnx/README.md), experimental | `make qnx` | `qnx221.img` | 512 KiB, local QNX disk |
 
@@ -32,7 +32,7 @@ The builders only read the originals. To keep them outside the checkout, pass
 `PRIVATE_DIR=/absolute/path` to make, with `originals/` inside that directory.
 
 Keep writable images in `private/disks/`. A rebuild can replace images in
-`firmware/8088-mainboard/build/` and `make clean` removes that entire directory.
+`private/build/` and `make clean` removes that entire directory.
 
 Store backups in `private/backups/sd/`, `private/backups/eeprom/` or
 `private/backups/disks/`. Keep another copy of important files outside the checkout

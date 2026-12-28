@@ -30,7 +30,7 @@ monitor_bios_flasher_mode:
     mov al, 10
     jmp monitor_reply
 eeprom_monitor_image:
-    incbin "build/flasher.bin"
+    incbin "flasher.bin"
 eeprom_monitor_image_end:
 %if eeprom_monitor_image_end - eeprom_monitor_image > FLASHER_MAX_SIZE
     %error EEPROM monitor exceeds available payload SRAM

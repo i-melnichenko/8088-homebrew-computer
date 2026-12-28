@@ -6,14 +6,14 @@ Experimental port for the revision-2 board. Requires a PIC, a PIT and **512 KiB 
 
 Supply the original 1993 **QNX 2.21 for AT and PS2**
 [3.5-inch disk](https://winworldpc.com/product/qnx/22) as a raw image. The
-[builder](../../firmware/8088-mainboard/scripts/make-qnx-image.py) accepts only SHA-256
+[builder](../../build/8088-disk-builder/scripts/make-qnx-image.py) accepts only SHA-256
 `9855e70e5f3ada86ca01e1994890615da94e44bbde3612e4a7ed215811cb5591`.
 
 Place the image at `private/originals/qnx221/qnx221-original.img` and build from the
 repository root. Use `QNX_IMAGE=/absolute/path/to/qnx.img` to select another location.
 
 ```sh
-make -C firmware/8088-mainboard bios qnx
+make bios qnx
 ```
 
 ## Boot
@@ -26,7 +26,7 @@ QNX writes to the image. For UART use `--disk-readonly` or create a working copy
 
 ```sh
 mkdir -p private/disks
-cp -n firmware/8088-mainboard/build/qnx221.img private/disks/
+cp -n private/build/qnx221.img private/disks/
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk private/disks/qnx221.img --boot
 ```
@@ -43,5 +43,5 @@ kernel, `os.2.21atp`, requires protected mode.
 - One floppy and one text console. Extended keys, full-screen programs, formatting, hard
   disks and networking are untested.
 
-`make -C firmware/8088-mainboard test-qnx` checks boot, login, commands and file writes in
+`make test-qnx` checks boot, login, commands and file writes in
 the emulator. UART login, `pwd` and `tsk` were tested on the board.

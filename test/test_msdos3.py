@@ -19,7 +19,7 @@ class LoaderTest(unittest.TestCase):
     def test_loader_rejects_moved_first_cluster(self):
         # Exercise the boot sector even without a local DOS distribution.
         files = [('IO.SYS', bytes(1024)), ('MSDOS.SYS', bytes(1024))]
-        image = bytearray(pc.image_builder.build_fat12(BOOT.read_bytes(), files, system_count=2))
+        image = bytearray(pc.fat.build_fat12(BOOT.read_bytes(), files, system_count=2))
         pc.move_first_cluster(image, b'IO      SYS', 2848)
         session = DOSSession(bytes(image))
         session.boot()
@@ -50,7 +50,7 @@ class LoaderTest(unittest.TestCase):
     def test_loader_passes_two_clusters_and_the_disk_layout(self):
         stub = self.loader_stub(1024, 33, 0xf0, 0)
         files = [('IO.SYS', stub), ('MSDOS.SYS', bytes(1024))]
-        image = pc.image_builder.build_fat12(BOOT.read_bytes(), files, system_count=2)
+        image = pc.fat.build_fat12(BOOT.read_bytes(), files, system_count=2)
         session = DOSSession(image)
         session.boot()
         session.wait_output(b'Loading MS-DOS 3.31...\r\n+', limit=50)
@@ -60,7 +60,7 @@ class LoaderTest(unittest.TestCase):
         files = [('IO.SYS', stub), ('MSDOS.SYS', bytes(1024))]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/HARD.name
-            pc.image_builder.write_hard_disk(path, BOOT.read_bytes(), files, 32, system_count=2)
+            pc.fat.write_hard_disk(path, BOOT.read_bytes(), files, 32, system_count=2)
             board = CardBoard(hard=path.read_bytes())
         board.keys.append(13)
         board.run_until(b'Loading MS-DOS 3.31...\r\n+', limit=50)
@@ -68,7 +68,7 @@ class LoaderTest(unittest.TestCase):
     def test_mbr_waits_for_a_key_if_the_partition_cannot_boot(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/HARD.name
-            pc.image_builder.write_hard_disk(path, BOOT.read_bytes(), [], 5)
+            pc.fat.write_hard_disk(path, BOOT.read_bytes(), [], 5)
             disk = path.read_bytes()
         message = b'Cannot boot partition. Press a key to retry.'
         for offset in (446, 63*512 + 510):  # inactive or missing boot signature
@@ -91,7 +91,7 @@ class LoaderTest(unittest.TestCase):
         programs = [('LINK.EXE', b'basic')] + [(f'F{i}.TXT', b'x') for i in range(62)]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/HARD.name
-            pc.image_builder.write_hard_disk(path, BOOT.read_bytes(), files, 32,
+            pc.fat.write_hard_disk(path, BOOT.read_bytes(), files, 32,
                                              directories=[('QB45', programs)])
             with path.open('rb') as disk:
                 disk.seek(64*512)
@@ -120,7 +120,7 @@ class LoaderTest(unittest.TestCase):
                                        (128, 6, 8, 128), (256, 6, 16, 128)]:
                 with self.subTest(mb=mb):
                     files = [('TEST.BIN', bytes(spc*512 + 1))]
-                    pc.image_builder.write_hard_disk(path, BOOT.read_bytes(), files, mb)
+                    pc.fat.write_hard_disk(path, BOOT.read_bytes(), files, mb)
                     cylinders = mb * 2048 // 1008
                     self.assertEqual(path.stat().st_size, cylinders * 1008 * 512)
                     sectors = (cylinders - 1) * 1008 - 63
@@ -143,7 +143,7 @@ class LoaderTest(unittest.TestCase):
                     self.assertTrue(first.startswith(bytes.fromhex(chain)))
             for mb in (4, 257):
                 with self.assertRaises(ValueError):
-                    pc.image_builder.write_hard_disk(path, BOOT.read_bytes(), [], mb)
+                    pc.fat.write_hard_disk(path, BOOT.read_bytes(), [], mb)
 
 
 @unittest.skipUnless(HARD.exists(), 'build the full HDD with make msdos3-hdd')
@@ -196,7 +196,7 @@ class MSDOS3Test(unittest.TestCase):
     @unittest.skipUnless(HARD.exists(), 'build the full HDD with make msdos3-hdd')
     def test_hard_disk_programs_from_b(self):
         board = CardBoard(hard=HARD.read_bytes(), saved=[(0, b''), (2, b'TEST.IMG')],
-                          image_b=pc.image_builder.build_fat12(BOOT.read_bytes(), []))
+                          image_b=pc.fat.build_fat12(BOOT.read_bytes(), []))
         board.keys.append(13)
         prompt = b'\r\nC>'
         board.run_until(prompt, 220)
@@ -225,7 +225,7 @@ class MSDOS3Test(unittest.TestCase):
 
     def test_ctrl_alt_del_reloads_dos_and_keeps_drive_b(self):
         board = CardBoard(image=IMAGE.read_bytes(), saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')])
-        board.image_b[:] = pc.image_builder.build_fat12(board.image[:512], [])
+        board.image_b[:] = pc.fat.build_fat12(board.image[:512], [])
         board.keys.append(13)
         board.run_until(b'\r\nA>', 220)
         board.command('ECHO KEEP>B:KEEP.TXT', b'\r\nA>')
@@ -324,7 +324,7 @@ class MSDOS3Test(unittest.TestCase):
         system = IMAGE.read_bytes()
         board = IRQCard(image=system, saved=[(1, b'OLD.IMG'), (2, b'TEST.IMG')],
                         initial_ram=b'\xa5' * 0xa0000)
-        board.image_b[:] = pc.image_builder.build_fat12(system[:512], [])
+        board.image_b[:] = pc.fat.build_fat12(system[:512], [])
         board.type_keys(b'\r')
         board.run_until(b'A>', 220)
         self.assertIn(VERSION, board.tx)
@@ -362,7 +362,7 @@ class MSDOS3Test(unittest.TestCase):
         system = IMAGE.read_bytes()
         if b'NC      COM' not in system[pc.ROOT]:
             self.skipTest('supply Norton Commander 2.00 before make msdos3')
-        board.image_b[:] = pc.image_builder.build_fat12(system[:512], [])
+        board.image_b[:] = pc.fat.build_fat12(system[:512], [])
         board.keys.append(13)
         board.run_until(prompt, 220)
         vectors = [board.cpu.mem_read(n*4, 4) for n in (0x10, 0x14, 0x16, 0x33)]

@@ -57,5 +57,5 @@ for VGA:
 
 CGA frames take 13% less time in motion and 17% less in fights.
 
-[Emulator tests](../../../../firmware/8088-mainboard/tests/test_prince.py) cover the first
+[Emulator tests](../../../../test/test_prince.py) cover the first
 part of level one, a lost link, exit and the drawing routines in both modes.

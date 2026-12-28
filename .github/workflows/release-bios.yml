@@ -27,13 +27,10 @@ jobs:
           persist-credentials: false
 
       - name: Build and test the versioned ROM in the emulator
-        working-directory: firmware/8088-mainboard
-        env:
-          EMULATOR_IMAGE: bios-release
         run: |
           make test BIOS_VERSION="$BIOS_VERSION"
           image="8088-$GITHUB_REF_NAME.bin"
-          docker run --rm "$EMULATOR_IMAGE" cat build/bios.bin > "$image"
+          cp private/build/bios.bin "$image"
           test "$(wc -c < "$image")" -eq 32768
           grep -aFq "8088 BIOS $BIOS_VERSION" "$image"
           sha256sum "$image" > SHA256SUMS
@@ -42,8 +39,8 @@ jobs:
         with:
           name: bios
           path: |
-            firmware/8088-mainboard/8088-${{ github.ref_name }}.bin
-            firmware/8088-mainboard/SHA256SUMS
+            8088-${{ github.ref_name }}.bin
+            SHA256SUMS
           if-no-files-found: error
 
   release:

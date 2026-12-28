@@ -1,8 +1,5 @@
-#!/usr/bin/env python3
 """Build deterministic DOS volumes with one reserved sector and two FATs."""
 import struct
-import sys
-from pathlib import Path
 
 
 FAT_LBA = 1
@@ -13,12 +10,6 @@ HDD_HEADS = 16
 HDD_TRACK = 63
 HDD_CYLINDER = HDD_HEADS * HDD_TRACK
 BPB = struct.pack('<HBHBHHBHHH', 512, 1, FAT_LBA, 2, 224, SECTORS, 0xf0, FAT_SECTORS, 18, 2)
-
-
-def build(boot, kernel, files):
-    if not 0 < len(kernel) <= 8192:
-        raise ValueError('KERNEL.SYS must fit in 8192 bytes')
-    return build_fat12(boot, [('KERNEL.SYS', kernel), *files], system_count=1, max_file_size=0x7b00)
 
 
 def build_fat12(boot, files, *, system_count=0, max_file_size=SECTORS*512):
@@ -178,9 +169,3 @@ def volume_data(boot, files, system_count, max_file_size, directories=()):
     for start in (FAT_LBA, FAT_LBA + fat_sectors):
         image[start*512:(start+fat_sectors)*512] = fat
     return bytes(image)
-
-
-if __name__ == '__main__':
-    out, boot, kernel, *programs = map(Path, sys.argv[1:])
-    out.write_bytes(build(boot.read_bytes(), kernel.read_bytes(), [(p.name, p.read_bytes()) for p in programs]))
-    print(f'{out}: FAT12, 1440 KiB, {len(programs)} programs')

@@ -183,15 +183,14 @@ class FlasherTest(unittest.TestCase):
         self.assertIn('F8000 - F8002', page[4])
 
     def test_standalone_driver_on_external_monitor(self):
-        root = fw.BIOS.parent.parent
+        root = fw.MAINBOARD
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
             (path / 'video').mkdir()
-            (path / 'build').mkdir()
             (path / 'video/smart_flasher.inc').write_text('video_text_start:\n    clc\n    ret\n' + TEST_VIDEO)
             nasm = ['nasm', '-f', 'bin', '-I', str(root/'lib')+'/', '-I', str(root/'bios')+'/']
             subprocess.run(nasm + ['-I', str(root/'bios/programs/flasher')+'/',
-                           '-o', 'build/flasher.bin', root/'bios/programs/flasher/main.asm'],
+                           '-o', 'flasher.bin', root/'bios/programs/flasher/main.asm'],
                            cwd=path, check=True)
             subprocess.run(nasm + ['-D', 'BIOS_VERSION="test"', '-o', 'bios.bin', root/'bios/main.asm'],
                            cwd=path, check=True)

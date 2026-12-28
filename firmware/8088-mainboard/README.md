@@ -6,11 +6,12 @@ F12 debugger and EEPROM updater. Interfaces: [BIOS API](../../docs/bios-api.md),
 
 ## Build
 
-Requires NASM, make and Python 3, for boardctl also Go.
+Requires make and Docker, for boardctl also Go. Run `make` from the repository root. It
+downloads the [build tools](../../build/README.md) as Docker images.
 
-| Target | Result in `build/` |
+| Target | Result in `private/build/` |
 | --- | --- |
-| `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
+| `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label. |
 | `make os` | `home8088.img` |
 | `make msdos3-hdd` | `hdd-331-all.img`, [MS-DOS 3.31 and all programs on C](../../software/msdos3/README.md#hard-disk-c), 32 MB by default (`HARD_DISK_MB=5` to `256`) |
 | `make msdos3-floppy` | `msdos331.img`, [MS-DOS 3.31 on A](../../software/msdos3/README.md#system-floppy) |
@@ -19,8 +20,8 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-`make clean` removes `build/`. Keep originals, writable images and backups in
-[`private/`](../../software/README.md#private-files).
+`make clean` removes `private/build/`. Keep originals, writable images and backups
+in the [other directories of `private/`](../../software/README.md#private-files).
 
 ## Hardware
 
@@ -143,27 +144,22 @@ the image, so check the result in `boardctl` before a restart.
 | `bios/smart_*.inc`, `bios/keyboard.inc` | Mailbox, BLE keyboard, key queue |
 | `bios/programs/flasher/` | EEPROM updater |
 | `lib/` | Hardware drivers, memory map, [SDK](../../docs/bios-api.md#sdk) |
-| `scripts/`, `tests/` | Image builders, emulator and tests |
+| [`build/`](../../build/README.md) | Assembler, disk builder and emulator |
+| [`test/`](../../test) | Board model and tests |
 
 Another display needs its own driver behind `bios/video.inc` and, for F12, a
-`debug_driver_*` implementation. [test_flasher.py](tests/test_flasher.py) and
-[test_debugger.py](tests/test_debugger.py) contain examples without Smart IO.
+`debug_driver_*` implementation. [test_flasher.py](../../test/test_flasher.py) and
+[test_debugger.py](../../test/test_debugger.py) contain examples without Smart IO.
 
 ## Verification
 
-The tests run the assembled ROM in an emulator. They do not check wiring or timing.
+The tests run the assembled ROM in the [emulator](../../build/README.md). They do not check
+wiring or timing. Do not rebuild files in `private/build/` while they run.
 
 | Command | Scope |
 | --- | --- |
-| `make test` | BIOS, HOME8088, DOS boot sectors and QNX adapter in Docker |
+| `make test` | BIOS, Smart I/O, HOME8088, DOS boot sectors and QNX adapter |
 | `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
 | `make test-qnx` | QNX boot, needs the local image |
-| `go -C ../../tools/boardctl test ./...` | Host tool |
+| `go -C tools/boardctl test ./...` | Host tool |
 | `make renders` | Regenerates the BIOS screenshots. Needs Docker, a C++17 compiler, pkg-config and libpng |
-
-Without Docker, install `tests/requirements.txt` and run from the repository root:
-
-```sh
-make -C firmware/8088-mainboard test-images msdos3 quickbasic games BIOS_VERSION=dev
-BIOS_VERSION=dev python3 -m unittest discover -s firmware/8088-mainboard/tests -v
-```

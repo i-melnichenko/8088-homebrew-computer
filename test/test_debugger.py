@@ -316,8 +316,9 @@ class IndependentDebuggerTest(fw.FirmwareTest):
             (path / 'debugger/smart_io.inc').write_text(TEST_DEBUGGER)
             image = path / 'bios.bin'
             subprocess.run(['nasm', '-f', 'bin', '-I', temp+'/', '-I', 'lib/', '-I', 'bios/',
+                            '-I', str(fw.BIOS.parent)+'/',
                             '-D', 'BIOS_VERSION="test"', '-o', str(image), 'bios/main.asm'],
-                           cwd=fw.BIOS.parent.parent, check=True)
+                           cwd=fw.MAINBOARD, check=True)
             with patch.object(fw, 'BIOS', image), patch.object(fw, 'Board', Board):
                 session = pc.Session(disk)
         session.boot()

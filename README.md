@@ -11,16 +11,17 @@ adaptation.
 
 ## Quick start
 
-Build the BIOS, the HOME8088 disk image and the host tool, then boot over UART:
+Build the BIOS, the HOME8088 disk image and the host tool, then boot over UART.
+Requires make, Docker and Go:
 
 ```sh
-make -C firmware/8088-mainboard bios os
+make bios os
 go -C tools/boardctl build -o boardctl ./cmd
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
-  --disk firmware/8088-mainboard/build/home8088.img --boot
+  --disk private/build/home8088.img --boot
 ```
 
-Program the first `build/bios.bin` into the EEPROM with an external programmer,
+Program the first `private/build/bios.bin` into the EEPROM with an external programmer,
 later ones with [boardctl](tools/boardctl/README.md#eeprom-update). With a Smart IO
 module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without a host.
 

@@ -125,7 +125,7 @@ class SmartIOUtilityTest(unittest.TestCase):
         board = ModuleBoard(image=system, saved=[(1, b'OLD.IMG'), b], **options)
         for name in (b'TEST.IMG', b'ABC.IMG'):
             files = [(name.decode()[:-4] + '.TXT', name + b'\r\n')]
-            board.disks[name] = pc.image_builder.build_fat12(system[:512], files)
+            board.disks[name] = pc.fat.build_fat12(system[:512], files)
         board.image_b[:] = board.disks.get(b[1], bytes(1474560))
         board.type_keys(b'\r')
         board.run_until(b'A>', 220)

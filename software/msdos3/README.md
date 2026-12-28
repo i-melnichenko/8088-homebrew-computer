@@ -16,9 +16,9 @@ curl -fo private/originals/msdos331/MSDOS331-1440K.json \
 ```
 
 For the full HDD, supply the [original files](../README.md#private-files) for Norton Commander,
-QuickBASIC, Digger and Prince of Persia. [Zork I](programs/zork/README.md) needs a host C
-compiler and downloads its verified inputs once. Run the desired target in
-`firmware/8088-mainboard`. Output goes to `build/`.
+QuickBASIC, Digger and Prince of Persia. [Zork I](programs/zork/README.md) downloads its
+verified inputs once. Run the desired target
+from the repository root. Output goes to `private/build/`.
 
 | Command | Image | Contents |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ compiler and downloads its verified inputs once. Run the desired target in
 | `make msdos3` | Both | The two independent system disks |
 
 `MSDOS3_DISK=/absolute/path` selects another JSON or raw 1.44 MB file. The
-[builder](../../firmware/8088-mainboard/scripts/make-msdos-image.py) checks its SHA-256.
+[builder](../../build/8088-disk-builder/scripts/make-msdos-image.py) checks its SHA-256.
 It leaves out seven tools for other computers (MCONFIG, PROTO.SYS, READPORT, SETCMOS,
 SETPORT, SETSPD, SETUP) and adds a [boot sector](boot.asm), HELLO, SMARTIO and, if
 present, [Norton Commander](programs/nc/README.md).
@@ -36,7 +36,7 @@ The HDD defaults to 32 MB. To change it, use an integer from 5 to 256, for examp
 `make msdos3-hdd HARD_DISK_MB=64`. Like SMARTIO, the builder rounds down to whole cylinders
 and chooses FAT12 or FAT16.
 
-A rebuild replaces the images in `build/`. Keep
+A rebuild replaces the images in `private/build/`. Keep
 [working copies and backups](../README.md#private-files) elsewhere.
 
 ## Hard disk C
@@ -48,7 +48,7 @@ Press **F2** or **Del** during POST to open BIOS Setup.
 2. If a floppy is mounted in A, choose **Drive A → Eject**. A takes priority over C.
 3. Choose **Exit & restart → Restart** and press Enter at POST. DOS starts at `C>`.
 
-The [builder](../../firmware/8088-mainboard/scripts/make-os-image.py) installs the master
+The [builder](../../build/8088-disk-builder/scripts/fat.py) installs the master
 boot record, active partition and [DOS boot sector](boot.asm). DOS loads `COMMAND.COM` from C.
 `AUTOEXEC.BAT` puts `C:\` on the search path so the DOS tools work in every directory.
 
@@ -86,7 +86,7 @@ Sizes go from 5 to 256 MB. DOS does not start from a larger disk. For files only
 **Drive C** and run `FDISK` and `FORMAT C:`:
 
 ```sh
-make -C firmware/8088-mainboard hard-disk HARD_DISK_MB=504
+make hard-disk HARD_DISK_MB=504
 ```
 
 `FDISK` warns that other DOS versions may not read a partition above 32 MB.
@@ -101,7 +101,7 @@ Choose **Exit & restart → Restart** and press Enter at POST.
 
 ```sh
 mkdir -p private/disks
-cp -n firmware/8088-mainboard/build/msdos331.img private/disks/
+cp -n private/build/msdos331.img private/disks/
 tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk private/disks/msdos331.img --boot
 ```
@@ -111,7 +111,7 @@ Raw 360 KB and 720 KB images also work. To boot from one, its first sector must 
 
 ### Programs on B
 
-Build the program disk with `make -C firmware/8088-mainboard TARGET`, copy it to the card
+Build the program disk with `make TARGET`, copy it to the card
 and select it for **Drive B**. Enter `B:`, then the command. Read/write access is needed
 to save.
 
@@ -197,5 +197,5 @@ to the running system and leave the ESP32 clock intact.
 Other programs that write to PC video RAM need an adapter. DOS leaves 556.8 KiB for
 programs. The system files must keep their positions on the disk.
 
-`make -C firmware/8088-mainboard test-msdos3` tests boot from A and C, SMARTIO, GW-BASIC and
+`make test-msdos3` tests boot from A and C, SMARTIO, GW-BASIC and
 Norton Commander in the emulator, `test-quickbasic` and `test-dos-games` the programs on B.

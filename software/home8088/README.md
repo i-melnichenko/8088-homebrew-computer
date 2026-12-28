@@ -3,7 +3,7 @@
 A small single-task OS that reads FAT12 disks and runs COM programs through BIOS calls.
 It has no file writes, subdirectories, program arguments or DOS INT 21h.
 
-Build it with `make -C firmware/8088-mainboard bios os`, then
+Build it with `make bios os`, then
 [boot the image](../README.md).
 
 ## Commands
@@ -42,4 +42,4 @@ returns to the shell. See the [BIOS API and SDK](../../docs/bios-api.md).
 
 1.44 MB FAT12, one sector per cluster, root directory at LBA 19, data at LBA 33. The
 [boot loader](boot.asm) loads the hidden `KERNEL.SYS` at `1000:0000`.
-[make-os-image.py](../../firmware/8088-mainboard/scripts/make-os-image.py) builds the image.
+[make-home8088-image.py](../../build/8088-disk-builder/scripts/make-home8088-image.py) builds the image.

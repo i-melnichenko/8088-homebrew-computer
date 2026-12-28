@@ -1,7 +1,0 @@
-build/
-disks/
-flash-eeprom.sh
-**/__pycache__/
-**/*.pyc
-.venv/
-.DS_Store

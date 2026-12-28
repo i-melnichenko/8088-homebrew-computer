@@ -741,7 +741,7 @@ class ExternalDisplay(NetworkBoard):
 
 class IndependentVideoTest(unittest.TestCase):
     def test_keyboard_only_session_then_drives_without_tft(self):
-        root = fw.BIOS.parent.parent
+        root = fw.MAINBOARD
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
             (path / 'video').mkdir()
@@ -753,6 +753,7 @@ class IndependentVideoTest(unittest.TestCase):
             (path / 'video/smart_io.inc').write_text(driver)
             image = path / 'bios.bin'
             subprocess.run(['nasm', '-f', 'bin', '-I', temp+'/', '-I', 'lib/', '-I', 'bios/',
+                            '-I', str(fw.BIOS.parent)+'/',
                             '-D', 'BIOS_VERSION="test"', '-o', str(image), 'bios/main.asm'],
                            cwd=root, check=True)
             with patch.object(fw, 'BIOS', image):

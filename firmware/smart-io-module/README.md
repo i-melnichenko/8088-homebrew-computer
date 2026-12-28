@@ -83,8 +83,8 @@ root of the card. The BIOS boots from C only when A is empty.
   `SMARTIO STATUS` shows the current image.
 - Any size up to 504 MB. Of a larger file the first 504 MB are used. The list shows 16 files
   larger than a floppy image.
-- `make -C firmware/8088-mainboard msdos3-hdd` builds a [bootable disk](../../software/msdos3/README.md#hard-disk-c)
-  with DOS and all programs, `make -C firmware/8088-mainboard hard-disk` an empty file for
+- `make msdos3-hdd` builds a [bootable disk](../../software/msdos3/README.md#hard-disk-c)
+  with DOS and all programs, `make hard-disk` an empty file for
   `FDISK` and `FORMAT`. [SMARTIO](../../software/msdos3/README.md#smart-io-utility) creates
   formatted disks of up to 256 MB.
 - Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu

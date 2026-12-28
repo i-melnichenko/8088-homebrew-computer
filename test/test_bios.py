@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -21,7 +22,11 @@ from unicorn.x86_const import (
     UC_X86_REG_SS, UC_X86_REG_SP, UC_X86_REG_EFLAGS,
 )
 
-BIOS = Path(__file__).resolve().parents[1] / "build" / "bios.bin"
+ROOT = Path(__file__).resolve().parents[1]
+MAINBOARD = ROOT / "firmware/8088-mainboard"
+BIOS = ROOT / "private/build/bios.bin"
+# The tests build their own disks too.
+sys.path.insert(0, str(ROOT / "build/8088-disk-builder/scripts"))
 EEPROM_MONITOR = BIOS.with_name("flasher.bin")
 BIOS_ADDRESS = 0xf8000
 FLASHER_BASE = 0x8800
@@ -57,7 +62,7 @@ def assemble(source):
         path = Path(directory)
         (path / "test.asm").write_text(
             'BITS 16\nCPU 8086\nORG 0\n%include "bios_api.inc"\n' + source)
-        subprocess.run(["nasm", "-f", "bin", "-I", str(BIOS.parent.parent / "lib") + "/",
+        subprocess.run(["nasm", "-f", "bin", "-I", str(MAINBOARD / "lib") + "/",
                         "-o", str(path / "test.bin"), str(path / "test.asm")], check=True)
         return (path / "test.bin").read_bytes()
 

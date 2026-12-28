@@ -178,7 +178,7 @@ def update():
 
 
 def smartio():
-    # Requires a local MS-DOS disk mounted at build/msdos331.img. INT 10h
+    # Requires a local MS-DOS disk mounted at private/build/msdos331.img. INT 10h
     # updates individual cells directly, without monitor frame boundaries.
     from test_smartio import SmartIOUtilityTest, HOME
     dos = SmartIOUtilityTest()
