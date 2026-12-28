@@ -41,7 +41,7 @@ without leading zeros. Firmware and PCB revisions are independent.
 | Topic | Document |
 | --- | --- |
 | BIOS build, menu, diagnostics, debugger | [Mainboard firmware](firmware/8088-mainboard/README.md) |
-| INT 10h, 13h–16h, 1Ah and 60h | [BIOS API](firmware/8088-mainboard/docs/bios-api.md) |
+| INT 10h, 13h–16h, 1Ah and 60h | [BIOS API](docs/bios-api.md) |
 | HOME8088, MS-DOS, QNX, games | [Operating systems](software/README.md) |
 | Keyboard, TFT, microSD, Wi-Fi | [Smart IO firmware](firmware/smart-io-module/README.md) |
 | Serial console, disk, EEPROM | [boardctl](tools/boardctl/README.md), [UART protocol](docs/uart-protocol.md) |

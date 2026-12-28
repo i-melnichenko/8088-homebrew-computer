@@ -28,7 +28,7 @@ There is no sound. DOS reloads COMMAND.COM from its boot drive on exit.
 The builder checks the SHA-256 of `PRINCE.EXE` and applies [smart.asm](smart.asm),
 [vga.inc](vga.inc) and [cga.inc](cga.inc) to a copy. The game draws to a page in RAM.
 Changed rectangles go to the display through
-[INT 10h/AH=81h](../../../../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics),
+[INT 10h/AH=81h](../../../../docs/bios-api.md#smart-io-graphics),
 without unchanged rows and, in VGA mode, columns at the edges. If the display is lost, the
 game continues, resends the page after a reconnect and exits after ten seconds without one.
 

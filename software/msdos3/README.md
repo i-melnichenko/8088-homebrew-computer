@@ -161,7 +161,7 @@ Home and End move through the list, the other keys act on the selected image:
 
 - Close files on a disk before you change it. A BAT file must not be on the disk it changes.
 - Only BIOS Setup changes [drive C](#hard-disk-c).
-- **Ctrl+Alt+Del** [boots](../../firmware/8088-mainboard/docs/bios-api.md#warm-boot) the disk
+- **Ctrl+Alt+Del** [boots](../../docs/bios-api.md#warm-boot) the disk
   in A, or C after `SMARTIO A /E`.
 - Keep `COMMAND.COM` on every disk you put in A if DOS started from A. DOS reads it again
   after large programs. Without it only a restart helps.

@@ -27,7 +27,7 @@ Esc leaves a program.
 
 A program is a COM file of up to 31,488 bytes (`ORG 100h`), loaded at `0600:0100` with
 `DS=ES=SS=0600`, `SP=7FFC`, DF clear and interrupts enabled. `INT 20h` or a near `RET`
-returns to the shell. See the [BIOS API and SDK](../../firmware/8088-mainboard/docs/bios-api.md).
+returns to the shell. See the [BIOS API and SDK](../../docs/bios-api.md).
 
 | Physical range | Use |
 | --- | --- |

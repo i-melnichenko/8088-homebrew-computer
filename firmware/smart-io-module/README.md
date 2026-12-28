@@ -32,9 +32,9 @@ The saved keyboard reconnects at any time. To pair again, power-cycle the board.
 
 - US layout. **Alt** with keypad digits enters a CP437 code, **Ctrl+Pause** or
   **Ctrl+Scroll Lock** is Ctrl+Break.
-- **Ctrl+Alt+Del** requests a [warm boot](../8088-mainboard/docs/bios-api.md#warm-boot)
+- **Ctrl+Alt+Del** requests a [warm boot](../../docs/bios-api.md#warm-boot)
   from A or C after the OS starts. Either Delete key works, including keypad Del with Num Lock on.
-- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs.
+- Held keys [repeat](../../docs/bios-api.md#int-16h--keyboard) once an OS runs.
   BIOS Setup and games that read held keys disable repeat.
 - **F11** toggles the [frame counter](#frame-counter), **F12** opens the
   [debugger](../8088-mainboard/README.md#f12-debugger). With Ctrl or Alt they go to the
@@ -68,7 +68,7 @@ renames and deletes floppy and hard disk images on the card. `SMARTIO.TMP` is an
 new one, the next new image replaces it.
 
 A and B can hold different sizes. The exact file size selects the
-[format](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.
+[format](../../docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.
 
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:
@@ -90,12 +90,12 @@ root of the card. The BIOS boots from C only when A is empty.
 - Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
   shows **Unavailable**. Copy the file again to an empty card.
 - The FAT read-only attribute protects the image. It is also read-only if its partition table does
-  not show how many [heads and sectors](../8088-mainboard/docs/bios-api.md#hard-disk-c) the disk has.
+  not show how many [heads and sectors](../../docs/bios-api.md#hard-disk-c) the disk has.
 
 ## Wi-Fi
 
 Use [SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS or
-[INT 60h](../8088-mainboard/docs/bios-api.md#smart-io-requests). The module saves one network
+[INT 60h](../../docs/bios-api.md#smart-io-requests). The module saves one network
 after a successful connection. On power-up it automatically tries that network, or
 the build default if no profile has been stored. `SMARTIO WIFI OFF` disconnects for
 this session. `SMARTIO WIFI FORGET` also disables automatic connection, including

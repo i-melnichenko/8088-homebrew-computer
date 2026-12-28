@@ -42,7 +42,7 @@ Ctrl-C exits. While an OS runs, only `terminal`, `keyboard`, `console` and `ping
   [working copies](../../software/README.md#private-files) outside `build/`.
 - Ctrl-C detaches, the OS keeps running. Reconnect with the same options without
   `--boot`. After a cold reset use `--boot` again.
-- **Ctrl+Alt+Del** [restarts the OS](../../firmware/8088-mainboard/docs/bios-api.md#warm-boot)
+- **Ctrl+Alt+Del** [restarts the OS](../../docs/bios-api.md#warm-boot)
   and keeps the session open. This works in `keyboard` and `terminal` when the
   host sends the [xterm sequence](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
   `ESC [ 3 ; 7 ~` (or `ESC [ 3 ; 8 ~` with Shift).

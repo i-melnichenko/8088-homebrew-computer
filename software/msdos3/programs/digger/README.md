@@ -23,7 +23,7 @@ cylinder 39, head 0, sector 1.
 
 The builder checks the SHA-256 and applies [smart.asm](smart.asm) to a copy. The game draws
 to a 16,000-byte page in RAM and sends changed rectangles in mode 04h through
-[INT 10h/AH=81h](../../../../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics).
+[INT 10h/AH=81h](../../../../docs/bios-api.md#smart-io-graphics).
 New sprite routines work on words. After ten seconds without a display the game exits.
 
 The game moves by a fixed distance per step. `FRAME` sets eight steps per second, or

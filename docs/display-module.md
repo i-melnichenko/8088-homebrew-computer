@@ -19,7 +19,7 @@ Bridge exactly one jumper. The BIOS requires `JP1`.
 - The module uses no IRQ or NMI line.
 
 The BIOS shows [system status](../firmware/8088-mainboard/README.md#lcd) on it.
-Programs write to it through [INT 60h](../firmware/8088-mainboard/docs/bios-api.md#int-60h--board-services).
+Programs write to it through [INT 60h](bios-api.md#int-60h--board-services).
 
 ## Bill of materials
 

@@ -73,7 +73,7 @@ Before entering the boot sector the BIOS initializes the tick counter from the
 same UTC snapshot. Only a pending synchronization triggers retries, up to ten
 requests about 250 ms apart. If no time was available, the first successful RTC
 read can still initialize the ticks. Setting the ticks explicitly prevents this
-until the next boot. [QNX](../../../software/qnx/README.md) runs IRQ0 at 20 Hz,
+until the next boot. [QNX](../software/qnx/README.md) runs IRQ0 at 20 Hz,
 and BIOS timeouts follow it.
 
 ## Warm boot
@@ -165,7 +165,7 @@ are not populated.
   interlace, `(y & 1)*8192 + (y >> 1)*80 + (x >> 2)`. AH=81h does not. Cursor
   position and teletype work, with ink in BL. Initial colors are cyan, magenta and white.
 - AH=06h..0Ah, 0Dh and 13h are unsupported in graphics. In text AH=0Bh only updates 0466h.
-- Interrupts are off for one [packet](../../../docs/smart-io-module.md#rectangle-packets)
+- Interrupts are off for one [packet](smart-io-module.md#rectangle-packets)
   of AH=81h at a time.
 
 After a lost link INT 16h polling reconnects. Text modes come back with width and
@@ -230,7 +230,7 @@ change is reported once, by AH=16h or by the next transfer, which fails with 06h
 
 ### Hard disk C
 
-`DL=80h` is the image selected for C on the [card](../../smart-io-module/README.md#hard-disk-c).
+`DL=80h` is the image selected for C on the [card](../firmware/smart-io-module/README.md#hard-disk-c).
 The number of hard disks, 0 or 1, is at 0040:0075, the last status at 0040:0074. A boot
 over UART has no hard disk.
 
@@ -258,7 +258,7 @@ boot or image change empties it. Do not change the image file or the card while 
 ### Packed reads
 
 All microSD sector reads use operation 0Bh for A and C and 08h for B of the
-[disk protocol](../../../docs/smart-io-module.md#disk-protocol): 512 bytes plus CRC.
+[disk protocol](smart-io-module.md#disk-protocol): 512 bytes plus CRC.
 
 - The 8088 alternates 50h and 51h. Reply bit 0 is 1 and 0 respectively.
 - A group is one reply with the high bits of seven bytes in bits 1..7, then seven
@@ -463,9 +463,9 @@ access port C0h themselves.
   files on the disk first. The reply contains the mode and name of A, then B.
   BX=0200h returns the current C record twice to keep the 36-byte buffer layout.
   Requests to change C return CF=1 and AH=86h.
-- **Records:** see the [disk](../../../docs/smart-io-module.md#disk-protocol) and
-  [network](../../../docs/smart-io-module.md#wi-fi-and-ota-protocol) protocols and
-  [image commands](../../../docs/smart-io-module.md#new-images). Erase the password in your
+- **Records:** see the [disk](smart-io-module.md#disk-protocol) and
+  [network](smart-io-module.md#wi-fi-and-ota-protocol) protocols and
+  [image commands](smart-io-module.md#new-images). Erase the password in your
   buffer after the call.
 - **Errors:** CF=1, the buffer is unchanged, AH is the module status 01h..0Fh, 80h for
   no valid answer or 86h for an invalid call. After 80h read the state again, the change
@@ -473,7 +473,8 @@ access port C0h themselves.
 
 ## SDK
 
-Include `lib/bios_api.inc` with `nasm -I lib/`. A HOME8088 program:
+Include [`bios_api.inc`](../firmware/8088-mainboard/lib/bios_api.inc) with
+`nasm -I firmware/8088-mainboard/lib/` from the repository root. A HOME8088 program:
 
 ```asm
 BITS 16

@@ -122,7 +122,7 @@ range is checked first.
   output and retry state, the same mode keeps them. Reset selects 0.
 - A key is ASCII plus a PC scan code, with ASCII 0 for extended keys. The queue holds
   fifteen. There are no modifier or release events.
-- KEYBOARD_EVENT reserves `FF 53` for [Ctrl+Alt+Del](../firmware/8088-mainboard/docs/bios-api.md#warm-boot).
+- KEYBOARD_EVENT reserves `FF 53` for [Ctrl+Alt+Del](bios-api.md#warm-boot).
   It bypasses the key queue. The BIOS acknowledges it before restarting and
   accepts an immediate retry with the same sequence without restarting twice.
   The monitor ignores the chord. A warm boot keeps the mode and disk mount.
@@ -136,7 +136,7 @@ divisor 65536 and restores the runtime. Result 0 is PASS, 1 TIMEOUT. Allow 15 se
 
 ## UART floppy
 
-The host selects the [drive geometry](../firmware/8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy)
+The host selects the [drive geometry](bios-api.md#int-13h--virtual-floppy)
 from the raw image length. All sectors are 512 bytes.
 
 | Format byte | Image | Sector count |

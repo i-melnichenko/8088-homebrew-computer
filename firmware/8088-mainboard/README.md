@@ -1,7 +1,7 @@
 # Mainboard firmware
 
 32 KiB ROM BIOS for the revision-2 board: POST, PC/XT services, disk boot, diagnostics,
-F12 debugger and EEPROM updater. Interfaces: [BIOS API](docs/bios-api.md),
+F12 debugger and EEPROM updater. Interfaces: [BIOS API](../../docs/bios-api.md),
 [UART protocol](../../docs/uart-protocol.md).
 
 ## Build
@@ -79,7 +79,7 @@ confirmation as **Exit & restart**. **Cancel** returns to Setup and keeps the ch
 | **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |
 | **Exit & restart** | Choose **Restart** to run POST and wait for a key. **Cancel** is selected by default |
 
-With a saved network the ESP32 provides [UTC date and time](docs/bios-api.md#int-1ah--clock)
+With a saved network the ESP32 provides [UTC date and time](../../docs/bios-api.md#int-1ah--clock)
 at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) changes
 floppies, creates images and manages Wi-Fi, the clock and module updates.
 
@@ -142,7 +142,7 @@ the image, so check the result in `boardctl` before a restart.
 | `bios/debugger.inc`, `bios/debugger/` | Debugger core and its Smart IO driver |
 | `bios/smart_*.inc`, `bios/keyboard.inc` | Mailbox, BLE keyboard, key queue |
 | `bios/programs/flasher/` | EEPROM updater |
-| `lib/` | Hardware drivers, memory map, [SDK](docs/bios-api.md#sdk) |
+| `lib/` | Hardware drivers, memory map, [SDK](../../docs/bios-api.md#sdk) |
 | `scripts/`, `tests/` | Image builders, emulator and tests |
 
 Another display needs its own driver behind `bios/video.inc` and, for F12, a
