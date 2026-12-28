@@ -1,7 +1,7 @@
 # Smart I/O Module
 
 ESP32-S3 module with a BLE keyboard, TFT display, microSD and Wi-Fi, PCB Rev 1.2.
-[KiCad project](../hardware/kicad/smart-io-module/smart-io-module.kicad_pro),
+[KiCad project](../hardware/smart-io-module/smart-io-module.kicad_pro),
 [slot standard](expansion-module-standard.md),
 [firmware guide](../firmware/smart-io-module/README.md).
 

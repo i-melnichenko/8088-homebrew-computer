@@ -79,7 +79,7 @@ without leading zeros. Firmware and PCB revisions are independent.
 
 ## Bill of materials
 
-Derived from [`hardware/kicad`](hardware/kicad) for Rev. 2.0. Use sockets for the ICs.
+Derived from [`hardware/8088-mainboard`](hardware/8088-mainboard) for Rev. 2.0. Use sockets for the ICs.
 
 | Designators | Qty. | Part / value | Footprint / notes |
 | --- | ---: | --- | --- |

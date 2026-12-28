@@ -1,6 +1,6 @@
 # Display Module
 
-HD44780 character LCD interface. [KiCad project](../hardware/kicad/display-module/display-module.kicad_pro),
+HD44780 character LCD interface. [KiCad project](../hardware/display-module/display-module.kicad_pro),
 [slot standard](expansion-module-standard.md).
 
 ## Configuration
