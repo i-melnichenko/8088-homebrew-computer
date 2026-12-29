@@ -10,11 +10,12 @@ programs for this computer to `bin/`.
 | [`8088-disk-builder`](8088-disk-builder/Dockerfile) | FAT12 and FAT16 disks for HOME8088 and MS-DOS, the QNX disk |
 | [`8088-mainboard-emulator`](8088-mainboard-emulator/Dockerfile) | Unicorn for the [tests](../test), TFT screenshots |
 | [`golang`](golang/Dockerfile) | Go for [boardctl](../tools/boardctl/README.md) |
+| [`kicad`](kicad/Dockerfile) | KiCad 10 without its window for the boards in [`hardware/`](../hardware): Gerbers, ERC, DRC and netlists |
 | [`platformio`](platformio/Dockerfile) | PlatformIO with the ESP32-S3 packages, the keys and Wi-Fi updates of the [Smart I/O Module](../firmware/smart-io-module/README.md#flash-over-usb), esptool for this computer |
 
 The images are on [Docker Hub](https://hub.docker.com/r/imelnichenko/8088-homebrew-computer/tags),
 one tag per directory: `8088-assembler-latest`, `8088-disk-builder-latest`,
-`8088-mainboard-emulator-latest`, `golang-latest` and `platformio-latest`.
+`8088-mainboard-emulator-latest`, `golang-latest`, `kicad-latest` and `platformio-latest`.
 `make` downloads a missing image on first use.
 
 | Command | Action |

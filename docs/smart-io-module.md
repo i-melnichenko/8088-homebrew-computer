@@ -345,6 +345,12 @@ Command 1Dh with action 8 deletes an image, with action 9 renames it:
 - **Errors:** D drive A, B or C holds the image, 4 no such image, 7 the file to delete has
   the read-only attribute, A the new name is taken, 6 invalid name.
 
+## Board checks and fabrication
+
+From the repository root, run `make check-smart-io-module gerbers-smart-io-module`.
+Reports go to `private/build/checks/` and Gerbers and drill files to
+`private/build/gerbers/smart-io-module.zip`.
+
 ## Bill of materials
 
 | Designators | Qty. | Part / value | Footprint / notes |

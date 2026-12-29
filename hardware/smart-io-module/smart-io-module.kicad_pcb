@@ -126,7 +126,7 @@
 			(mirror no)
 			(drillshape 0)
 			(scaleselection 1)
-			(outputdirectory "../../../manufacturing/smart-io-module/v1.2/")
+			(outputdirectory "../../manufacturing/smart-io-module/v1.2/")
 		)
 	)
 	(footprint "Jumper:SolderJumper-2_P1.3mm_Open_Pad1.0x1.5mm"

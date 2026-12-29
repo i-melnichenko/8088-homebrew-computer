@@ -5,6 +5,7 @@ DISK_BUILDER_IMAGE ?= $(IMAGES):8088-disk-builder-latest
 EMULATOR_IMAGE ?= $(IMAGES):8088-mainboard-emulator-latest
 GOLANG_IMAGE ?= $(IMAGES):golang-latest
 PLATFORMIO_IMAGE ?= $(IMAGES):platformio-latest
+KICAD_IMAGE ?= $(IMAGES):kicad-latest
 BIOS_VERSION ?= dev
 
 BIOS_DIR := firmware/8088-mainboard/bios
@@ -29,7 +30,7 @@ FORCE:
 
 # Each directory in build/ is a tool in a Docker image. docker run downloads a missing
 # one from Docker Hub. After a change in build/ make its image here, then publish it.
-TOOLS := 8088-assembler 8088-disk-builder 8088-mainboard-emulator golang platformio
+TOOLS := 8088-assembler 8088-disk-builder 8088-mainboard-emulator golang kicad platformio
 .PHONY: images publish pull $(TOOLS:%=image-%) $(TOOLS:%=publish-%) $(TOOLS:%=pull-%)
 images: $(TOOLS:%=image-%)
 publish: $(TOOLS:%=publish-%)
@@ -122,6 +123,34 @@ smart-io-ota: smart-io
 smart-io-wifi: DOCKER_RUN += -it
 smart-io-wifi smart-io-ap smart-io-status: smart-io-%: | smart-io-private
 	$(SMART_IO_OTA) $*
+
+# Boards. The project in hardware/<board>/ has the name of the folder.
+BOARDS := 8088-mainboard display-module smart-io-module
+KICAD = $(BUILD_RUN) $(KICAD_IMAGE)
+.PHONY: gerbers check-boards netlists $(BOARDS:%=gerbers-%) $(BOARDS:%=check-%) $(BOARDS:%=netlist-%)
+gerbers: $(BOARDS:%=gerbers-%)
+check-boards: $(BOARDS:%=check-%)
+netlists: $(BOARDS:%=netlist-%)
+
+# The archive for the fabricator, private/build/gerbers/<board>.zip.
+$(BOARDS:%=gerbers-%): gerbers-%: | $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/gerbers
+	$(KICAD) sh build/kicad/scripts/gerbers.sh hardware/$*/$*.kicad_pcb $(BUILD_DIR)/gerbers/$*.zip
+
+# ERC, DRC and the comparison of the schematic with the PCB.
+$(BOARDS:%=check-%): check-%: | $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/checks
+	$(KICAD) sh /scripts/check.sh hardware/$*/$* $(BUILD_DIR)/checks/$*
+
+# Release tags must match the revision printed on the board.
+.PHONY: $(BOARDS:%=check-revision-%)
+$(BOARDS:%=check-revision-%): check-revision-%: | $(BUILD_DIR)
+	$(KICAD) python3 build/kicad/scripts/check-revision.py hardware/$*/$*.kicad_pcb "$(REVISION)"
+
+# Export the schematic netlist of each board as KiCad XML.
+$(BOARDS:%=netlist-%): netlist-%: | $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/netlists
+	$(KICAD) kicad-cli sch export netlist --format kicadxml --output $(BUILD_DIR)/netlists/$*.xml hardware/$*/$*.kicad_sch
 
 # Built in Docker, but runs on the host, because only the host sees the serial port.
 # boardctl is for this computer, boardctl-all for each platform of a release.
