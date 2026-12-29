@@ -1,4 +1,4 @@
-"""Private per-board settings and PlatformIO HTTPS uploader for Smart IO."""
+"""Private keys of a Smart IO board and firmware updates over HTTPS."""
 import argparse
 import getpass
 import hashlib
@@ -13,25 +13,25 @@ import subprocess
 import sys
 import tempfile
 
-LOCAL = Path(__file__).resolve().parent / ".ota"
 HOST = "smart-io.local"
 
 
 def save(path, text):
     if path.exists() and path.read_text() == text:
         return
-    with tempfile.NamedTemporaryFile(mode="w", dir=LOCAL, delete=False) as out:
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
         out.write(text)
     os.replace(out.name, path)
 
 
-def prepare():
-    LOCAL.mkdir(mode=0o700, exist_ok=True)
-    identity = LOCAL / "identity.json"
+def prepare(keys):
+    keys.mkdir(mode=0o700, parents=True, exist_ok=True)
+    header = keys / "ota_config.h"
+    identity = keys / "identity.json"
     if not identity.exists():
-        if (LOCAL / "config.h").exists():
-            raise SystemExit("Missing .ota/identity.json. Restore the .ota backup before rebuilding.")
-        with tempfile.TemporaryDirectory(dir=LOCAL) as tmp:
+        if header.exists():
+            raise SystemExit(f"Missing {identity}. Restore the backup of {keys} before rebuilding.")
+        with tempfile.TemporaryDirectory(dir=keys) as tmp:
             key, cert = Path(tmp)/"key.pem", Path(tmp)/"cert.pem"
             subprocess.run(["openssl", "req", "-new", "-x509", "-nodes", "-sha256",
                             "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -41,7 +41,7 @@ def prepare():
                         ap="SmartIO-" + secrets.token_hex(3), password=secrets.token_hex(10))
             save(identity, json.dumps(data))
     data = json.loads(identity.read_text())
-    wifi = LOCAL / "wifi.json"
+    wifi = keys / "wifi.json"
     if wifi.exists():
         data.update(json.loads(wifi.read_text()))
     else:
@@ -50,7 +50,7 @@ def prepare():
     def literal(text):
         return '"' + ''.join('\\%03o' % b for b in text.encode("utf-8")) + '"'
     names = ("key", "cert", "token", "ap", "password", "ssid", "wifi_password")
-    save(LOCAL / "config.h", "".join(
+    save(header, "".join(
         f"static const char {name}[] = {literal(data[name])};\n" for name in names))
     return data
 
@@ -66,14 +66,14 @@ def request(data, host, image=None):
     try:
         conn.connect()
         if not hmac.compare_digest(conn.sock.getpeercert(binary_form=True), expected):
-            raise SystemExit("Wrong board certificate. Check host and .ota backup.")
+            raise SystemExit("Wrong board certificate. Check the host and the backup of the keys.")
         conn.sock.settimeout(120)
         headers = {"X-SmartIO-Token": data["token"], "Connection": "close"}
         if image is None:
             conn.request("GET", "/status", headers=headers)
         else:
             if not image.startswith(b"\xe9") or len(image) > 0x640000 or data["token"].encode() not in image:
-                raise SystemExit("Expected this board's PlatformIO application firmware.bin.")
+                raise SystemExit("Expected firmware.bin built with the keys of this board.")
             headers["X-SHA256"] = hashlib.sha256(image).hexdigest()
             conn.request("POST", "/update", body=image, headers=headers)
         response = conn.getresponse()
@@ -87,24 +87,25 @@ def request(data, host, image=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keys", type=Path, required=True, help="folder with the keys and the Wi-Fi network")
     parser.add_argument("command", choices=["prepare", "wifi", "ap", "status", "upload"])
     parser.add_argument("image", nargs="?", type=Path)
-    parser.add_argument("--host", default=os.environ.get("SMART_IO_HOST", HOST))
+    parser.add_argument("--host", default=HOST)
     args = parser.parse_args()
-    data = prepare()
+    data = prepare(args.keys)
     if args.command == "wifi":
         ssid = input("2.4 GHz Wi-Fi SSID: ")
         password = getpass.getpass("Wi-Fi password: ")
         if not 1 <= len(ssid.encode()) <= 32 or not 8 <= len(password.encode()) <= 63:
             raise SystemExit("Expected 1..32 SSID bytes and 8..63 password bytes.")
-        save(LOCAL / "wifi.json", json.dumps(dict(ssid=ssid, wifi_password=password)))
-        prepare()
+        save(args.keys / "wifi.json", json.dumps(dict(ssid=ssid, wifi_password=password)))
+        prepare(args.keys)
         print("Saved the build default. A profile saved or cleared on the module takes precedence.")
     elif args.command == "ap":
         print("Fallback Wi-Fi:", data["ap"], "Password:", data["password"])
     elif args.command == "prepare":
         if not data["ssid"]:
-            print("No build-time Wi-Fi default. Set one with ota.py wifi or use the fallback AP.")
+            print("No build-time Wi-Fi default. Set one with make smart-io-wifi or use the fallback AP.")
     else:
         if args.command == "upload" and not args.image:
             parser.error("upload requires firmware.bin")

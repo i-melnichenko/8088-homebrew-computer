@@ -4,6 +4,7 @@ ASSEMBLER_IMAGE ?= $(IMAGES):8088-assembler-latest
 DISK_BUILDER_IMAGE ?= $(IMAGES):8088-disk-builder-latest
 EMULATOR_IMAGE ?= $(IMAGES):8088-mainboard-emulator-latest
 GOLANG_IMAGE ?= $(IMAGES):golang-latest
+PLATFORMIO_IMAGE ?= $(IMAGES):platformio-latest
 BIOS_VERSION ?= dev
 
 BIOS_DIR := firmware/8088-mainboard/bios
@@ -22,13 +23,13 @@ $(BUILD_DIR):
 	mkdir -p $@
 
 clean:
-	rm -rf $(BUILD_DIR) $(BOARDCTL) $(dir $(BOARDCTL_ALL))
+	rm -rf $(BUILD_DIR) $(BOARDCTL) $(dir $(BOARDCTL_ALL)) bin/esptool
 
 FORCE:
 
 # Each directory in build/ is a tool in a Docker image. docker run downloads a missing
 # one from Docker Hub. After a change in build/ make its image here, then publish it.
-TOOLS := 8088-assembler 8088-disk-builder 8088-mainboard-emulator golang
+TOOLS := 8088-assembler 8088-disk-builder 8088-mainboard-emulator golang platformio
 .PHONY: images publish pull $(TOOLS:%=image-%) $(TOOLS:%=publish-%) $(TOOLS:%=pull-%)
 images: $(TOOLS:%=image-%)
 publish: $(TOOLS:%=publish-%)
@@ -51,11 +52,13 @@ HOST_ARCH := $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(shell uname -m))
 
 # A tool sees the repository read only and writes to private/build, programs go to bin.
 DOCKER_RUN := docker run --rm --user $(shell id -u):$(shell id -g)
-SOURCE_RUN = $(DOCKER_RUN) -v .:/work:ro
+# Hide legacy copies of the keys and firmware as well as today's build from other tools.
+hide = $(foreach dir,$(wildcard $(1)),--tmpfs /work/$(dir):ro)
+SOURCE_RUN = $(DOCKER_RUN) -v .:/work:ro $(call hide,$(SMART_IO_DIR)/.ota $(SMART_IO_DIR)/.pio $(SMART_IO_DIR)/.boot-backup)
 # Originals can lie outside the repository, then their path is absolute.
 comma := ,
 outside = $(if $(filter /%,$(1)),--mount type=bind$(comma)source="$(1)"$(comma)target="$(1)"$(comma)readonly)
-BUILD_RUN = $(SOURCE_RUN) -v ./$(BUILD_DIR):/work/$(BUILD_DIR) $(MOUNTS)
+BUILD_RUN = $(SOURCE_RUN) -v ./$(BUILD_DIR):/work/$(BUILD_DIR) $(call hide,$(SMART_IO_KEYS) $(SMART_IO_BUILD)) $(MOUNTS)
 ASSEMBLE = $(BUILD_RUN) $(ASSEMBLER_IMAGE)
 NASM = $(ASSEMBLE) nasm -f bin
 BUILD_DISK = $(BUILD_RUN) $(DISK_BUILDER_IMAGE) python
@@ -70,6 +73,55 @@ $(BUILD_DIR)/flasher.bin: $(BIOS_DIR)/programs/flasher/main.asm FORCE | $(BUILD_
 $(BUILD_DIR)/bios.bin: $(BIOS_DIR)/main.asm $(BUILD_DIR)/flasher.bin FORCE | $(BUILD_DIR)
 	$(NASM) -I $(LIB_DIR)/ -I $(BIOS_DIR)/ -I $(BUILD_DIR)/ -D 'BIOS_VERSION="$(BIOS_VERSION)"' -l $(BUILD_DIR)/bios.lst -o $@ $<
 	@$(ASSEMBLE) awk -v image_size="$$(wc -c < $@)" -f /scripts/rom-size.awk $(BUILD_DIR)/bios.lst
+
+# ESP32-S3 of the Smart I/O Module. The firmware contains the keys and the Wi-Fi network
+# from private/smart-io/, make clean does not touch them.
+SMART_IO_DIR := firmware/smart-io-module
+SMART_IO_KEYS := private/smart-io
+SMART_IO_BUILD := $(BUILD_DIR)/smart-io
+SMART_IO_HOST ?= smart-io.local
+# Docker does not inherit the host umask. Protect new files inside the container too.
+PLATFORMIO = $(DOCKER_RUN) -v ./$(SMART_IO_DIR)/src:/work/$(SMART_IO_DIR)/src:ro \
+	-v ./$(SMART_IO_DIR)/platformio.ini:/work/$(SMART_IO_DIR)/platformio.ini:ro \
+	-v ./$(SMART_IO_KEYS):/work/$(SMART_IO_KEYS) -v ./$(SMART_IO_BUILD):/work/$(SMART_IO_BUILD) \
+	$(PLATFORMIO_IMAGE) sh -c 'umask 077; exec "$$@"' sh
+SMART_IO_OTA = $(PLATFORMIO) python /scripts/smart-io-ota.py --keys $(SMART_IO_KEYS) --host $(SMART_IO_HOST)
+
+.PHONY: smart-io-private smart-io smart-io-flash smart-io-ota smart-io-wifi smart-io-ap smart-io-status
+# Also protect existing keys and cached objects from earlier builds.
+smart-io-private:
+	mkdir -p -m 700 $(SMART_IO_KEYS) $(SMART_IO_BUILD)
+	chmod -R go-rwx $(SMART_IO_KEYS) $(SMART_IO_BUILD)
+
+smart-io: | smart-io-private
+	$(SMART_IO_OTA) prepare
+	$(PLATFORMIO) env PLATFORMIO_SRC_DIR=/work/$(SMART_IO_DIR)/src PLATFORMIO_BUILD_DIR=/work/$(SMART_IO_BUILD)/build \
+		PLATFORMIO_BUILD_FLAGS=-I/work/$(SMART_IO_KEYS) \
+		pio run -d $(SMART_IO_BUILD) -c /work/$(SMART_IO_DIR)/platformio.ini
+	$(PLATFORMIO) sh -c 'cp $$PLATFORMIO_CORE_DIR/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin $(SMART_IO_BUILD)/'
+
+# USB, on the host. The rest of the flash with the saved settings stays.
+bin/esptool: build/platformio/Dockerfile
+	mkdir -p $(@D)
+	$(DOCKER_RUN) -v ./$(@D):/work/$(@D) $(PLATFORMIO_IMAGE) cp /opt/esptool/$(HOST_OS)-$(HOST_ARCH)/esptool $@
+
+ifdef SERIAL_PORT
+smart-io-flash: smart-io bin/esptool
+	bin/esptool --chip esp32s3 --port $(SERIAL_PORT) --baud 460800 write-flash \
+		0x0 $(SMART_IO_BUILD)/build/n16r8/bootloader.bin 0x8000 $(SMART_IO_BUILD)/build/n16r8/partitions.bin \
+		0xe000 $(SMART_IO_BUILD)/boot_app0.bin 0x10000 $(SMART_IO_BUILD)/build/n16r8/firmware.bin
+else
+smart-io-flash:
+	$(error Set SERIAL_PORT, e.g. make smart-io-flash SERIAL_PORT=/dev/cu.usbmodemXXXX)
+endif
+
+# Wi-Fi, from the container.
+smart-io-ota: smart-io
+	$(SMART_IO_OTA) upload $(SMART_IO_BUILD)/build/n16r8/firmware.bin
+
+smart-io-wifi: DOCKER_RUN += -it
+smart-io-wifi smart-io-ap smart-io-status: smart-io-%: | smart-io-private
+	$(SMART_IO_OTA) $*
 
 # Built in Docker, but runs on the host, because only the host sees the serial port.
 # boardctl is for this computer, boardctl-all for each platform of a release.
@@ -233,6 +285,13 @@ test-dos-games: msdos3-floppy games
 test-qnx: DISKS = qnx221
 test-qnx: qnx
 	$(EMULATE) python -m unittest -v test_qnx
+
+.PHONY: test-smart-io
+test-smart-io: | $(BUILD_DIR)
+	$(BUILD_RUN) $(EMULATOR_IMAGE) cmake -S test/smart-io-module -B $(BUILD_DIR)/smart-io-tests -G Ninja \
+		-DFIRMWARE_DIR=/work/$(SMART_IO_DIR)/src
+	$(BUILD_RUN) $(EMULATOR_IMAGE) cmake --build $(BUILD_DIR)/smart-io-tests
+	$(BUILD_RUN) $(EMULATOR_IMAGE) ctest --test-dir $(BUILD_DIR)/smart-io-tests --output-on-failure -j
 
 # Replay BIOS frames through the Smart I/O TFT renderer.
 .PHONY: renders

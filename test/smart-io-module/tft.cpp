@@ -47,8 +47,8 @@ static void gpio_set_level(int p, int v) {
     }
     pin[p] = v;
 }
-#include "../src/tft.h"
-#include "../src/ota_panel.h"
+#include "tft.h"
+#include "ota_panel.h"
 
 static void checkMenuFrames() {
     TextScreen s;
@@ -636,6 +636,7 @@ int main() {
         drawOtaPanel(monitor, update, millis());
         const auto *cell = monitor.page + row * monitor.cols;
         const int n = strlen(right);
+        assert(int(strlen(left)) + n <= monitor.cols - 2);
         for (int i = 0; left[i]; ++i) assert(cell[1+i].ch == uint8_t(left[i]));
         for (int i = 0; i < n; ++i) assert(cell[39-n+i].ch == uint8_t(right[i]));
         for (int i = 40; i < 24*40; ++i) assert(monitor.page[i].attr >> 4 == 7);
@@ -646,11 +647,14 @@ int main() {
     panel(network::OtaLan, 2, "Status", "Ready for upload");
     panel(network::OtaLan, 4, "IP address", "10.0.0.12");
     panel(network::OtaLan, 6, "Host", "smart-io.local");
-    panel(network::OtaLan, 11, "pio run -t ota");
+    panel(network::OtaLan, 11, "make smart-io-ota");
     strcpy(update.address, "192.168.4.1");
     panel(network::OtaAP, 4, "IP address", "192.168.4.1");
     panel(network::OtaAP, 6, "Network", "Fallback AP");
-    panel(network::OtaAP, 14, "pio run -t ota");
+    panel(network::OtaAP, 10, "Get the AP password, then connect");
+    panel(network::OtaAP, 11, "make smart-io-ap");
+    panel(network::OtaAP, 13, "SMART_IO_HOST=192.168.4.1 \\");
+    panel(network::OtaAP, 14, "make smart-io-ota");
     panel(network::OtaWriting, 2, "Status", "Writing firmware...");
     panel(network::OtaWriting, 22, "Keep power on.");
     assert(monitor.page[4*40+1].ch == ' ' && monitor.page[22*40+1].attr == 0x74);

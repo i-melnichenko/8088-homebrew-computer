@@ -1,4 +1,4 @@
-#include "../src/sd_link.h"
+#include "sd_link.h"
 #include <cassert>
 #include <cstring>
 #include <initializer_list>

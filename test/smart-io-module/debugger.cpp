@@ -1,4 +1,4 @@
-#include "../src/debugger.h"
+#include "debugger.h"
 #include <cassert>
 #include <string>
 

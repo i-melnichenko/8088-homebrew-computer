@@ -163,6 +163,7 @@ wiring or timing. Do not rebuild files in `private/build/` while they run.
 | `make test` | BIOS, Smart I/O, HOME8088, DOS boot sectors and QNX adapter |
 | `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
 | `make test-qnx` | QNX boot, needs the local image |
+| `make test-smart-io` | Keyboard, drives, images and updates of the [Smart I/O Module](../smart-io-module/README.md) without an ESP32 |
 | `make test-boardctl` | Host tool |
 | `go -C tools/boardctl test ./...` | The same with the terminal tests, needs macOS and Go |
 | `make renders` | Regenerates the BIOS screenshots. Needs Docker, a C++17 compiler, pkg-config and libpng |

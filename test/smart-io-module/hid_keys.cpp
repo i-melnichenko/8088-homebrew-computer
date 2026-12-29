@@ -1,4 +1,4 @@
-#include "../src/hid_keys.h"
+#include "hid_keys.h"
 #include <cassert>
 #include <vector>
 

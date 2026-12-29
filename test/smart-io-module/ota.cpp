@@ -1,4 +1,4 @@
-#include "../src/ota.h"
+#include "ota.h"
 #include <cassert>
 
 int main() {

@@ -1,5 +1,5 @@
-#include "../src/new_image.h"
-#include "../src/hard_disk.h"
+#include "new_image.h"
+#include "hard_disk.h"
 #include <cassert>
 #include <initializer_list>
 

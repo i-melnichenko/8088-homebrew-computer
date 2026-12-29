@@ -1,4 +1,4 @@
-#include "../src/ble_pairing.h"
+#include "ble_pairing.h"
 #include <cassert>
 
 using namespace keyboard::ble;

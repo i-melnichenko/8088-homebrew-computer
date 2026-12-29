@@ -6,17 +6,26 @@ Set the [jumpers and wiring](../../docs/smart-io-module.md#jumpers) first.
 
 ## Flash over USB
 
-Requires PlatformIO, Python 3 and OpenSSL. **Power off the 8088 and remove the DevKit.**
-Hold **BOOT** while connecting its native USB port, then release it.
+Requires make and Docker. **Power off the 8088 and remove the DevKit.**
+Hold **BOOT** while connecting its native USB port, then release it. In the repository root run:
 
 ```sh
-cd firmware/smart-io-module
-python3 ota.py wifi  # optional default 2.4 GHz network
-pio run -e n16r8 -t upload --upload-port /dev/cu.usbmodemXXXX
+make smart-io-wifi  # optional default 2.4 GHz network
+make smart-io-flash SERIAL_PORT=/dev/cu.usbmodemXXXX
 ```
 
-Back up `.ota/`, without it Wi-Fi updates no longer work. `.ota/` and `.pio/build/`
-contain secrets.
+`make serial-ports` lists the ports. The flash keeps the saved network, keyboard and drives.
+
+For an existing board, copy `identity.json` and, if present, `wifi.json` from
+`firmware/smart-io-module/.ota/` to `private/smart-io/` before the first build.
+Keep a backup of the old directory.
+
+The first build creates the board keys in `private/smart-io/`. Back up this directory for
+future Wi-Fi updates. Each build restricts `private/smart-io/` and `private/build/smart-io/`
+to their owner. Keep the firmware files private too. They contain the keys and any
+Wi-Fi password supplied at build time.
+
+`make smart-io` only builds the firmware, `make test-smart-io` tests the parts that need no ESP32.
 
 ## BLE keyboard
 
@@ -111,13 +120,14 @@ After a module restart the first successful synchronization is required again.
 2. When the display shows **READY**, upload within five minutes:
 
    ```sh
-   pio run -t ota
+   make smart-io-ota
    ```
 
 3. Keep power on until the module restarts.
 
-- If `smart-io.local` does not resolve, set `SMART_IO_HOST` to the displayed address.
+- If `smart-io.local` does not resolve, add `SMART_IO_HOST=` with the displayed address.
 - Without a network the module starts an access point. Get its password with
-  `python3 ota.py ap`, join it and use `SMART_IO_HOST=192.168.4.1`.
-- The upload needs the `.ota/` directory of the installed firmware.
+  `make smart-io-ap`, join it and use `SMART_IO_HOST=192.168.4.1`.
+- `make smart-io-status` checks the connection without an upload.
+- The upload needs the `private/smart-io/` of the installed firmware.
 - If the module does not boot, [flash it over USB](#flash-over-usb).

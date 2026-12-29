@@ -1,4 +1,4 @@
-#include "../src/hard_disk.h"
+#include "hard_disk.h"
 #include <cassert>
 #include <initializer_list>
 

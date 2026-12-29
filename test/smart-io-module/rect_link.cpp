@@ -4,7 +4,7 @@
 #include <cstring>
 #include <random>
 #include <vector>
-#include "../src/rect_link.h"
+#include "rect_link.h"
 
 // WR# strobes of 360 ns on a simulated clock in nanoseconds.
 struct Bus {

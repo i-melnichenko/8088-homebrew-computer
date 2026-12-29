@@ -37,10 +37,11 @@ inline void drawOtaPanel(TextScreen &s, const network::Status &status, uint32_t 
         s.label(1, 9, text, "UPLOAD WITHIN 5 MINUTES");
         for (int x = 25; x < s.cols - 1; ++x) s.label(x, 9, rule, "\xC4");
         if (fallback) {
-            s.label(1, 11, text, "Join the AP, see python3 ota.py ap");
+            s.label(1, 10, text, "Get the AP password, then connect");
+            s.label(1, 11, value, "make smart-io-ap");
             s.label(1, 13, value, "SMART_IO_HOST=192.168.4.1 \\");
         }
-        s.label(1, fallback ? 14 : 11, value, "pio run -t ota");
+        s.label(1, fallback ? 14 : 11, value, "make smart-io-ota");
     }
     if (status.state >= network::OtaFailed) s.label(1, 22, text, "Restarting Smart IO...");
     else s.label(1, 22, error, "Keep power on.");

@@ -1,4 +1,4 @@
-#include "../src/keyboard_input.h"
+#include "keyboard_input.h"
 #include <cassert>
 #include <vector>
 

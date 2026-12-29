@@ -1,4 +1,4 @@
-#include "../src/drives.h"
+#include "drives.h"
 #include <cassert>
 #include <initializer_list>
 
