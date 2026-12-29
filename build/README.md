@@ -1,8 +1,14 @@
 # Build tools
 
-Each directory is a tool in a Docker image. The [Makefile](../Makefile) runs them on the
-sources in the repository, results go to `private/build/`,
-programs for this computer to `bin/`.
+Each directory contains a tool in a Docker image. The [Makefile](../Makefile) writes
+build results to `private/build/` and host programs to `bin/`.
+
+`OUTPUT_ROOT` selects a directory relative to the repository root. It defaults to
+`private`. The BIOS, PCB and Smart I/O release workflows set `OUTPUT_ROOT=.ci`,
+so build results go to `.ci/build/` and temporary OTA keys to `.ci/smart-io/`.
+Run `make test OUTPUT_ROOT=.ci` to test the BIOS with the same paths locally.
+Keep the default for updates to a board provisioned with your local keys.
+`make clean` preserves the keys under either root.
 
 | Directory | Tool |
 | --- | --- |

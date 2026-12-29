@@ -11,6 +11,8 @@ jobs:
   build:
     if: github.event.created
     runs-on: ubuntu-24.04
+    env:
+      OUTPUT_ROOT: .ci
     steps:
       - name: Validate board tag
         shell: bash
@@ -31,7 +33,7 @@ jobs:
         run: |
           make check-8088-mainboard gerbers-8088-mainboard
           mkdir release
-          cp private/build/gerbers/8088-mainboard.zip \
+          cp "$OUTPUT_ROOT/build/gerbers/8088-mainboard.zip" \
             "release/8088-mainboard-rev-${GITHUB_REF_NAME#mainboard-v}.zip"
           cd release
           sha256sum -- *.zip > SHA256SUMS

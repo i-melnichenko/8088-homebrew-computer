@@ -11,6 +11,8 @@ jobs:
   build:
     if: github.event.created
     runs-on: ubuntu-24.04
+    env:
+      OUTPUT_ROOT: .ci
     steps:
       - name: Validate board tag
         shell: bash
@@ -31,7 +33,7 @@ jobs:
         run: |
           make check-smart-io-module gerbers-smart-io-module
           mkdir release
-          cp private/build/gerbers/smart-io-module.zip \
+          cp "$OUTPUT_ROOT/build/gerbers/smart-io-module.zip" \
             "release/smart-io-module-rev-${GITHUB_REF_NAME#smart-io-module-v}.zip"
           cd release
           sha256sum -- *.zip > SHA256SUMS

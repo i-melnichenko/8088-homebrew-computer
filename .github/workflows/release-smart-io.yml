@@ -11,6 +11,8 @@ jobs:
   build:
     if: github.event.created
     runs-on: ubuntu-24.04
+    env:
+      OUTPUT_ROOT: .ci
     steps:
       - name: Validate firmware tag
         shell: bash
@@ -24,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The build creates private keys in private/smart-io. Keep them on this runner.
+      # The firmware contains the runner's temporary OTA keys. Publish source only.
       - name: Test and build the firmware
         run: make test-smart-io smart-io
 
@@ -42,6 +44,6 @@ jobs:
             --title "Smart I/O Firmware ${GITHUB_REF_NAME#smart-io-fw-}" --notes-file - <<EOF
           Build the ESP32-S3 firmware from this tag using the [Smart I/O firmware guide]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/firmware/smart-io-module/README.md).
 
-          The first build creates the private keys of your board. Keep private/smart-io for future updates.
+          Back up the keys created by your first local build for future Wi-Fi updates.
           The version identifies the source release and is not embedded in the firmware.
           EOF

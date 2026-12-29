@@ -13,7 +13,12 @@ LIB_DIR := firmware/8088-mainboard/lib
 HOME8088_DIR := software/home8088
 MSDOS3_DIR := software/msdos3
 SMARTIO_DIR := $(MSDOS3_DIR)/programs/smartio
-BUILD_DIR := private/build
+# Keep the writable directories under the checkout for Docker bind mounts.
+OUTPUT_ROOT ?= private
+ifneq ($(abspath $(OUTPUT_ROOT)),$(CURDIR)/$(OUTPUT_ROOT))
+$(error OUTPUT_ROOT must be a relative path below the repository root)
+endif
+BUILD_DIR := $(OUTPUT_ROOT)/build
 PRIVATE_DIR ?= private
 ORIGINALS_DIR := $(PRIVATE_DIR)/originals
 
@@ -24,7 +29,7 @@ $(BUILD_DIR):
 	mkdir -p $@
 
 clean:
-	rm -rf $(BUILD_DIR) $(BOARDCTL) $(dir $(BOARDCTL_ALL)) bin/esptool
+	rm -rf -- "$(BUILD_DIR)" $(BOARDCTL) $(dir $(BOARDCTL_ALL)) bin/esptool
 
 FORCE:
 
@@ -51,15 +56,18 @@ $(TOOLS:%=pull-%): pull-%:
 HOST_OS := $(shell uname -s | tr A-Z a-z)
 HOST_ARCH := $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(shell uname -m)))
 
-# A tool sees the repository read only and writes to private/build, programs go to bin.
+# A tool sees the repository read only and writes to BUILD_DIR, programs go to bin.
 DOCKER_RUN := docker run --rm --user $(shell id -u):$(shell id -g)
-# Hide legacy copies of the keys and firmware as well as today's build from other tools.
+# Protect both sets of keys when reproducing a CI build in a local checkout.
+OTHER_ROOTS := $(filter-out $(OUTPUT_ROOT),private .ci)
 hide = $(foreach dir,$(wildcard $(1)),--tmpfs /work/$(dir):ro)
-SOURCE_RUN = $(DOCKER_RUN) -v .:/work:ro $(call hide,$(SMART_IO_DIR)/.ota $(SMART_IO_DIR)/.pio $(SMART_IO_DIR)/.boot-backup)
+SOURCE_RUN = $(DOCKER_RUN) -v .:/work:ro \
+	$(call hide,$(SMART_IO_DIR)/.ota $(SMART_IO_DIR)/.pio $(SMART_IO_DIR)/.boot-backup)
 # Originals can lie outside the repository, then their path is absolute.
 comma := ,
 outside = $(if $(filter /%,$(1)),--mount type=bind$(comma)source="$(1)"$(comma)target="$(1)"$(comma)readonly)
-BUILD_RUN = $(SOURCE_RUN) -v ./$(BUILD_DIR):/work/$(BUILD_DIR) $(call hide,$(SMART_IO_KEYS) $(SMART_IO_BUILD)) $(MOUNTS)
+BUILD_RUN = $(SOURCE_RUN) -v ./$(BUILD_DIR):/work/$(BUILD_DIR) \
+	$(call hide,$(SMART_IO_KEYS) $(SMART_IO_BUILD) $(foreach root,$(OTHER_ROOTS),$(root)/smart-io $(root)/build/smart-io)) $(MOUNTS)
 ASSEMBLE = $(BUILD_RUN) $(ASSEMBLER_IMAGE)
 NASM = $(ASSEMBLE) nasm -f bin
 BUILD_DISK = $(BUILD_RUN) $(DISK_BUILDER_IMAGE) python
@@ -76,9 +84,9 @@ $(BUILD_DIR)/bios.bin: $(BIOS_DIR)/main.asm $(BUILD_DIR)/flasher.bin FORCE | $(B
 	@$(ASSEMBLE) awk -v image_size="$$(wc -c < $@)" -f /scripts/rom-size.awk $(BUILD_DIR)/bios.lst
 
 # ESP32-S3 of the Smart I/O Module. The firmware contains the keys and the Wi-Fi network
-# from private/smart-io/, make clean does not touch them.
+# from SMART_IO_KEYS, make clean does not touch them.
 SMART_IO_DIR := firmware/smart-io-module
-SMART_IO_KEYS := private/smart-io
+SMART_IO_KEYS := $(OUTPUT_ROOT)/smart-io
 SMART_IO_BUILD := $(BUILD_DIR)/smart-io
 SMART_IO_HOST ?= smart-io.local
 # Docker does not inherit the host umask. Protect new files inside the container too.
@@ -132,7 +140,7 @@ gerbers: $(BOARDS:%=gerbers-%)
 check-boards: $(BOARDS:%=check-%)
 netlists: $(BOARDS:%=netlist-%)
 
-# The archive for the fabricator, private/build/gerbers/<board>.zip.
+# The archive for the fabricator, $(BUILD_DIR)/gerbers/<board>.zip.
 $(BOARDS:%=gerbers-%): gerbers-%: | $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)/gerbers
 	$(KICAD) sh build/kicad/scripts/gerbers.sh hardware/$*/$*.kicad_pcb $(BUILD_DIR)/gerbers/$*.zip
@@ -285,9 +293,10 @@ hard-disk: $(BUILD_DIR)/c.img
 $(BUILD_DIR)/c.img: | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=1048576 count=$(HARD_DISK_MB)
 
-# The tests see only these files of private/ and the disks that a target names.
+# The tests see only these build files and the disks that a target names.
 TEST_FILES := $(addprefix $(BUILD_DIR)/,bios.bin flasher.bin os-boot.bin os-kernel.bin msdos3-boot.bin qnx-io.bin) $(HOME8088_DISKS)
-EMULATE = $(SOURCE_RUN) --tmpfs /work/private -e PYTHONPATH=test -e BIOS_VERSION=$(BIOS_VERSION) \
+EMULATE = $(SOURCE_RUN) --tmpfs /work/$(OUTPUT_ROOT) $(call hide,$(OTHER_ROOTS)) \
+	-e PYTHONPATH=test -e BIOS_VERSION=$(BIOS_VERSION) -e BUILD_DIR=$(BUILD_DIR) \
 	$(foreach file,$(TEST_FILES) $(DISKS:%=$(BUILD_DIR)/%.img),-v ./$(file):/work/$(file):ro) $(EMULATOR_IMAGE)
 TESTS := test test-msdos3 test-quickbasic test-dos-drives test-dos-games test-qnx
 .PHONY: $(TESTS)

@@ -13,3 +13,4 @@ __pycache__/
 
 # Build output, original media, writable disks and backups
 /private/
+/.ci/

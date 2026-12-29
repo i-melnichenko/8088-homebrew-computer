@@ -24,7 +24,7 @@ from unicorn.x86_const import (
 
 ROOT = Path(__file__).resolve().parents[1]
 MAINBOARD = ROOT / "firmware/8088-mainboard"
-BIOS = ROOT / "private/build/bios.bin"
+BIOS = ROOT / os.environ.get("BUILD_DIR", "private/build") / "bios.bin"
 # The tests build their own disks too.
 sys.path.insert(0, str(ROOT / "build/8088-disk-builder/scripts"))
 EEPROM_MONITOR = BIOS.with_name("flasher.bin")

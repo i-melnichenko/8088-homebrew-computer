@@ -11,6 +11,8 @@ jobs:
   build:
     if: github.event.created
     runs-on: ubuntu-24.04
+    env:
+      OUTPUT_ROOT: .ci
     steps:
       - name: Validate BIOS version
         shell: bash
@@ -30,7 +32,7 @@ jobs:
         run: |
           make test BIOS_VERSION="$BIOS_VERSION"
           image="8088-$GITHUB_REF_NAME.bin"
-          cp private/build/bios.bin "$image"
+          cp "$OUTPUT_ROOT/build/bios.bin" "$image"
           test "$(wc -c < "$image")" -eq 32768
           grep -aFq "8088 BIOS $BIOS_VERSION" "$image"
           sha256sum "$image" > SHA256SUMS
