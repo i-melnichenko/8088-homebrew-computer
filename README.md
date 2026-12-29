@@ -12,12 +12,11 @@ adaptation.
 ## Quick start
 
 Build the BIOS, the HOME8088 disk image and the host tool, then boot over UART.
-Requires make, Docker and Go:
+Requires make and Docker:
 
 ```sh
-make bios os
-go -C tools/boardctl build -o boardctl ./cmd
-tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
+make bios os boardctl
+bin/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk private/build/home8088.img --boot
 ```
 
@@ -25,7 +24,7 @@ Program the first `private/build/bios.bin` into the EEPROM with an external prog
 later ones with [boardctl](tools/boardctl/README.md#eeprom-update). With a Smart IO
 module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without a host.
 
-## Firmware releases
+## Releases
 
 Push a new tag on a commit containing the release workflows. GitHub Actions
 publishes a [release](https://github.com/i-melnichenko/8088-homebrew-computer/releases)
@@ -36,6 +35,7 @@ without leading zeros. Firmware and PCB revisions are independent.
 | --- | --- |
 | `bios-v1.0.0` | 32 KiB EEPROM image `8088-bios-v1.0.0.bin` and `SHA256SUMS`. The BIOS displays `1.0.0` (maximum 9 characters). |
 | `smart-io-fw-v1.0.0` | Source only. [Build locally](firmware/smart-io-module/README.md#flash-over-usb) with your own OTA identity. The firmware does not embed the tag. |
+| `boardctl-v1.0.0` | [boardctl](tools/boardctl/README.md) for macOS and Linux, arm64 and amd64, as `boardctl-v1.0.0-<platform>.tar.gz`, and `SHA256SUMS` |
 
 ## Documentation
 

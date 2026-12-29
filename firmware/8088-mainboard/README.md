@@ -6,21 +6,23 @@ F12 debugger and EEPROM updater. Interfaces: [BIOS API](../../docs/bios-api.md),
 
 ## Build
 
-Requires make and Docker, for boardctl also Go. Run `make` from the repository root. It
-downloads the [build tools](../../build/README.md) as Docker images.
+Requires make and Docker. Run `make` from the repository root. It downloads the
+[build tools](../../build/README.md) as Docker images.
 
 | Target | Result in `private/build/` |
 | --- | --- |
-| `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label. |
+| `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
 | `make os` | `home8088.img` |
 | `make msdos3-hdd` | `hdd-331-all.img`, [MS-DOS 3.31 and all programs on C](../../software/msdos3/README.md#hard-disk-c), 32 MB by default (`HARD_DISK_MB=5` to `256`) |
 | `make msdos3-floppy` | `msdos331.img`, [MS-DOS 3.31 on A](../../software/msdos3/README.md#system-floppy) |
 | `make msdos3` | Both system images |
 | `make quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS programs for B](../../software/msdos3/README.md#programs-on-b) and [QNX](../../software/qnx/README.md) images |
 | `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
+| `make boardctl` | `bin/boardctl` in the repository root, the [host tool](../../tools/boardctl/README.md) |
+| `make boardctl-all` | `bin/<platform>/boardctl` for macOS and Linux, arm64 and amd64 |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-`make clean` removes `private/build/`. Keep originals, writable images and backups
+`make clean` removes `private/build/` and the built `boardctl`. Keep originals, writable images and backups
 in the [other directories of `private/`](../../software/README.md#private-files).
 
 ## Hardware
@@ -161,5 +163,6 @@ wiring or timing. Do not rebuild files in `private/build/` while they run.
 | `make test` | BIOS, Smart I/O, HOME8088, DOS boot sectors and QNX adapter |
 | `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
 | `make test-qnx` | QNX boot, needs the local image |
-| `go -C tools/boardctl test ./...` | Host tool |
+| `make test-boardctl` | Host tool |
+| `go -C tools/boardctl test ./...` | The same with the terminal tests, needs macOS and Go |
 | `make renders` | Regenerates the BIOS screenshots. Needs Docker, a C++17 compiler, pkg-config and libpng |

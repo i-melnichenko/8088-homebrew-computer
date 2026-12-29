@@ -1,17 +1,19 @@
 # Build tools
 
 Each directory is a tool in a Docker image. The [Makefile](../Makefile) runs them on the
-sources in the repository, results go to `private/build/`.
+sources in the repository, results go to `private/build/`,
+programs for this computer to `bin/`.
 
 | Directory | Tool |
 | --- | --- |
 | [`8088-assembler`](8088-assembler/Dockerfile) | NASM, [JWasm](https://github.com/JWasm/JWasm) for Zork, the ROM size report |
 | [`8088-disk-builder`](8088-disk-builder/Dockerfile) | FAT12 and FAT16 disks for HOME8088 and MS-DOS, the QNX disk |
 | [`8088-mainboard-emulator`](8088-mainboard-emulator/Dockerfile) | Unicorn for the [tests](../test), TFT screenshots |
+| [`golang`](golang/Dockerfile) | Go for [boardctl](../tools/boardctl/README.md) |
 
 The images are on [Docker Hub](https://hub.docker.com/r/imelnichenko/8088-homebrew-computer/tags),
-one tag per directory: `8088-assembler-latest`, `8088-disk-builder-latest` and
-`8088-mainboard-emulator-latest`.
+one tag per directory: `8088-assembler-latest`, `8088-disk-builder-latest`,
+`8088-mainboard-emulator-latest` and `golang-latest`.
 `make` downloads a missing image on first use.
 
 | Command | Action |

@@ -27,7 +27,7 @@ QNX writes to the image. For UART use `--disk-readonly` or create a working copy
 ```sh
 mkdir -p private/disks
 cp -n private/build/qnx221.img private/disks/
-tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
+bin/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk private/disks/qnx221.img --boot
 ```
 

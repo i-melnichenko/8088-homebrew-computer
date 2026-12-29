@@ -2,11 +2,17 @@
 
 Host tool for the revision-2 board over [UART](../../docs/uart-protocol.md), 9600 8N1.
 
+Download it for macOS or Linux from the
+[releases](https://github.com/i-melnichenko/8088-homebrew-computer/releases), or build it
+with Docker and run the commands from the repository root:
+
 ```sh
-cd tools/boardctl
-go build -o boardctl ./cmd
-./boardctl -port /dev/cu.usbserial-XXXX info
+make boardctl
+bin/boardctl -port /dev/cu.usbserial-XXXX info
 ```
+
+On Linux the port is usually `/dev/ttyUSB0`. If macOS blocks a downloaded program, run
+`xattr -d com.apple.quarantine boardctl`.
 
 Only one program can use the port. If the board does not answer, press Reset.
 
@@ -32,8 +38,8 @@ Ctrl-C exits. While an OS runs, only `terminal`, `keyboard`, `console` and `ping
 ## Boot a disk image
 
 ```sh
-./boardctl -port /dev/cu.usbserial-XXXX terminal \
-  --disk ../../private/build/home8088.img --boot
+bin/boardctl -port /dev/cu.usbserial-XXXX terminal \
+  --disk private/build/home8088.img --boot
 ```
 
 - `--disk` accepts raw 360 KB, 720 KB and 1.44 MB images (368,640, 737,280 and
@@ -51,8 +57,8 @@ Ctrl-C exits. While an OS runs, only `terminal`, `keyboard`, `console` and `ping
 ## EEPROM update
 
 ```sh
-./boardctl -port /dev/cu.usbserial-XXXX bios-write --reset \
-  ../../private/build/bios.bin
+bin/boardctl -port /dev/cu.usbserial-XXXX bios-write --reset \
+  private/build/bios.bin
 ```
 
 SW1 must permit writing. The file must have 32,768 bytes. boardctl compares the SHA-256

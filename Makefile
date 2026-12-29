@@ -1,9 +1,9 @@
-GO ?= go
 IMAGES ?= imelnichenko/8088-homebrew-computer
 PLATFORMS ?= linux/amd64,linux/arm64
 ASSEMBLER_IMAGE ?= $(IMAGES):8088-assembler-latest
 DISK_BUILDER_IMAGE ?= $(IMAGES):8088-disk-builder-latest
 EMULATOR_IMAGE ?= $(IMAGES):8088-mainboard-emulator-latest
+GOLANG_IMAGE ?= $(IMAGES):golang-latest
 BIOS_VERSION ?= dev
 
 BIOS_DIR := firmware/8088-mainboard/bios
@@ -22,13 +22,13 @@ $(BUILD_DIR):
 	mkdir -p $@
 
 clean:
-	rm -rf $(BUILD_DIR)
+	rm -rf $(BUILD_DIR) $(BOARDCTL) $(dir $(BOARDCTL_ALL))
 
 FORCE:
 
 # Each directory in build/ is a tool in a Docker image. docker run downloads a missing
 # one from Docker Hub. After a change in build/ make its image here, then publish it.
-TOOLS := 8088-assembler 8088-disk-builder 8088-mainboard-emulator
+TOOLS := 8088-assembler 8088-disk-builder 8088-mainboard-emulator golang
 .PHONY: images publish pull $(TOOLS:%=image-%) $(TOOLS:%=publish-%) $(TOOLS:%=pull-%)
 images: $(TOOLS:%=image-%)
 publish: $(TOOLS:%=publish-%)
@@ -45,12 +45,17 @@ $(TOOLS:%=publish-%): publish-%: image-%
 $(TOOLS:%=pull-%): pull-%:
 	docker pull $(IMAGES):$*-latest
 
-# A tool sees the repository read only and writes to private/build.
-DOCKER_RUN := docker run --rm --user $(shell id -u):$(shell id -g) -v .:/work:ro
+# Programs in bin/ run on this computer.
+HOST_OS := $(shell uname -s | tr A-Z a-z)
+HOST_ARCH := $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(shell uname -m)))
+
+# A tool sees the repository read only and writes to private/build, programs go to bin.
+DOCKER_RUN := docker run --rm --user $(shell id -u):$(shell id -g)
+SOURCE_RUN = $(DOCKER_RUN) -v .:/work:ro
 # Originals can lie outside the repository, then their path is absolute.
 comma := ,
 outside = $(if $(filter /%,$(1)),--mount type=bind$(comma)source="$(1)"$(comma)target="$(1)"$(comma)readonly)
-BUILD_RUN = $(DOCKER_RUN) -v ./$(BUILD_DIR):/work/$(BUILD_DIR) $(MOUNTS)
+BUILD_RUN = $(SOURCE_RUN) -v ./$(BUILD_DIR):/work/$(BUILD_DIR) $(MOUNTS)
 ASSEMBLE = $(BUILD_RUN) $(ASSEMBLER_IMAGE)
 NASM = $(ASSEMBLE) nasm -f bin
 BUILD_DISK = $(BUILD_RUN) $(DISK_BUILDER_IMAGE) python
@@ -66,14 +71,32 @@ $(BUILD_DIR)/bios.bin: $(BIOS_DIR)/main.asm $(BUILD_DIR)/flasher.bin FORCE | $(B
 	$(NASM) -I $(LIB_DIR)/ -I $(BIOS_DIR)/ -I $(BUILD_DIR)/ -D 'BIOS_VERSION="$(BIOS_VERSION)"' -l $(BUILD_DIR)/bios.lst -o $@ $<
 	@$(ASSEMBLE) awk -v image_size="$$(wc -c < $@)" -f /scripts/rom-size.awk $(BUILD_DIR)/bios.lst
 
+# Built in Docker, but runs on the host, because only the host sees the serial port.
+# boardctl is for this computer, boardctl-all for each platform of a release.
+BOARDCTL := bin/boardctl
+GO_RUN := $(DOCKER_RUN) -v ./tools/boardctl:/work/tools/boardctl:ro
+BOARDCTL_ALL := $(patsubst %,bin/%/boardctl,darwin-arm64 darwin-amd64 linux-arm64 linux-amd64)
+$(BOARDCTL): TARGET = $(HOST_OS) $(HOST_ARCH)
+$(BOARDCTL_ALL): TARGET = $(subst -, ,$(notdir $(@D)))
+$(BOARDCTL) $(BOARDCTL_ALL): tools/boardctl/go.mod $(wildcard tools/boardctl/cmd/*.go tools/boardctl/internal/*/*.go) build/golang/Dockerfile
+	mkdir -p $(@D)
+	$(GO_RUN) -v ./$(@D):/work/$(@D) -e GOOS=$(word 1,$(TARGET)) -e GOARCH=$(word 2,$(TARGET)) $(GOLANG_IMAGE) go -C tools/boardctl build -trimpath -o /work/$@ ./cmd
+
+.PHONY: boardctl-all test-boardctl
+boardctl-all: $(BOARDCTL_ALL)
+test-boardctl:
+	$(GO_RUN) $(GOLANG_IMAGE) go -C tools/boardctl test ./...
+
 # Usage: make serial SERIAL_PORT=/dev/cu.usbserial-XXXX
 # boardctl opens the device directly and does not create cu lock files.
-.PHONY: serial serial-ports keyboard
+.PHONY: boardctl serial serial-ports keyboard
+boardctl serial keyboard: $(BOARDCTL)
+
 serial:
 ifndef SERIAL_PORT
 	$(error Set SERIAL_PORT, e.g. make serial SERIAL_PORT=/dev/cu.usbserial-XXXX)
 endif
-	$(GO) -C tools/boardctl run ./cmd -port $(SERIAL_PORT) console
+	$(BOARDCTL) -port $(SERIAL_PORT) console
 
 serial-ports:
 	@ls -1 /dev/cu.* 2>/dev/null || true
@@ -82,7 +105,7 @@ keyboard:
 ifndef SERIAL_PORT
 	$(error Set SERIAL_PORT, e.g. make keyboard SERIAL_PORT=/dev/cu.usbserial-XXXX)
 endif
-	$(GO) -C tools/boardctl run ./cmd -port $(SERIAL_PORT) keyboard
+	$(BOARDCTL) -port $(SERIAL_PORT) keyboard
 
 # HOME8088 with its LCD and Smart I/O examples.
 HOME8088_DISKS := $(BUILD_DIR)/home8088.img
@@ -183,7 +206,7 @@ $(BUILD_DIR)/c.img: | $(BUILD_DIR)
 
 # The tests see only these files of private/ and the disks that a target names.
 TEST_FILES := $(addprefix $(BUILD_DIR)/,bios.bin flasher.bin os-boot.bin os-kernel.bin msdos3-boot.bin qnx-io.bin) $(HOME8088_DISKS)
-EMULATE = $(DOCKER_RUN) --tmpfs /work/private -e PYTHONPATH=test -e BIOS_VERSION=$(BIOS_VERSION) \
+EMULATE = $(SOURCE_RUN) --tmpfs /work/private -e PYTHONPATH=test -e BIOS_VERSION=$(BIOS_VERSION) \
 	$(foreach file,$(TEST_FILES) $(DISKS:%=$(BUILD_DIR)/%.img),-v ./$(file):/work/$(file):ro) $(EMULATOR_IMAGE)
 TESTS := test test-msdos3 test-quickbasic test-dos-drives test-dos-games test-qnx
 .PHONY: $(TESTS)

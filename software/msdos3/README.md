@@ -102,7 +102,7 @@ Choose **Exit & restart → Restart** and press Enter at POST.
 ```sh
 mkdir -p private/disks
 cp -n private/build/msdos331.img private/disks/
-tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
+bin/boardctl -port /dev/cu.usbserial-XXXX terminal \
   --disk private/disks/msdos331.img --boot
 ```
 

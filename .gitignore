@@ -5,7 +5,7 @@
 */**/*.kicad_prl
 */**/*_drc_violations.json
 firmware/*/*.bin
-/tools/boardctl/boardctl
+/bin/
 
 # Python emulator and disk-image builder caches
 __pycache__/
