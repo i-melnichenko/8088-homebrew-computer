@@ -11,37 +11,41 @@ adaptation.
 
 ## Quick start
 
-Build the BIOS, the HOME8088 disk image and the host tool, then boot over UART:
+Build the BIOS, the HOME8088 disk image and the host tool, then boot over UART.
+Requires make and Docker:
 
 ```sh
-make -C firmware/8088-mainboard bios os
-go -C tools/boardctl build -o boardctl ./cmd
-tools/boardctl/boardctl -port /dev/cu.usbserial-XXXX terminal \
-  --disk firmware/8088-mainboard/build/home8088.img --boot
+make bios os boardctl
+bin/boardctl -port /dev/cu.usbserial-XXXX terminal \
+  --disk private/build/home8088.img --boot
 ```
 
-Program the first `build/bios.bin` into the EEPROM with an external programmer,
+Program the first `private/build/bios.bin` into the EEPROM with an external programmer,
 later ones with [boardctl](tools/boardctl/README.md#eeprom-update). With a Smart IO
 module, boot from [microSD](firmware/smart-io-module/README.md#microsd) without a host.
 
-## Firmware releases
+## Releases
 
 Push a new tag on a commit containing the release workflows. GitHub Actions
 publishes a [release](https://github.com/i-melnichenko/8088-homebrew-computer/releases)
-after the corresponding build and tests pass. Use three decimal components
-without leading zeros. Firmware and PCB revisions are independent.
+after the corresponding build and tests pass. Program tags have three decimal
+components, board tags the two of the revision on the PCB, without leading zeros.
+Firmware and PCB revisions are independent.
 
 | Example tag | Release |
 | --- | --- |
 | `bios-v1.0.0` | 32 KiB EEPROM image `8088-bios-v1.0.0.bin` and `SHA256SUMS`. The BIOS displays `1.0.0` (maximum 9 characters). |
 | `smart-io-fw-v1.0.0` | Source only. [Build locally](firmware/smart-io-module/README.md#flash-over-usb) with your own OTA identity. The firmware does not embed the tag. |
+| `boardctl-v1.0.0` | [boardctl](tools/boardctl/README.md) for macOS and Linux, arm64 and amd64, as `boardctl-v1.0.0-<platform>.tar.gz`, and `SHA256SUMS` |
+| `mainboard-v2.0` | Gerbers and drill files of the [mainboard](hardware/8088-mainboard) `8088-mainboard-rev-2.0.zip` and `SHA256SUMS` |
+| `smart-io-module-v1.2` | The same for the [Smart I/O Module](docs/smart-io-module.md), `smart-io-module-rev-1.2.zip` |
 
 ## Documentation
 
 | Topic | Document |
 | --- | --- |
 | BIOS build, menu, diagnostics, debugger | [Mainboard firmware](firmware/8088-mainboard/README.md) |
-| INT 10h, 13h–16h, 1Ah and 60h | [BIOS API](firmware/8088-mainboard/docs/bios-api.md) |
+| INT 10h, 13h–16h, 1Ah and 60h | [BIOS API](docs/bios-api.md) |
 | HOME8088, MS-DOS, QNX, games | [Operating systems](software/README.md) |
 | Keyboard, TFT, microSD, Wi-Fi | [Smart IO firmware](firmware/smart-io-module/README.md) |
 | Serial console, disk, EEPROM | [boardctl](tools/boardctl/README.md), [UART protocol](docs/uart-protocol.md) |
@@ -79,7 +83,8 @@ without leading zeros. Firmware and PCB revisions are independent.
 
 ## Bill of materials
 
-Derived from [`hardware/kicad`](hardware/kicad) for Rev. 2.0. Use sockets for the ICs.
+Derived from [`hardware/8088-mainboard`](hardware/8088-mainboard) for Rev. 2.0. Use sockets for the ICs.
+`make gerbers-8088-mainboard` exports the Gerbers and drill files to `private/build/gerbers/`.
 
 | Designators | Qty. | Part / value | Footprint / notes |
 | --- | ---: | --- | --- |

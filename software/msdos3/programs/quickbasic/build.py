@@ -1,7 +1,6 @@
 """Build the QuickBASIC 4.5 disk from the English 1988 distribution."""
 import hashlib
 from pathlib import Path
-import subprocess
 
 HERE = Path(__file__).resolve().parent
 
@@ -24,11 +23,8 @@ def adapt_runtime(data, display):
     data[display] = 0xeb    # JNZ -> JMP
 
 
-def build_files(build_dir, source, home='B:'):
-    target = build_dir/'qb.com'
-    subprocess.run(['nasm', '-f', 'bin', '-I', str(HERE.parent) + '/',
-                    '-D', f'QB_HOME="{home}"', '-o', target, HERE/'smart.asm'], check=True)
-    files = [('QB.COM', target.read_bytes())]
+def build_files(launcher, source):
+    files = [('QB.COM', launcher.read_bytes())]
     for line in (HERE/'SHA256SUMS').read_text().splitlines():
         digest, name = line.split()
         path = source/name

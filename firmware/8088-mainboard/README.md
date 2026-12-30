@@ -1,14 +1,15 @@
 # Mainboard firmware
 
 32 KiB ROM BIOS for the revision-2 board: POST, PC/XT services, disk boot, diagnostics,
-F12 debugger and EEPROM updater. Interfaces: [BIOS API](docs/bios-api.md),
+F12 debugger and EEPROM updater. Interfaces: [BIOS API](../../docs/bios-api.md),
 [UART protocol](../../docs/uart-protocol.md).
 
 ## Build
 
-Requires NASM, make and Python 3, for boardctl also Go.
+Requires make and Docker. Run `make` from the repository root. It downloads the
+[build tools](../../build/README.md) as Docker images.
 
-| Target | Result in `build/` |
+| Target | Result in `private/build/` |
 | --- | --- |
 | `make bios` | `bios.bin` for the 28C256 at F8000..FFFFF. `BIOS_VERSION=...` sets the label |
 | `make os` | `home8088.img` |
@@ -17,10 +18,12 @@ Requires NASM, make and Python 3, for boardctl also Go.
 | `make msdos3` | Both system images |
 | `make quickbasic`, `digger`, `pop`, `zork`, `games`, `qnx` | [DOS programs for B](../../software/msdos3/README.md#programs-on-b) and [QNX](../../software/qnx/README.md) images |
 | `make hard-disk` | `c.img`, a blank [hard disk](../smart-io-module/README.md#hard-disk-c) of `HARD_DISK_MB=32`, created only if missing |
+| `make boardctl` | `bin/boardctl` in the repository root, the [host tool](../../tools/boardctl/README.md) |
+| `make boardctl-all` | `bin/<platform>/boardctl` for macOS and Linux, arm64 and amd64 |
 | `make test`, `test-*`, `renders` | See [Verification](#verification) |
 
-`make clean` removes `build/`. Keep originals, writable images and backups in
-[`private/`](../../software/README.md#private-files).
+`make clean` removes `private/build/` and the built `boardctl`. Keep originals, writable images and backups
+in the [other directories of `private/`](../../software/README.md#private-files).
 
 ## Hardware
 
@@ -79,7 +82,7 @@ confirmation as **Exit & restart**. **Cancel** returns to Setup and keeps the ch
 | **Info** | Version, RAM, PIC/PIT, UART and keyboard mode (`IRQ1`, `IRQ5`, `IRQ6` or `Polling`) |
 | **Exit & restart** | Choose **Restart** to run POST and wait for a key. **Cancel** is selected by default |
 
-With a saved network the ESP32 provides [UTC date and time](docs/bios-api.md#int-1ah--clock)
+With a saved network the ESP32 provides [UTC date and time](../../docs/bios-api.md#int-1ah--clock)
 at boot. On MS-DOS, [SMARTIO](../../software/msdos3/README.md#smart-io-utility) changes
 floppies, creates images and manages Wi-Fi, the clock and module updates.
 
@@ -142,28 +145,25 @@ the image, so check the result in `boardctl` before a restart.
 | `bios/debugger.inc`, `bios/debugger/` | Debugger core and its Smart IO driver |
 | `bios/smart_*.inc`, `bios/keyboard.inc` | Mailbox, BLE keyboard, key queue |
 | `bios/programs/flasher/` | EEPROM updater |
-| `lib/` | Hardware drivers, memory map, [SDK](docs/bios-api.md#sdk) |
-| `scripts/`, `tests/` | Image builders, emulator and tests |
+| `lib/` | Hardware drivers, memory map, [SDK](../../docs/bios-api.md#sdk) |
+| [`build/`](../../build/README.md) | Assembler, disk builder and emulator |
+| [`test/`](../../test) | Board model and tests |
 
 Another display needs its own driver behind `bios/video.inc` and, for F12, a
-`debug_driver_*` implementation. [test_flasher.py](tests/test_flasher.py) and
-[test_debugger.py](tests/test_debugger.py) contain examples without Smart IO.
+`debug_driver_*` implementation. [test_flasher.py](../../test/test_flasher.py) and
+[test_debugger.py](../../test/test_debugger.py) contain examples without Smart IO.
 
 ## Verification
 
-The tests run the assembled ROM in an emulator. They do not check wiring or timing.
+The tests run the assembled ROM in the [emulator](../../build/README.md). They do not check
+wiring or timing. Do not rebuild files in `private/build/` while they run.
 
 | Command | Scope |
 | --- | --- |
-| `make test` | BIOS, HOME8088, DOS boot sectors and QNX adapter in Docker |
+| `make test` | BIOS, Smart I/O, HOME8088, DOS boot sectors and QNX adapter |
 | `make test-msdos3`, `test-quickbasic`, `test-dos-drives`, `test-dos-games` | DOS and programs, needs the local files |
 | `make test-qnx` | QNX boot, needs the local image |
-| `go -C ../../tools/boardctl test ./...` | Host tool |
+| `make test-smart-io` | Keyboard, drives, images and updates of the [Smart I/O Module](../smart-io-module/README.md) without an ESP32 |
+| `make test-boardctl` | Host tool |
+| `go -C tools/boardctl test ./...` | The same with the terminal tests, needs macOS and Go |
 | `make renders` | Regenerates the BIOS screenshots. Needs Docker, a C++17 compiler, pkg-config and libpng |
-
-Without Docker, install `tests/requirements.txt` and run from the repository root:
-
-```sh
-make -C firmware/8088-mainboard test-images msdos3 quickbasic games BIOS_VERSION=dev
-BIOS_VERSION=dev python3 -m unittest discover -s firmware/8088-mainboard/tests -v
-```

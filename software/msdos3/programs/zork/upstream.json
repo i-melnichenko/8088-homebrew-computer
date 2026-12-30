@@ -13,10 +13,5 @@
     "url": "https://raw.githubusercontent.com/erkyrath/infocom-zcode-terps/d5ac95a838483af89004dc9f5027abc0163a2ecc/msdos/mszip.asm",
     "file": "mszip.asm",
     "sha256": "3201108cba2614c3541180b074019af4bd72a4f7cdd1e2fa38a2c004dc259d52"
-  },
-  "assembler": {
-    "url": "https://codeload.github.com/JWasm/JWasm/zip/a5c4ea03cc0545a15d81a354251b5f534bef7a1b",
-    "file": "jwasm.zip",
-    "sha256": "1f87df98a18a556f8c54e79199e7f9048a400363a7a6cdbfea1e57c7e1506c62"
   }
 }

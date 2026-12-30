@@ -1,0 +1,72 @@
+name: Release 8088 Mainboard PCB
+
+on:
+  push:
+    tags: ['mainboard-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    env:
+      OUTPUT_ROOT: .ci
+    steps:
+      - name: Validate board tag
+        shell: bash
+        run: |
+          if [[ ! $GITHUB_REF_NAME =~ ^mainboard-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected mainboard-vX.Y"
+            exit 1
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with the revision on the PCB
+        run: make check-revision-8088-mainboard REVISION="${GITHUB_REF_NAME#mainboard-v}"
+
+      - name: Check the board and export the Gerbers
+        run: |
+          make check-8088-mainboard gerbers-8088-mainboard
+          mkdir release
+          cp "$OUTPUT_ROOT/build/gerbers/8088-mainboard.zip" \
+            "release/8088-mainboard-rev-${GITHUB_REF_NAME#mainboard-v}.zip"
+          cd release
+          sha256sum -- *.zip > SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 8088-mainboard
+          path: release/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: 8088-mainboard
+
+      - name: Publish Gerbers and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          revision=${GITHUB_REF_NAME#mainboard-v}
+          repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" ./*.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "8088 Mainboard Rev. $revision" --notes-file - <<EOF
+          Intel 8088 in minimum mode with 640 KiB of SRAM, UART, interrupt controller, timer and two expansion slots.
+
+          [KiCad sources]($repository/tree/$GITHUB_REF_NAME/hardware/8088-mainboard) · [Board documentation]($repository/blob/$GITHUB_REF_NAME/README.md)
+
+          **PCB fabrication** — Download \`8088-mainboard-rev-$revision.zip\` under Assets for the Gerber layers and drill files. Two layers, 185.42 × 160.02 mm, 1.6 mm thick.
+          EOF

@@ -1,7 +1,7 @@
 # Smart I/O Module
 
 ESP32-S3 module with a BLE keyboard, TFT display, microSD and Wi-Fi, PCB Rev 1.2.
-[KiCad project](../hardware/kicad/smart-io-module/smart-io-module.kicad_pro),
+[KiCad project](../hardware/smart-io-module/smart-io-module.kicad_pro),
 [slot standard](expansion-module-standard.md),
 [firmware guide](../firmware/smart-io-module/README.md).
 
@@ -51,7 +51,7 @@ U2 pin 4 (QE) drives the keyboard request through D2 (anode on pad 2) to one jum
 | JP5 | J4.13, `EXP_IRQ1`, IR1 | `IRQ1` |
 
 The BIOS detects and tests the route, and polls if the test fails or IRQ0 does not
-work. See the [handshake](../firmware/8088-mainboard/docs/bios-api.md#smart-io-keyboard-notifications).
+work. See the [handshake](bios-api.md#smart-io-keyboard-notifications).
 
 ## F12 debugger
 
@@ -62,7 +62,7 @@ See the [debugger guide](../firmware/8088-mainboard/README.md#f12-debugger).
 ## Mailbox
 
 The CPU writes commands to U4 and reads replies from U8, both at C0h. Only the
-foreground BIOS uses the port, programs call [INT 60h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-requests).
+foreground BIOS uses the port, programs call [INT 60h](bios-api.md#smart-io-requests).
 Commands and replies are hexadecimal, sizes and bit numbers decimal.
 Repeated samples of the same command do not change its reply.
 
@@ -73,15 +73,15 @@ Repeated samples of the same command do not change its reply.
 | F5 | D5 | Keyboard and video |
 | F6 | 7F | [Disk](#disk-protocol) and [network](#wi-fi-and-ota-protocol) transactions |
 
-[Keyboard](../firmware/8088-mainboard/docs/bios-api.md#smart-io-key-payloads) and
-[debugger](../firmware/8088-mainboard/docs/bios-api.md#smart-io-debugger) commands are
+[Keyboard](bios-api.md#smart-io-key-payloads) and
+[debugger](bios-api.md#smart-io-debugger) commands are
 part of the BIOS API document.
 
 ## Graphics
 
 A video word takes two strobes: the operation with the high nibble (reply 7F), then
 90 OR the low nibble (reply D5). It restarts keyboard polling at 60.
-The page of modes [04h and 13h](../firmware/8088-mainboard/docs/bios-api.md#smart-io-graphics)
+The page of modes [04h and 13h](bios-api.md#smart-io-graphics)
 is in ESP32 RAM. Text uses 8×8 or 4×8 glyphs in 25 rows of 9 or 10 pixels.
 
 | Operation | Value (hex) | Meaning |
@@ -223,7 +223,7 @@ The low nibble is 0 for empty, 1 for read-only, 2 for read/write or 3 for
 unavailable. The high nibble is 0 for 1.44 MB, 1 for 360 KB or 2 for 720 KB.
 Empty and unavailable drives always have a zero high nibble. A read-only
 360 KB disk therefore returns 11h. The BIOS strips the high nibble for INT 60h
-and reports the geometry through [INT 13h](../firmware/8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy).
+and reports the geometry through [INT 13h](bios-api.md#int-13h--virtual-floppy).
 
 The module saves only name and access in NVS under `smart-floppy`, keys `a`, `b` and `c`.
 It determines capacity from the file length on every open and checks the
@@ -254,7 +254,7 @@ drive number 2 and a 24-bit LBA. LBA 012345 is 22 30 21 32 23 34 45. **Check (10
 the sector from the card without a data phase.
 
 **Read** returns 512 bytes in the
-[packed format](../firmware/8088-mainboard/docs/bios-api.md#packed-reads). All replies end
+[packed format](bios-api.md#packed-reads). All replies end
 with CRC-16/CCITT-FALSE, low byte first.
 
 **Write:** after status 50 send 512 bytes and the CRC, then 51 once all 1,028 nibble
@@ -344,6 +344,12 @@ Command 1Dh with action 8 deletes an image, with action 9 renames it:
   name, delete it again.
 - **Errors:** D drive A, B or C holds the image, 4 no such image, 7 the file to delete has
   the read-only attribute, A the new name is taken, 6 invalid name.
+
+## Board checks and fabrication
+
+From the repository root, run `make check-smart-io-module gerbers-smart-io-module`.
+Reports go to `private/build/checks/` and Gerbers and drill files to
+`private/build/gerbers/smart-io-module.zip`.
 
 ## Bill of materials
 

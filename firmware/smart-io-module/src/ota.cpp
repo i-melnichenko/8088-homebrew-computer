@@ -10,7 +10,7 @@
 namespace ota {
 namespace {
 namespace local {
-#include "../.ota/config.h"
+#include "ota_config.h"
 }
 
 bool prepared = false;

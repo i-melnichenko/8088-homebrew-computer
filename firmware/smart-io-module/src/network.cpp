@@ -21,7 +21,7 @@ void startClock() {
 namespace network {
 namespace {
 namespace defaults {
-#include "../.ota/config.h"
+#include "ota_config.h"
 }
 State state = Offline;
 Profile pending = {};

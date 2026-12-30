@@ -1,0 +1,18 @@
+# The parts of the firmware that need no ESP32. make test-smart-io passes the path.
+cmake_minimum_required(VERSION 3.20)
+project(smart_io_tests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(FIRMWARE_DIR "" CACHE PATH "Folder with the firmware sources")
+if(NOT EXISTS "${FIRMWARE_DIR}")
+    message(FATAL_ERROR "Set FIRMWARE_DIR")
+endif()
+include_directories(${FIRMWARE_DIR})
+enable_testing()
+
+file(GLOB sources CONFIGURE_DEPENDS *.cpp)
+foreach(source ${sources})
+    get_filename_component(name ${source} NAME_WE)
+    add_executable(${name} ${source})
+    add_test(NAME ${name} COMMAND ${name})
+endforeach()

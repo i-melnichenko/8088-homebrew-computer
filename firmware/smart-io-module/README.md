@@ -6,17 +6,26 @@ Set the [jumpers and wiring](../../docs/smart-io-module.md#jumpers) first.
 
 ## Flash over USB
 
-Requires PlatformIO, Python 3 and OpenSSL. **Power off the 8088 and remove the DevKit.**
-Hold **BOOT** while connecting its native USB port, then release it.
+Requires make and Docker. **Power off the 8088 and remove the DevKit.**
+Hold **BOOT** while connecting its native USB port, then release it. In the repository root run:
 
 ```sh
-cd firmware/smart-io-module
-python3 ota.py wifi  # optional default 2.4 GHz network
-pio run -e n16r8 -t upload --upload-port /dev/cu.usbmodemXXXX
+make smart-io-wifi  # optional default 2.4 GHz network
+make smart-io-flash SERIAL_PORT=/dev/cu.usbmodemXXXX
 ```
 
-Back up `.ota/`, without it Wi-Fi updates no longer work. `.ota/` and `.pio/build/`
-contain secrets.
+`make serial-ports` lists the ports. The flash keeps the saved network, keyboard and drives.
+
+For an existing board, copy `identity.json` and, if present, `wifi.json` from
+`firmware/smart-io-module/.ota/` to `private/smart-io/` before the first build.
+Keep a backup of the old directory.
+
+The first build creates the board keys in `private/smart-io/`. Back up this directory for
+future Wi-Fi updates. Each build restricts `private/smart-io/` and `private/build/smart-io/`
+to their owner. Keep the firmware files private too. They contain the keys and any
+Wi-Fi password supplied at build time.
+
+`make smart-io` only builds the firmware, `make test-smart-io` tests the parts that need no ESP32.
 
 ## BLE keyboard
 
@@ -32,9 +41,9 @@ The saved keyboard reconnects at any time. To pair again, power-cycle the board.
 
 - US layout. **Alt** with keypad digits enters a CP437 code, **Ctrl+Pause** or
   **Ctrl+Scroll Lock** is Ctrl+Break.
-- **Ctrl+Alt+Del** requests a [warm boot](../8088-mainboard/docs/bios-api.md#warm-boot)
+- **Ctrl+Alt+Del** requests a [warm boot](../../docs/bios-api.md#warm-boot)
   from A or C after the OS starts. Either Delete key works, including keypad Del with Num Lock on.
-- Held keys [repeat](../8088-mainboard/docs/bios-api.md#int-16h--keyboard) once an OS runs.
+- Held keys [repeat](../../docs/bios-api.md#int-16h--keyboard) once an OS runs.
   BIOS Setup and games that read held keys disable repeat.
 - **F11** toggles the [frame counter](#frame-counter), **F12** opens the
   [debugger](../8088-mainboard/README.md#f12-debugger). With Ctrl or Alt they go to the
@@ -68,7 +77,7 @@ renames and deletes floppy and hard disk images on the card. `SMARTIO.TMP` is an
 new one, the next new image replaces it.
 
 A and B can hold different sizes. The exact file size selects the
-[format](../8088-mainboard/docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.
+[format](../../docs/bios-api.md#int-13h--virtual-floppy), the drive page shows it.
 
 The module saves names and access modes. Images open read/write unless the file has the
 FAT read-only attribute, **Access mode** protects them. Writes change the file in place:
@@ -83,19 +92,19 @@ root of the card. The BIOS boots from C only when A is empty.
   `SMARTIO STATUS` shows the current image.
 - Any size up to 504 MB. Of a larger file the first 504 MB are used. The list shows 16 files
   larger than a floppy image.
-- `make -C firmware/8088-mainboard msdos3-hdd` builds a [bootable disk](../../software/msdos3/README.md#hard-disk-c)
-  with DOS and all programs, `make -C firmware/8088-mainboard hard-disk` an empty file for
+- `make msdos3-hdd` builds a [bootable disk](../../software/msdos3/README.md#hard-disk-c)
+  with DOS and all programs, `make hard-disk` an empty file for
   `FDISK` and `FORMAT`. [SMARTIO](../../software/msdos3/README.md#smart-io-utility) creates
   formatted disks of up to 256 MB.
 - Copy a file to a card with enough free space in one piece. With more than 128 fragments the menu
   shows **Unavailable**. Copy the file again to an empty card.
 - The FAT read-only attribute protects the image. It is also read-only if its partition table does
-  not show how many [heads and sectors](../8088-mainboard/docs/bios-api.md#hard-disk-c) the disk has.
+  not show how many [heads and sectors](../../docs/bios-api.md#hard-disk-c) the disk has.
 
 ## Wi-Fi
 
 Use [SMARTIO](../../software/msdos3/README.md#smart-io-utility) on MS-DOS or
-[INT 60h](../8088-mainboard/docs/bios-api.md#smart-io-requests). The module saves one network
+[INT 60h](../../docs/bios-api.md#smart-io-requests). The module saves one network
 after a successful connection. On power-up it automatically tries that network, or
 the build default if no profile has been stored. `SMARTIO WIFI OFF` disconnects for
 this session. `SMARTIO WIFI FORGET` also disables automatic connection, including
@@ -111,13 +120,14 @@ After a module restart the first successful synchronization is required again.
 2. When the display shows **READY**, upload within five minutes:
 
    ```sh
-   pio run -t ota
+   make smart-io-ota
    ```
 
 3. Keep power on until the module restarts.
 
-- If `smart-io.local` does not resolve, set `SMART_IO_HOST` to the displayed address.
+- If `smart-io.local` does not resolve, add `SMART_IO_HOST=` with the displayed address.
 - Without a network the module starts an access point. Get its password with
-  `python3 ota.py ap`, join it and use `SMART_IO_HOST=192.168.4.1`.
-- The upload needs the `.ota/` directory of the installed firmware.
+  `make smart-io-ap`, join it and use `SMART_IO_HOST=192.168.4.1`.
+- `make smart-io-status` checks the connection without an upload.
+- The upload needs the `private/smart-io/` of the installed firmware.
 - If the module does not boot, [flash it over USB](#flash-over-usb).

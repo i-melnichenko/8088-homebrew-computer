@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -80,7 +81,13 @@ func openSerial(port string) (*serialPort, error) {
 	}
 	// Keep the descriptor open while configuring it. Some tty drivers reset
 	// settings on the next open after the last descriptor has been closed.
-	if err := exec.Command("stty", "-f", port, "9600", "raw", "-echo", "min", "0", "time", "1").Run(); err != nil {
+	args := []string{"-f", port, "9600", "raw", "-echo", "min", "0", "time", "1"}
+	if runtime.GOOS == "linux" {
+		// Linux raw preserves stop bits and hardware flow control. J9 has no CTS.
+		args[0] = "-F"
+		args = append(args, "cs8", "-parenb", "-cstopb", "-crtscts")
+	}
+	if err := exec.Command("stty", args...).Run(); err != nil {
 		_ = file.Close()
 		return nil, err
 	}

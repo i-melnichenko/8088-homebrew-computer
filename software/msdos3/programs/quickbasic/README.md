@@ -55,4 +55,4 @@ RAM, [smart-screen.inc](smart-screen.inc) sends the changes through the BIOS. In
 programs PRINT uses the BIOS. Programs that use PC video RAM or hardware ports need changes:
 draw through INT 10h as in CUBE.
 
-`make -C firmware/8088-mainboard test-quickbasic` tests the editor, compiler and examples.
+`make test-quickbasic` tests the editor, compiler and examples.
